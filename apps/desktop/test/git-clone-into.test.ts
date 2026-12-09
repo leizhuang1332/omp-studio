@@ -23,8 +23,17 @@ async function hasGit(): Promise<boolean> {
 /** Records the git argv the service would spawn without running anything. */
 class RecordingRunner extends HostProcessRunner {
   readonly calls: ProcessRunOptions[] = [];
+  /** What `git branch --show-current` prints; undefined is a detached HEAD (no output). */
+  currentBranch: string | undefined;
+  /** A branch name that `git check-ref-format` refuses. */
+  invalidBranchName: string | undefined;
   override async run(options: ProcessRunOptions): Promise<ProcessRunResult> {
     this.calls.push(options);
+    if (options.args[0] === "check-ref-format") {
+      if (options.args[2] === this.invalidBranchName) return { stdout: "", stderr: "fatal: not a valid branch name", exitCode: 128 };
+      return { stdout: `${options.args[2]}\n`, stderr: "", exitCode: 0 };
+    }
+    if (options.args[0] === "branch") return { stdout: this.currentBranch ? `${this.currentBranch}\n` : "", stderr: "", exitCode: 0 };
     return { stdout: "", stderr: "", exitCode: 0 };
   }
 }
@@ -116,9 +125,69 @@ test("cloneInto refuses escaping or linked destinations and option-like URLs bef
   }
 });
 
-test("cloneInto runs a real clone into the selected folder and leaves a taken destination to Git", async (context) => {
+test("cloneInto checks out From and creates To from it after the clone", async () => {
+  const { root, project, registry, workspaceId, picker, pickDirectory } = await createFixture();
+  const runner = new RecordingRunner();
+  const service = createDesktopGitService({ registry, pickDirectory, preferencesPath: join(root, "git-preferences.json"), runner });
+  const url = "https://github.com/acme/widgets.git";
+  const target = join(project, "libs", "widgets");
+  const commands = () => runner.calls.map((call) => [call.args.join(" "), call.cwd, call.requestId]);
+  try {
+    runner.currentBranch = "develop";
+
+    const fromOnly = await service.execute(
+      { workspaceId, operation: { kind: "cloneInto", url, parentPath: "libs", fromBranch: "develop" } },
+      request("clone-from"),
+    );
+    assert.equal(fromOnly.path, "libs/widgets");
+    assert.deepEqual(commands(), [["clone --branch develop -- " + url + " " + target, join(project, "libs"), "clone-from"]]);
+    runner.calls.length = 0;
+
+    const fromAndTo = await service.execute(
+      { workspaceId, operation: { kind: "cloneInto", url, parentPath: "libs", fromBranch: "develop", toBranch: "feature/x" } },
+      request("clone-from-to"),
+    );
+    assert.equal(fromAndTo.path, "libs/widgets");
+    assert.deepEqual(commands(), [
+      ["check-ref-format --branch feature/x", join(project, "libs"), "clone-from-to"],
+      ["clone --branch develop -- " + url + " " + target, join(project, "libs"), "clone-from-to"],
+      ["branch --show-current", target, "clone-from-to"],
+      ["switch -c feature/x", target, "clone-from-to"],
+    ]);
+    runner.calls.length = 0;
+
+    // To 与 From 相同：检出的已经是它，不新建也不切换。
+    await service.execute(
+      { workspaceId, operation: { kind: "cloneInto", url, parentPath: "libs", fromBranch: "develop", toBranch: "develop" } },
+      request("clone-same"),
+    );
+    assert.deepEqual(commands().map((command) => command[0]), ["check-ref-format --branch develop", "clone --branch develop -- " + url + " " + target, "branch --show-current"]);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("cloneInto refuses an invalid To branch name before running the clone", async () => {
+  const { root, registry, workspaceId, picker, pickDirectory } = await createFixture();
+  const runner = new RecordingRunner();
+  runner.invalidBranchName = "a b";
+  const service = createDesktopGitService({ registry, pickDirectory, preferencesPath: join(root, "git-preferences.json"), runner });
+  try {
+    await assert.rejects(
+      service.execute({ workspaceId, operation: { kind: "cloneInto", url: "https://github.com/acme/widgets.git", parentPath: "libs", toBranch: "a b" } }, request("clone-invalid")),
+      isInvalidArgument,
+    );
+    assert.deepEqual(runner.calls.map((call) => call.args[0]), ["check-ref-format"]);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("cloneInto runs a real clone onto the To branch and leaves a taken destination to Git", async (context) => {
   if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
-  const { root, project, registry, workspaceId, pickDirectory } = await createFixture();
+  const { root, project, registry, workspaceId, picker, pickDirectory } = await createFixture();
   const source = join(root, "source-repo");
   await mkdir(source);
   const git = (...args: string[]) => execFileAsync("git", args, { cwd: source });
@@ -129,12 +198,17 @@ test("cloneInto runs a real clone into the selected folder and leaves a taken de
   await writeFile(join(source, "README.md"), "cloned\n", "utf8");
   await git("add", ".");
   await git("commit", "--quiet", "-m", "initial");
+  await git("branch", "develop");
   const service = createDesktopGitService({ registry, pickDirectory, preferencesPath: join(root, "git-preferences.json") });
-  const operation = { kind: "cloneInto", url: source, parentPath: "libs" } as const;
+  const operation = { kind: "cloneInto", url: source, parentPath: "libs", fromBranch: "develop", toBranch: "feature/x" } as const;
+  const clone = join(project, "libs", "source-repo");
+  const output = async (...args: string[]) => (await execFileAsync("git", args, { cwd: clone })).stdout.trim();
   try {
     const result = await service.execute({ workspaceId, operation }, request("clone-real"));
     assert.equal(result.path, "libs/source-repo");
-    assert.equal((await readFile(join(project, "libs", "source-repo", "README.md"), "utf8")).trim(), "cloned");
+    assert.equal((await readFile(join(clone, "README.md"), "utf8")).trim(), "cloned");
+    assert.equal(await output("branch", "--show-current"), "feature/x");
+    assert.equal(await output("rev-parse", "feature/x"), await output("rev-parse", "origin/develop"));
     assert.deepEqual(registry.list().map((row) => row.workspaceId), [workspaceId]);
     assert.equal(registry.activeWorkspaceId, workspaceId);
 

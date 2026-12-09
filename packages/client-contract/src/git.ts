@@ -196,7 +196,7 @@ export interface GitOperationResult {
 export type GitOperation =
   | { readonly kind: "init" }
   | { readonly kind: "clone"; readonly url: string; readonly directoryName?: string }
-  | { readonly kind: "cloneInto"; readonly url: string; readonly parentPath?: string; readonly directoryName?: string } // [fork-seam] 克隆到项目内目录且不注册项目；实现在 apps/desktop/src/git-clone-into.ts
+  | { readonly kind: "cloneInto"; readonly url: string; readonly parentPath?: string; readonly directoryName?: string; readonly fromBranch?: string; readonly toBranch?: string } // [fork-seam] 克隆到项目内目录且不注册项目；实现在 apps/desktop/src/git-clone-into.ts
   | { readonly kind: "stage"; readonly paths: ReadonlyArray<string> }
   | { readonly kind: "unstage"; readonly paths: ReadonlyArray<string> }
   | { readonly kind: "discard"; readonly paths: ReadonlyArray<string>; readonly expectedRevision: string }

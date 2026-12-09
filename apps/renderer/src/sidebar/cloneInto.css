@@ -20,6 +20,8 @@
 .clone-into-title { flex: 1; min-width: 0; }
 .clone-into-title .create-branch-sub { margin-top: var(--sp-6); overflow-wrap: anywhere; }
 .clone-into-fields { display: grid; gap: var(--sp-14); margin: var(--sp-4) 0 0; }
+.clone-into-branches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-14); }
+@media (max-width: 420px) { .clone-into-branches { grid-template-columns: 1fr; } }
 .clone-into-field { display: grid; gap: var(--sp-6); min-width: 0; }
 .clone-into-label { color: var(--text-2); font-size: var(--fs-12); font-weight: var(--fw-semibold); }
 .clone-into-input {

@@ -966,7 +966,7 @@ export class DesktopGitService implements HostGitService {
     try {
       if (operation.kind === "clone") return await this.#clone(operation, requestId);
       if (input.workspaceId === undefined) throw clientError("INVALID_ARGUMENT", "workspaceId is required for this Git operation");
-      if (operation.kind === "cloneInto") return await cloneIntoDirectory(operation, input.workspaceId, requestId, { registry: this.options.registry, git: this.#git.bind(this), assertRemoteUrl, sanitizeDirectoryName, normalizeRelativePath }); // [fork-seam] fork 自有：实现与校验都在 git-clone-into.ts，见 doc/fork-seams.md
+      if (operation.kind === "cloneInto") return await cloneIntoDirectory(operation, input.workspaceId, requestId, { registry: this.options.registry, git: this.#git.bind(this), assertRemoteUrl, assertRef, sanitizeDirectoryName, normalizeRelativePath }); // [fork-seam] fork 自有：实现与校验都在 git-clone-into.ts，见 doc/fork-seams.md
       if (operation.kind === "init") {
         const workspace = this.#workspace(input.workspaceId);
         await this.#git(workspace.canonicalPath, ["init"], { requestId, timeoutMs: WRITE_TIMEOUT, phase: "initializing" });

@@ -20,6 +20,8 @@ import type { ProcessRunResult } from "./git-process.js";
 /** 克隆是长时间的网络传输，git-service 通用的网络超时对它太短。 */
 const CLONE_TIMEOUT_MS = 10 * 60_000;
 const CLONE_OUTPUT_LIMIT = 16 * 1024 * 1024;
+/** 分支名预检和克隆后的建分支都是本地命令。 */
+const BRANCH_TIMEOUT_MS = 60_000;
 
 export type CloneIntoOperation = Extract<GitOperation, { kind: "cloneInto" }>;
 
@@ -33,8 +35,9 @@ export interface CloneIntoDependencies {
   readonly git: (
     cwd: string,
     args: ReadonlyArray<string>,
-    options: { readonly requestId: CommandRequestId; readonly timeoutMs: number; readonly outputLimit: number; readonly phase: string },
+    options: { readonly requestId: CommandRequestId; readonly timeoutMs: number; readonly outputLimit?: number; readonly phase: string },
   ) => Promise<ProcessRunResult>;
+  readonly assertRef: (value: string) => string;
   readonly assertRemoteUrl: (value: string) => string;
   readonly sanitizeDirectoryName: (value: string) => string;
   readonly normalizeRelativePath: (value: string) => string;
@@ -62,8 +65,42 @@ async function assertDestinationDirectory(root: string, candidate: string): Prom
 }
 
 /**
+ * `git check-ref-format --branch` 是 git 自己的分支名规则。输出必须原样回显：
+ * 在某个仓库里执行时，`@{-1}` 这类写法会被展开成别的分支名。
+ */
+async function isValidBranchName(deps: CloneIntoDependencies, cwd: string, name: string, requestId: CommandRequestId): Promise<boolean> {
+  try {
+    const checked = await deps.git(cwd, ["check-ref-format", "--branch", name], { requestId, timeoutMs: BRANCH_TIMEOUT_MS, phase: "validating" });
+    return checked.stdout.trim() === name;
+  } catch (error) {
+    // 语法错误被 displayError 归为 INTERNAL_ERROR；git 不可用、取消、超时保留各自的语义。
+    if ((error as ClientError).code === "INTERNAL_ERROR") return false;
+    throw error;
+  }
+}
+
+/**
+ * 克隆后从检出的提交新建并切到 `to`。克隆只带出一个本地分支，所以 `to` 与当前分支
+ * 同名（含 To === From）就是不新建也不切换。
+ */
+async function switchToNewBranch(deps: CloneIntoDependencies, target: string, to: string, requestId: CommandRequestId, path: string): Promise<void> {
+  const options = { requestId, timeoutMs: BRANCH_TIMEOUT_MS, phase: "creating-branch" };
+  try {
+    // detached HEAD 输出空串，空仓库输出未出生的分支名，退出码都是 0。
+    const current = (await deps.git(target, ["branch", "--show-current"], options)).stdout.trim();
+    if (current !== to) await deps.git(target, ["switch", "-c", to], options);
+  } catch (error) {
+    const failure = error as ClientError;
+    // 取消、超时（UNAVAILABLE）和 git 不可用（CAPABILITY_UNAVAILABLE）保留原语义。
+    if (failure.code === "UNAVAILABLE" || failure.code === "CAPABILITY_UNAVAILABLE") throw error;
+    throw { code: failure.code, message: `${desktopText(`仓库已克隆到 ${path}，但未能创建分支 ${to}`, `Repository cloned to ${path}, but branch ${to} was not created`)}\n${failure.message}` };
+  }
+}
+
+/**
  * 在 `workspaceId` 项目的 `parentPath` 目录（留空 = 项目根）下执行 `git clone`。
- * 目录名取 `directoryName`，没给时从仓库地址推导。返回值里的 `path` 是新目录的
+ * 目录名取 `directoryName`，没给时从仓库地址推导。`fromBranch` 是检出的分支（留空 =
+ * 仓库默认分支），`toBranch` 非空时在它之上新建该分支并切换。返回值里的 `path` 是新目录的
  * 工作区相对路径，文件树刷新后用它定位。
  */
 export async function cloneIntoDirectory(
@@ -79,11 +116,20 @@ export async function cloneIntoDirectory(
   await assertDestinationDirectory(root, parent);
   const guessed = operation.directoryName ?? operation.url.replace(/[\\/]$/u, "").split(/[\\/:]/u).pop()?.replace(/\.git$/u, "") ?? "repository";
   const name = deps.sanitizeDirectoryName(guessed);
-  await deps.git(parent, ["clone", "--", deps.assertRemoteUrl(operation.url), resolve(parent, name)], {
+  const from = operation.fromBranch || undefined;
+  const to = operation.toBranch || undefined;
+  // To 的失败发生在克隆之后：语法先挡在这里，不留「仓库已克隆、分支没建」的半成品。
+  if (to !== undefined && !(await isValidBranchName(deps, parent, deps.assertRef(to), requestId))) {
+    throw invalidArgument("分支名无效", "Invalid branch name");
+  }
+  const target = resolve(parent, name);
+  await deps.git(parent, ["clone", ...(from ? ["--branch", deps.assertRef(from)] : []), "--", deps.assertRemoteUrl(operation.url), target], {
     requestId,
     timeoutMs: CLONE_TIMEOUT_MS,
     outputLimit: CLONE_OUTPUT_LIMIT,
     phase: "cloning",
   });
-  return { operation: operation.kind, message: "Repository cloned", workspaceId, path: parentPath ? `${parentPath}/${name}` : name };
+  const path = parentPath ? `${parentPath}/${name}` : name;
+  if (to !== undefined) await switchToNewBranch(deps, target, to, requestId, path);
+  return { operation: operation.kind, message: "Repository cloned", workspaceId, path };
 }

@@ -13,11 +13,13 @@ function mount(element: React.ReactNode, preview = false) {
   return render(<I18nProvider forcedLanguage="zh">{preview ? <PreviewSurface preview>{element}</PreviewSurface> : element}</I18nProvider>);
 }
 
-/** Opens the dialog from the toolbar button and submits a repository. */
-function submit(repository: string, folder = "") {
+/** Opens the dialog from the toolbar button and submits a repository, optionally with branch names. */
+function submit(repository: string, folder = "", from = "", to = "") {
   fireEvent.click(button("克隆到此处"));
   fireEvent.change(screen.getByRole("textbox", { name: "仓库地址" }), { target: { value: repository } });
   if (folder) fireEvent.change(screen.getByRole("textbox", { name: "目录名" }), { target: { value: folder } });
+  if (from) fireEvent.change(screen.getByRole("textbox", { name: "From 分支名" }), { target: { value: from } });
+  if (to) fireEvent.change(screen.getByRole("textbox", { name: "分支名" }), { target: { value: to } });
   fireEvent.click(button("克隆"));
 }
 
@@ -42,6 +44,19 @@ it("clones into the selected folder, then refreshes the tree and follows the new
   await waitFor(() => expect(onCreated).toHaveBeenCalledWith("libs/widgets"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(onNotice).not.toHaveBeenCalled();
+});
+
+it("sends the From and To branches with the clone", async () => {
+  const { client, command, settle, listeners } = gitClientDouble();
+  mount(<ExplorerCloneInto client={client} workspaceId="workspace-1" parentPath="libs" onCreated={() => {}} />);
+  submit("https://example.invalid/acme/widgets.git", "", "develop", "feature/x");
+  await vi.waitFor(() => expect(listeners.size).toBe(1));
+  expect(command).toHaveBeenCalledWith("git.execute", {
+    workspaceId: "workspace-1",
+    operation: { kind: "cloneInto", url: "https://example.invalid/acme/widgets.git", parentPath: "libs", fromBranch: "develop", toBranch: "feature/x" },
+  });
+  settle({ requestId: "request-1", status: "completed", result: { operation: "cloneInto", message: "Repository cloned", path: "libs/widgets" } });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 it("keeps a failed clone open with the Host message", async () => {
@@ -81,4 +96,13 @@ it("only announces a demo clone in preview mode", async () => {
   expect(command).not.toHaveBeenCalled();
   expect(onNotice).toHaveBeenCalledWith("演示：已克隆到 libs/widgets");
   expect(onCreated).not.toHaveBeenCalled();
+});
+
+it("names the created branch in the demo notice", async () => {
+  const { client } = gitClientDouble();
+  const onNotice = vi.fn();
+  mount(<ExplorerCloneInto client={client} workspaceId="workspace-1" parentPath="libs" onCreated={() => {}} onNotice={onNotice} />, true);
+  submit("https://example.invalid/acme/widgets.git", "widgets", "develop", "feature/x");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(onNotice).toHaveBeenCalledWith("演示：已克隆到 libs/widgets，分支 feature/x");
 });

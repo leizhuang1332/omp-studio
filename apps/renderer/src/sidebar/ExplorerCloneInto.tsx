@@ -48,8 +48,9 @@ export function ExplorerCloneInto({ client, workspaceId, parentPath, disabled, o
   const confirm = async (input: CloneIntoSubmit): Promise<void> => {
     if (workspaceId === undefined) return;
     if (preview) {
-      // 预览只改本地界面：有演示标记时提示一句落点，不调 Host。
-      if (marks) onNotice?.(t("forkExt.cloneInto.demo", { path: [parentPath, input.directoryName || "repository"].filter(Boolean).join("/") }));
+      // 预览只改本地界面：有演示标记时提示一句落点（To 会新建分支时带上分支名），不调 Host。
+      const created = input.toBranch && input.toBranch !== input.fromBranch ? t("forkExt.cloneInto.demoBranch", { branch: input.toBranch }) : "";
+      if (marks) onNotice?.(t("forkExt.cloneInto.demo", { path: [parentPath, input.directoryName || "repository"].filter(Boolean).join("/") }) + created);
       setOpen(false);
       return;
     }
@@ -64,6 +65,8 @@ export function ExplorerCloneInto({ client, workspaceId, parentPath, disabled, o
         url: input.url,
         parentPath,
         directoryName: input.directoryName || undefined,
+        fromBranch: input.fromBranch || undefined,
+        toBranch: input.toBranch || undefined,
         onStarted: (requestId) => { activeRequest.current = requestId; },
       });
       if (!alive.current) return;

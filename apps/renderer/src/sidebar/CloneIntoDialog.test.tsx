@@ -23,14 +23,18 @@ it("states the destination, requires a repository and keeps typed values across 
 
   fireEvent.change(textbox("仓库地址"), { target: { value: " https://example.invalid/acme/widgets " } });
   fireEvent.change(textbox("目录名"), { target: { value: "shared widgets" } });
+  fireEvent.change(textbox("From 分支名"), { target: { value: "develop" } });
+  fireEvent.change(textbox("分支名"), { target: { value: " feature/x " } });
   view.rerender(tree("en", { onConfirm: confirm }));
 
   expect(textbox("Repository URL").value).toBe(" https://example.invalid/acme/widgets ");
   expect(textbox("Folder name").value).toBe("shared widgets");
+  expect(textbox("From branch").value).toBe("develop");
+  expect(textbox("Branch name").value).toBe(" feature/x ");
   expect(button("Clone").disabled).toBe(false);
   fireEvent.click(button("Clone"));
   expect(confirm).toHaveBeenCalledTimes(1);
-  expect(confirm).toHaveBeenCalledWith({ url: "https://example.invalid/acme/widgets", directoryName: "shared widgets" });
+  expect(confirm).toHaveBeenCalledWith({ url: "https://example.invalid/acme/widgets", directoryName: "shared widgets", fromBranch: "develop", toBranch: "feature/x" });
 });
 
 it("names the project root when no folder is selected", () => {
@@ -45,6 +49,8 @@ it("reports a running clone and its failure, and lets the user cancel or close",
   expect(screen.getByRole("alert").textContent).toContain("目标目录不在当前项目内");
   expect(button("正在克隆…").disabled).toBe(true);
   expect(textbox("仓库地址").disabled).toBe(true);
+  expect(textbox("From 分支名").disabled).toBe(true);
+  expect(textbox("分支名").disabled).toBe(true);
   fireEvent.click(button("取消克隆"));
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(cancelClone).toHaveBeenCalledTimes(2);

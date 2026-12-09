@@ -21,6 +21,8 @@
 
 把远程仓库克隆到当前项目选中的目录下（没选中目录 = 项目根），不注册成新项目。
 
+可选 From / To 分支：From 是检出的分支（留空 = 仓库默认分支），对应 `clone --branch`；To 非空时先过 `git check-ref-format --branch`，克隆后 `branch --show-current` 不等于 To 就 `switch -c To`，To 与当前分支同名（含 To === From）时不新建也不切换。设计与取舍见 `dev-docs/clone-into-from-to-branches.md`。
+
 ### 接缝
 
 | 文件 | 锚点 | 内容 |
@@ -38,7 +40,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `apps/desktop/src/git-clone-into.ts` | Host 实现：校验、解析目标目录、执行 `git clone` |
+| `apps/desktop/src/git-clone-into.ts` | Host 实现：校验、解析目标目录、执行 `git clone` 与 From / To 分支步骤 |
 | `apps/desktop/test/git-clone-into.test.ts` | Host 测试 |
 | `apps/renderer/src/sidebar/ExplorerCloneInto.tsx` | 工具栏按钮与流程状态 |
 | `apps/renderer/src/sidebar/CloneIntoDialog.tsx` | 对话框 |
@@ -51,7 +53,7 @@
 
 接缝之外还依赖下面这些。除样式类和词典键外，改名都会被类型检查发现。
 
-- **Host**：`git-service.ts` 通过接缝注入的 `#git`、`assertRemoteUrl`、`sanitizeDirectoryName`、`normalizeRelativePath`、`registry`；`@omp-studio/studio-host` 的 `relativeWorkspacePath`；`git-process.ts` 的进程选项名。
+- **Host**：`git-service.ts` 通过接缝注入的 `#git`、`assertRemoteUrl`、`assertRef`、`sanitizeDirectoryName`、`normalizeRelativePath`、`registry`；`@omp-studio/studio-host` 的 `relativeWorkspacePath`；`git-process.ts` 的进程选项名。
 - **界面**：`AppSidebar.tsx` 里的 `client`、`chrome.selectedProject`、`selectedDirectoryPath`、`newEntryBusy`、`setFileRefreshToken`、`setPreviewFileMessage`；`fileBrowser/fileBrowserLinks.ts` 的 `revealWorkspaceFile`；`hostError.ts` 的 `waitReceipt`、`hostErrorMessage`；`dock/SurfaceContext.tsx` 的 `useSurfaceDocument`；`preview/PreviewContext.tsx` 的 `usePreviewMode`；`workspaces/ExecutionTargets.tsx` 的 `useExecutionTarget`。
 - **样式（不会报错，只会掉样式）**：`styles/workbench.css` 里的 `create-project-*`、`create-branch-sub`、`create-branch-hint`。
 - **词典**：`forkExt.cloneInto.*`，以及上游已有的 `common.cancel`、`common.close`、`common.demo`。

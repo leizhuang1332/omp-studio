@@ -9,6 +9,10 @@ export interface CloneIntoProjectInput {
   readonly parentPath: string | undefined;
   /** 可选目录名；留空时由 Host 从仓库地址推导。 */
   readonly directoryName: string | undefined;
+  /** 可选源分支；留空时检出仓库默认分支。 */
+  readonly fromBranch: string | undefined;
+  /** 可选新分支；留空时不新建也不切换。 */
+  readonly toBranch: string | undefined;
   /** 命令被 Host 接受后回报它的 requestId，供 cancelGitCommand() 使用。 */
   readonly onStarted?: (requestId: CommandRequestId) => void;
 }
@@ -26,6 +30,8 @@ export async function cloneIntoProject(input: CloneIntoProjectInput): Promise<st
       url,
       ...(input.parentPath ? { parentPath: input.parentPath } : {}),
       ...(input.directoryName ? { directoryName: input.directoryName } : {}),
+      ...(input.fromBranch ? { fromBranch: input.fromBranch } : {}),
+      ...(input.toBranch ? { toBranch: input.toBranch } : {}),
     },
   });
   input.onStarted?.(handle.requestId);
