@@ -33,6 +33,7 @@ import type { StoredWorkspace, WorkspaceRegistry } from "@omp-studio/studio-host
 
 import { GitWriteQueue, HostProcessError, HostProcessRunner } from "./git-process.js";
 import { LOG_PRETTY_FORMAT, parseLogRecords, parseNameStatus, sanitizeLogText } from "./git-log.js";
+import { cloneIntoDirectory } from "./git-clone-into.js"; // [fork-seam] fork 自有，见 doc/fork-seams.md
 
 const DIFF_LIMIT = 2 * 1024 * 1024;
 const READ_TIMEOUT = 60_000;
@@ -965,6 +966,7 @@ export class DesktopGitService implements HostGitService {
     try {
       if (operation.kind === "clone") return await this.#clone(operation, requestId);
       if (input.workspaceId === undefined) throw clientError("INVALID_ARGUMENT", "workspaceId is required for this Git operation");
+      if (operation.kind === "cloneInto") return await cloneIntoDirectory(operation, input.workspaceId, requestId, { registry: this.options.registry, git: this.#git.bind(this), assertRemoteUrl, sanitizeDirectoryName, normalizeRelativePath }); // [fork-seam] fork 自有：实现与校验都在 git-clone-into.ts，见 doc/fork-seams.md
       if (operation.kind === "init") {
         const workspace = this.#workspace(input.workspaceId);
         await this.#git(workspace.canonicalPath, ["init"], { requestId, timeoutMs: WRITE_TIMEOUT, phase: "initializing" });

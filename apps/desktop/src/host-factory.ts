@@ -532,6 +532,8 @@ export interface ProductionHostOptions {
   readonly afterCreate?: (composition: DesktopHostComposition, workspaceSelected: boolean) => Promise<boolean>;
   readonly openUrl?: (url: string) => Promise<void>;
   readonly revealDirectory?: (absDir: string) => Promise<void>;
+  /** [fork-seam] 由桌面应用启动的 Host 传 true：`git clone` 允许凭据管理器弹登录框。 */
+  readonly cloneCredentialPrompt?: boolean;
 }
 
 export function createProductionHostFactory(options: ProductionHostOptions = {}): ProductionDesktopHostFactory {
@@ -560,6 +562,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
   // 避免后台切换时把 Worker 内存维护表现成 Bridge 断开。
   const runtimeSession = createDesktopRuntimeSessionPort({ log: hostLog, ...(options.onPtyInputWait ? { onPtyInputWait: options.onPtyInputWait } : {}), ...(options?.managedBrowser ? { managedBrowser: true } : {}), ...(options?.memoryCredentials ? { memoryCredentials: options.memoryCredentials } : {}) });
   const gitProcessRunner = new HostProcessRunner();
+  if (options.cloneCredentialPrompt === true) gitProcessRunner.cloneCredentialPrompt = true; // [fork-seam] 克隆时允许凭据管理器弹登录框，见 doc/fork-seams.md
   const gitWriteQueue = new GitWriteQueue();
   const git = createDesktopGitService({
     registry,

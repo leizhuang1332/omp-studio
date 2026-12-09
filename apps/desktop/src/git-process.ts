@@ -60,6 +60,8 @@ export class HostProcessRunner {
   readonly #pending = new Set<CommandRequestId>();
   readonly #cancelled = new Set<CommandRequestId>();
   readonly #listeners = new Set<(progress: OperationProgress) => void>();
+  /** [fork-seam] 由桌面应用启动的 Host 设为 true：`git clone` 是用户当场发起的操作，允许凭据管理器弹登录框；无界面的远程 / Web Host 保持 false。 */
+  cloneCredentialPrompt = false;
 
   constructor(options: HostProcessRunnerOptions = {}) {
     this.#commandLineTools = options.commandLineTools ?? (process.platform === "darwin" ? createCommandLineToolsGuard() : undefined);
@@ -114,6 +116,7 @@ export class HostProcessRunner {
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
       GCM_INTERACTIVE: "never",
+      ...(this.cloneCredentialPrompt && options.command === "git" && options.args[0] === "clone" ? { GCM_INTERACTIVE: "auto" } : {}), // [fork-seam] 克隆时让凭据管理器可以弹登录框
       LC_ALL: "C",
       LANG: "C",
       ...(options.readOnly === true ? { GIT_OPTIONAL_LOCKS: "0" } : {}),

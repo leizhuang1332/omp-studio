@@ -1,0 +1,58 @@
+/* Explorer「克隆到此处」对话框（CloneIntoDialog.tsx）。弹窗外壳复用上游的
+   create-project-* 类；本文件只定义 fork 自有的内部排版。
+   外壳宽度、标题栏间距用两条类名，才能盖过 workbench.css 里的 .create-project-*，
+   不依赖两个样式表的加载顺序（同 MoveProjectDialog 的 .project-move-dialog）。 */
+.create-project-modal.clone-into-dialog { width: min(540px, calc(100vw - 48px)); }
+.create-project-modal.clone-into-dialog:focus { outline: none; }
+.create-project-head.clone-into-head { align-items: flex-start; gap: var(--sp-14); }
+.clone-into-dialog .create-project-head h2 { margin: 0; font-size: calc(20px * var(--text-font-scale)); }
+.clone-into-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.clone-into-icon .icon { width: 20px; height: 20px; }
+.clone-into-title { flex: 1; min-width: 0; }
+.clone-into-title .create-branch-sub { margin-top: var(--sp-6); overflow-wrap: anywhere; }
+.clone-into-fields { display: grid; gap: var(--sp-14); margin: var(--sp-4) 0 0; }
+.clone-into-field { display: grid; gap: var(--sp-6); min-width: 0; }
+.clone-into-label { color: var(--text-2); font-size: var(--fs-12); font-weight: var(--fw-semibold); }
+.clone-into-input {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-8);
+  background: var(--bg-inset);
+  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+}
+.clone-into-input:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-softer); }
+.clone-into-input:has(input:disabled) { opacity: 0.6; }
+.clone-into-input > .icon { flex: none; margin: 0 var(--sp-10) 0 var(--sp-12); color: var(--accent); }
+.clone-into-input input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--sp-12) 0 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+.clone-into-input input::placeholder { color: var(--text-faint); }
+.clone-into-fields + .create-branch-hint { margin-top: var(--sp-12); }
+.clone-into-dialog .create-project-error {
+  margin-top: var(--sp-14);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-6);
+  background: var(--red-soft);
+  overflow-wrap: anywhere;
+}
+.clone-into-dialog .create-project-error > .icon { flex: none; }

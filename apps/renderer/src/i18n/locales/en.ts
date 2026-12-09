@@ -509,6 +509,25 @@ export const en: LocaleDictionary = {
     previewAction: "The action was demonstrated in this preview.",
     status: { SUCCESS: "Passed", FAILURE: "Failed", ERROR: "Error", PENDING: "Pending", EXPECTED: "Expected", IN_PROGRESS: "In progress", QUEUED: "Queued", COMPLETED: "Completed", NEUTRAL: "Neutral", SKIPPED: "Skipped", CANCELLED: "Cancelled", TIMED_OUT: "Timed out", ACTION_REQUIRED: "Action required", APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", REVIEW_REQUIRED: "Review required", COMMENTED: "Commented", DISMISSED: "Dismissed" },
   },
+  // [fork-seam] fork 自有文案统一放在这一段；上游同步时只需核对这一块，见 doc/fork-seams.md
+  forkExt: {
+    cloneInto: {
+      button: "Clone here",
+      dialogTitle: "Clone Git repository",
+      destination: "Clones into: {path}",
+      projectRoot: "the project root",
+      urlLabel: "Repository URL",
+      urlPlaceholder: "https://github.com/user/repo.git",
+      nameLabel: "Folder name",
+      namePlaceholder: "Defaults to the repository name",
+      hint: "The repository appears as an ordinary folder inside this project. No new project is created.",
+      submit: "Clone",
+      cloning: "Cloning…",
+      cancelClone: "Cancel clone",
+      failed: "Clone failed",
+      demo: "Demo: cloned into {path}",
+    },
+  },
   modelAdaptation: {
     title: "Automatic parameters", demo: "Demo", reapply: "Reapply recommendations", restore: "Use recommendation", recommended: "Recommended",
     unknown: "Unknown / Runtime default", matching: "Matching the model catalog…", matched: "Matched",

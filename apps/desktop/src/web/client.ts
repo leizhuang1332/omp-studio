@@ -37,6 +37,8 @@ export interface SharedHostLaunch {
   rendererDirectory: string;
   installLayout?: ProductionHostOptions["installLayout"];
   packaged?: boolean;
+  /** [fork-seam] 桌面应用传 true：它启动的 Host 里 `git clone` 允许凭据管理器弹登录框。 */
+  cloneCredentialPrompt?: boolean;
 }
 
 function isLocalChannelUnavailable(error: unknown): boolean {

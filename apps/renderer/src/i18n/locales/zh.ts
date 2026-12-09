@@ -509,6 +509,25 @@ const zhRaw = {
     previewAction: "操作已在当前预览中演示。",
     status: { SUCCESS: "通过", FAILURE: "失败", ERROR: "错误", PENDING: "等待中", EXPECTED: "等待中", IN_PROGRESS: "进行中", QUEUED: "排队中", COMPLETED: "已完成", NEUTRAL: "中立", SKIPPED: "已跳过", CANCELLED: "已取消", TIMED_OUT: "超时", ACTION_REQUIRED: "需要操作", APPROVED: "已通过评审", CHANGES_REQUESTED: "需要修改", REVIEW_REQUIRED: "等待评审", COMMENTED: "已评论", DISMISSED: "评审已撤回" },
   },
+  // [fork-seam] fork 自有文案统一放在这一段；上游同步时只需核对这一块，见 doc/fork-seams.md
+  forkExt: {
+    cloneInto: {
+      button: "克隆到此处",
+      dialogTitle: "克隆 Git 仓库",
+      destination: "将克隆到：{path}",
+      projectRoot: "项目根目录",
+      urlLabel: "仓库地址",
+      urlPlaceholder: "https://github.com/user/repo.git",
+      nameLabel: "目录名",
+      namePlaceholder: "留空时取仓库名",
+      hint: "仓库会作为当前项目里的普通目录出现，不会新建项目。",
+      submit: "克隆",
+      cloning: "正在克隆…",
+      cancelClone: "取消克隆",
+      failed: "克隆失败",
+      demo: "演示：已克隆到 {path}",
+    },
+  },
   modelAdaptation: {
     title: "参数自动适配", demo: "演示", reapply: "重新应用推荐", restore: "恢复推荐", recommended: "推荐",
     unknown: "未知 / 继承 Runtime", matching: "正在匹配模型目录…", matched: "已匹配",

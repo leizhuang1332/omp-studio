@@ -190,11 +190,13 @@ export interface GitOperationResult {
   readonly workspaceId?: WorkspaceId;
   readonly createdWorkspaceId?: WorkspaceId;
   readonly url?: string;
+  readonly path?: string; // [fork-seam] `cloneInto` 新建目录的工作区相对路径；fork 自有，见 doc/fork-seams.md
 }
 
 export type GitOperation =
   | { readonly kind: "init" }
   | { readonly kind: "clone"; readonly url: string; readonly directoryName?: string }
+  | { readonly kind: "cloneInto"; readonly url: string; readonly parentPath?: string; readonly directoryName?: string } // [fork-seam] 克隆到项目内目录且不注册项目；实现在 apps/desktop/src/git-clone-into.ts
   | { readonly kind: "stage"; readonly paths: ReadonlyArray<string> }
   | { readonly kind: "unstage"; readonly paths: ReadonlyArray<string> }
   | { readonly kind: "discard"; readonly paths: ReadonlyArray<string>; readonly expectedRevision: string }

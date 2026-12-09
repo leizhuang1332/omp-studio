@@ -43,6 +43,7 @@ import { useGitRepository } from "../git/useGitRepository";
 import { buildGitStatusLookup } from "../git/treeStatus";
 import { type Route, type ShellChrome, type ViewState } from "../workbench/types";
 import { RealFileTree, type WorkspaceCreationKind } from "./WorkspaceTree";
+import { ExplorerCloneInto } from "./ExplorerCloneInto"; // [fork-seam] fork 自有，见 doc/fork-seams.md
 import { snapshotFrom } from "../workbench/shellState";
 import { AppMenu, ThreadActionMenuItems, ThreadRowMenu } from "../workbench/menus";
 import { CopySessionMenuItem } from "../composer/SessionReferences";
@@ -1187,6 +1188,7 @@ function SidebarFilesPanelBody({ id, visible, chrome, client }: { id: PanelId; v
         <DockToolbar id={id}><div className="sb-head-actions">
           <button className={`icon-btn${newEntryKind === "file" ? " active" : ""}`} data-tip={t("shell.newFile")} aria-label={t("shell.newFile")} aria-pressed={newEntryKind === "file"} disabled={!chrome.selectedProject || newEntryBusy} onClick={() => beginWorkspaceEntry("file")}><Icon name="plus" extra="sm" /></button>
           <button className={`icon-btn${newEntryKind === "directory" ? " active" : ""}`} data-tip={t("shell.newFolder")} aria-label={t("shell.newFolder")} aria-pressed={newEntryKind === "directory"} disabled={!chrome.selectedProject || newEntryBusy} onClick={() => beginWorkspaceEntry("directory")}><Icon name="folder" extra="sm" /></button>
+          <ExplorerCloneInto client={client} workspaceId={chrome.selectedProject?.id} parentPath={selectedDirectoryPath} disabled={newEntryBusy} onCreated={() => setFileRefreshToken((value) => value + 1)} onNotice={setPreviewFileMessage} />{/* [fork-seam] fork 自有「克隆到此处」，见 doc/fork-seams.md */}
           <button className={`icon-btn${fileSearch ? " active" : ""}`} data-tip={t("common.filter")} aria-label={t("shell.filterLoadedFiles")} onClick={() => setFileSearch((value) => value ? "" : " ")}><Icon name="search" extra="sm" /></button>
           <button className="icon-btn" data-tip={t("common.refresh")} aria-label={t("shell.refreshFileTree")} disabled={!chrome.selectedProject} onClick={() => {
             if (!preview) { setFileRefreshToken((value) => value + 1); return; }

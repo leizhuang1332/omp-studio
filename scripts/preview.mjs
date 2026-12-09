@@ -419,6 +419,7 @@ async function main() {
   console.log(`[preview] Opening OMP Studio Desktop (${production ? "production bundle" : previewData ? "dev server, preview data" : "dev server"})...`);
   const desktopArgs = [join(root, "apps", "desktop")];
   const desktop = start(electronExecutable, desktopArgs, {
+    windowsHide: false, // [fork-seam] Node 的 windowsHide 会让 Windows 把 Electron 首个 ShowWindow 当成 SW_HIDE，主窗口显示不出来；见 doc/fork-seams.md
     env: {
       ...process.env,
       OMP_APP_USER_MODEL_ID: previewAumid,

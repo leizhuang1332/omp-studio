@@ -290,6 +290,7 @@ export async function main(): Promise<void> {
     entry: join(app.getAppPath(), "dist", "web-host", "host.mjs"),
     rendererDirectory: join(app.getAppPath(), "..", "renderer", "dist"),
     packaged: app.isPackaged,
+    cloneCredentialPrompt: true, // [fork-seam] 桌面应用里的 `git clone` 允许凭据管理器弹登录框，见 doc/fork-seams.md
     ...(runtimeInstallLayout ? { installLayout: runtimeInstallLayout } : {}),
   }, {
     onPtyInputWait: notifyPtyInputWait,
