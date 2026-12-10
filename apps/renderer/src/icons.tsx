@@ -72,6 +72,7 @@ const PATHS = {
   archive: '<rect x="2" y="2.5" width="12" height="3" rx=".8"/><path d="M3 5.5v7a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-7M6.5 8.5h3"/>',
   trash: '<path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.5 7v4M9.5 7v4"/>',
   pencil: '<path d="M10.5 2.5 13.5 5.5 5.5 13.5l-3.5.5.5-3.5z"/>',
+  "draft-pencil": '<path d="M10.5 2.5 13.5 5.5 5.5 13.5l-3.5.5.5-3.5z"/><path d="M9.5 13.5H14"/>',
   copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 3.5v-1h-8v8h1"/>',
   external: '<path d="M6.5 3.5H3v9.5h9.5V9.5M9 2.5h4.5V7M13.2 2.8 7.5 8.5"/>',
   more: '<circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none"/>',
@@ -212,6 +213,8 @@ const PATHS = {
   sliders: '<path d="M2.4 4.6h11.2M2.4 11.4h11.2"/><circle cx="5.6" cy="4.6" r="1.9" fill="currentColor" stroke="none"/><circle cx="10.4" cy="11.4" r="1.9" fill="currentColor" stroke="none"/>',
   // 盾牌 + 实心锁孔。密钥类中 `.pem`/`.key`/`id_rsa` 用它；`.env` 走 key（见 PINNED_ICON）。
   "shield-key": '<path d="M8 1.8 13 4v3.6c0 3.3-2.2 5.3-5 6.5-2.8-1.2-5-3.2-5-6.5V4z"/><circle cx="8" cy="7.3" r="1.3" fill="currentColor" stroke="none"/><path d="M8 8.6v2.2"/>',
+  bell: '<path d="M4.2 10.5V7a3.8 3.8 0 0 1 7.6 0v3.5l1.2 1.5H3l1.2-1.5z"/><path d="M6.4 13.5a1.8 1.8 0 0 0 3.2 0"/>',
+  "bell-off": '<path d="M4.2 10.5V7a3.8 3.8 0 0 1 .9-2.5M7.5 3.2a3.8 3.8 0 0 1 4.3 3.8v3.5l1.2 1.5H3l1.2-1.5"/><path d="M6.4 13.5a1.8 1.8 0 0 0 3.2 0"/><path d="M2.5 2.5l11 11"/>',
 } satisfies Record<string, string>;
 
 /** Every key of `PATHS`. The only accepted `Icon` name — no `string` escape hatch. */
