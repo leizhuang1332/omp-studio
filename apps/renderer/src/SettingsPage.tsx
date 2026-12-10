@@ -65,6 +65,7 @@ import { UnsupportedSettings } from "./settings/UnsupportedSettings";
 import { GUI_GROUPS, SETTINGS_CATALOG, buildSettingsCatalog, SETTINGS_GROUPS, resolveSettingsGroup, type ActiveSettingsGroup } from "./settings/catalog";
 import { GUI_SETTING_DEFINITIONS } from "@omp-studio/studio-protocol";
 import { MemoryCredentialPane } from "./settings/MemoryCredentialPane";
+import { RepoPoolSettingsPane } from "./settings/RepoPoolSettingsPane"; // [fork-seam] 仓库池设置组
 
 import { takeSettingsIntent } from "./pageIntents";
 export { SETTINGS_INTENT_KEY, setSettingsIntent, type SettingsGroupId } from "./pageIntents";
@@ -374,6 +375,7 @@ function SettingsPageContent({
       case "permissions": return <><PermissionsTab ctl={ctl} demo={demoRuntime} runtime={runtime} /><FeatureSettingsPane group="permissions" client={client} context={nativeContext} visible={visible} /><FeatureSettingsPane group="tasks" keys={["bash.gitGuard"]} client={client} context={nativeContext} visible={visible} /><FeatureSettingsPane group="shell" client={client} context={nativeContext} visible={visible} /></>;
       case "maintenance": return <><OfficeComponentSettings /><LocalSettings ctl={ctl} section="maintenance" /><AdvancedTab demo={demoRuntime} runtime={runtime} /><FeatureSettingsPane group="experimental" client={client} context={nativeContext} visible={visible} /><FeatureSettingsPane group="maintenance" client={client} context={nativeContext} visible={visible} /><ArtifactStorageSettings client={client} /><NativePreferencesPane client={client} context={nativeContext} visible={visible} groups={["diagnostics"]} /></>;
       case "unsupported": return <UnsupportedSettings />;
+      case "repoPool": return <RepoPoolSettingsPane visible={visible} />; // [fork-seam] 仓库池设置组
     }
   };
 
@@ -393,6 +395,7 @@ function SettingsPageContent({
       case "models": return <><div className="settings-link-row"><button className="btn small outline" disabled={!onOpenModels} onClick={() => onOpenModels?.("providers")}>{zh ? "管理 Provider" : "Manage providers"}</button><button className="btn small outline" disabled={!onOpenModels} onClick={() => onOpenModels?.("roles")}>{zh ? "管理模型角色" : "Manage model roles"}</button></div>{settings}</>;
       case "permissions": return <><PermissionsTab ctl={ctl} demo={demoRuntime} runtime={runtime} registry />{settings}</>;
       case "maintenance": return <><OfficeComponentSettings /><LocalSettings ctl={ctl} section="maintenance" /><AdvancedTab demo={demoRuntime} runtime={runtime} />{settings}<ArtifactStorageSettings client={client} /></>;
+      case "repoPool": return <RepoPoolSettingsPane visible={visible} />; // [fork-seam] 仓库池设置组
     }
   };
 
@@ -422,7 +425,7 @@ function SettingsPageContent({
               id={`set-${id}`} key={id} role="tabpanel" aria-labelledby={`setTab-${id}`} tabIndex={0}>
               {id !== "unsupported" ? <><h3>{label}{preview && marks ? <span className="chip amber xs demo-chip">{t("common.demo")}</span> : null}</h3>
                 <p className="desc">{zh ? "本机外观和应用偏好保存在此设备；运行设置可选择用户配置或当前会话。" : "Appearance and app preferences are stored on this device; Runtime settings can target user configuration or the current session."}</p></> : null}
-              {id !== "unsupported" && (registry.modern || id !== "general" && id !== "appearance") ? <label className="settings-scope small muted">{zh ? "运行设置保存到" : "Save Runtime settings to"}<AppSelect className="select" aria-label={zh ? "运行设置保存范围" : "Runtime setting scope"} value={scope} onChange={event => setScope(event.target.value as "global" | "session")}><option value="global">{zh ? "用户配置" : "User configuration"}</option><option value="session">{zh ? "仅当前会话" : "Current session only"}</option></AppSelect></label> : null}
+              {id !== "unsupported" && id !== "repoPool" && (registry.modern || id !== "general" && id !== "appearance") ? <label className="settings-scope small muted">{zh ? "运行设置保存到" : "Save Runtime settings to"}<AppSelect className="select" aria-label={zh ? "运行设置保存范围" : "Runtime setting scope"} value={scope} onChange={event => setScope(event.target.value as "global" | "session")}><option value="global">{zh ? "用户配置" : "User configuration"}</option><option value="session">{zh ? "仅当前会话" : "Current session only"}</option></AppSelect></label> : null}{/* [fork-seam] 仓库池组是本机数据，不显示运行设置范围 */}
               {groupContent(id)}
             </div>)}
         </div>

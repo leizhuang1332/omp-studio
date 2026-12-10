@@ -1,0 +1,48 @@
+/* [fork] 仓库池设置页（RepoPoolSettingsPane.tsx） */
+
+.repo-pool { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; }
+
+.repo-pool-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.repo-pool-search { flex: 1 1 200px; min-width: 0; }
+
+.repo-pool-demo {
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-8);
+  background: var(--amber-soft);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.repo-pool-form {
+  display: grid; gap: var(--sp-10);
+  padding: var(--sp-14);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  background: var(--surface);
+}
+.repo-pool-form > h4 { margin: 0; font-size: var(--fs-12); font-weight: var(--fw-semibold); color: var(--text-2); }
+.repo-pool-field { display: flex; flex-direction: column; gap: var(--sp-4); font-size: var(--fs-12); color: var(--text-2); }
+.repo-pool-field > .input { width: 100%; min-width: 0; box-sizing: border-box; }
+
+.repo-pool-list {
+  margin: 0; padding: 0; list-style: none;
+  display: flex; flex-direction: column; gap: var(--sp-8);
+}
+.repo-pool-row {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--sp-10);
+  padding: var(--sp-10) var(--sp-14);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  background: var(--surface);
+  transition: border-color var(--dur-fast) var(--ease);
+}
+.repo-pool-row-main { display: flex; flex: 1 1 240px; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.repo-pool-name { font-size: var(--fs-12); font-weight: var(--fw-semibold); color: var(--text); }
+.repo-pool-url, .repo-pool-desc { font-size: var(--fs-11); color: var(--text-3); overflow-wrap: anywhere; }
+.repo-pool-url > b { margin-right: var(--sp-4); font-weight: var(--fw-regular); color: var(--text-faint); }
+.repo-pool-row-actions, .repo-pool-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); font-size: var(--fs-12); color: var(--text); }
+.repo-pool-confirm > span { color: var(--red); }
+.repo-pool-empty { margin: 0; padding: var(--sp-14); border: 1px dashed var(--border); border-radius: var(--r-8); font-size: var(--fs-12); color: var(--text-3); text-align: center; }
+
+.repo-pool-import { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-16); font-size: var(--fs-12); color: var(--text-2); }
+.repo-pool-import > div { flex-basis: 100%; color: var(--text-3); overflow-wrap: anywhere; }

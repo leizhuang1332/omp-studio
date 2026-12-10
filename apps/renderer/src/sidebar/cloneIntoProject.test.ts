@@ -18,7 +18,7 @@ describe("cloneIntoProject", () => {
     });
     expect(onStarted).toHaveBeenCalledWith("request-1");
     settle({ requestId: "request-1", status: "completed", result: { operation: "cloneInto", message: "Repository cloned", workspaceId, path: "libs/widgets" } });
-    await expect(pending).resolves.toBe("libs/widgets");
+    await expect(pending).resolves.toEqual({ path: "libs/widgets" });
   });
 
   it("sends the From and To branches only when they are given", async () => {
@@ -29,7 +29,7 @@ describe("cloneIntoProject", () => {
       workspaceId, operation: { kind: "cloneInto", url: "https://example.invalid/acme/widgets.git", parentPath: "libs", fromBranch: "develop", toBranch: "feature/x" },
     });
     settle({ requestId: "request-1", status: "completed", result: { operation: "cloneInto", message: "Repository cloned", path: "libs/widgets" } });
-    await expect(pending).resolves.toBe("libs/widgets");
+    await expect(pending).resolves.toEqual({ path: "libs/widgets" });
   });
 
   it("leaves the folder and the name to the Host when they are empty", async () => {
@@ -38,7 +38,46 @@ describe("cloneIntoProject", () => {
     await vi.waitFor(() => expect(listeners.size).toBe(1));
     expect(command).toHaveBeenCalledWith("git.execute", { workspaceId, operation: { kind: "cloneInto", url: "https://example.invalid/acme/widgets" } });
     settle({ requestId: "request-1", status: "completed", result: { operation: "cloneInto", message: "Repository cloned", path: "widgets" } });
-    await expect(pending).resolves.toBe("widgets");
+    await expect(pending).resolves.toEqual({ path: "widgets" });
+  });
+
+  it("sends a repository from the pool with its name and addresses instead of a typed URL", async () => {
+    const { client, command, settle, listeners } = gitClientDouble();
+    const onStarted = vi.fn();
+    const repository = { name: "settle-engine", urlSsh: "ssh://git@git.example.invalid:2222/platform/settle-engine.git", urlHttp: "http://git.example.invalid/platform/settle-engine.git" };
+    const pending = cloneIntoProject({ client, workspaceId, url: undefined, repository, parentPath: "libs", directoryName: undefined, fromBranch: "develop", toBranch: undefined, onStarted });
+    await vi.waitFor(() => expect(listeners.size).toBe(1));
+    expect(command).toHaveBeenCalledWith("git.execute", {
+      workspaceId, operation: { kind: "cloneInto", repository, parentPath: "libs", fromBranch: "develop" },
+    });
+    expect(onStarted).toHaveBeenCalledWith("request-1");
+    settle({ requestId: "request-1", status: "completed", result: { operation: "cloneInto", message: "Repository cloned", path: "libs/settle-engine", via: "http" } });
+    await expect(pending).resolves.toEqual({ path: "libs/settle-engine", via: "http" });
+  });
+
+  it("omits empty repository addresses and sends skipSsh only when it is true", async () => {
+    const { client, command, settle, listeners } = gitClientDouble();
+    const skipped = cloneIntoProject({
+      client, workspaceId, url: undefined, repository: { name: "order-center", urlSsh: "", urlHttp: "http://git.example.invalid/platform/order-center.git" },
+      skipSsh: true, parentPath: undefined, directoryName: undefined, fromBranch: undefined, toBranch: undefined,
+    });
+    await vi.waitFor(() => expect(listeners.size).toBe(1));
+    expect(command).toHaveBeenLastCalledWith("git.execute", {
+      workspaceId, operation: { kind: "cloneInto", repository: { name: "order-center", urlHttp: "http://git.example.invalid/platform/order-center.git" }, skipSsh: true },
+    });
+    settle({ requestId: "request-1", status: "completed", result: { operation: "cloneInto", message: "Repository cloned", path: "order-center", via: "ssh" } });
+    await expect(skipped).resolves.toEqual({ path: "order-center", via: "ssh" });
+
+    const probed = cloneIntoProject({
+      client, workspaceId, url: undefined, repository: { urlSsh: "ssh://git@git.example.invalid/platform/order-center.git" },
+      skipSsh: false, parentPath: undefined, directoryName: undefined, fromBranch: undefined, toBranch: undefined,
+    });
+    await vi.waitFor(() => expect(listeners.size).toBe(1));
+    expect(command).toHaveBeenLastCalledWith("git.execute", {
+      workspaceId, operation: { kind: "cloneInto", repository: { urlSsh: "ssh://git@git.example.invalid/platform/order-center.git" } },
+    });
+    settle({ requestId: "request-2", status: "completed", result: { operation: "cloneInto", message: "Repository cloned", path: "order-center" } });
+    await expect(probed).resolves.toEqual({ path: "order-center" });
   });
 
   it("rejects with the Host error when the clone fails", async () => {

@@ -17,6 +17,7 @@ export const SETTINGS_GROUPS = [
   ["voice", "message", "语音", "Voice"],
   ["context", "layers", "上下文与记忆", "Context and memory"],
   ["files", "terminal", "工具与终端", "Tools and terminal"],
+  ["repoPool", "branch", "仓库池", "Repository pool"], // [fork-seam] fork 自有设置组，面板见 RepoPoolSettingsPane.tsx
   ["tasks", "play", "任务与代理", "Tasks and agents"],
   ["models", "settings", "模型与服务", "Models and services"],
   ["permissions", "shield", "权限与安全", "Permissions and security"],

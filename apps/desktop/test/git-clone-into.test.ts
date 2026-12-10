@@ -10,7 +10,7 @@ import type { ClientError, CommandRequestId, GitOperation, WorkspaceId } from "@
 import { WorkspaceRegistry } from "@omp-studio/studio-host";
 
 import { createDesktopGitService } from "../src/git-service.js";
-import { HostProcessRunner, type ProcessRunOptions, type ProcessRunResult } from "../src/git-process.js";
+import { HostProcessError, HostProcessRunner, type ProcessRunOptions, type ProcessRunResult } from "../src/git-process.js";
 
 const execFileAsync = promisify(execFile);
 const request = (value: string) => value as CommandRequestId;
@@ -27,11 +27,23 @@ class RecordingRunner extends HostProcessRunner {
   currentBranch: string | undefined;
   /** A branch name that `git check-ref-format` refuses. */
   invalidBranchName: string | undefined;
+  /** Whether `git ls-remote` over SSH succeeds; the failing case is a refused connection. */
+  sshReachable = true;
+  /** Cancels the request while its SSH probe runs, like a user clicking cancel. */
+  cancelOnProbe = false;
   override async run(options: ProcessRunOptions): Promise<ProcessRunResult> {
+    // 同真实的 runner：已取消的请求不再启动进程。
+    if (options.requestId !== undefined) this.assertNotCancelled(options.requestId);
     this.calls.push(options);
     if (options.args[0] === "check-ref-format") {
-      if (options.args[2] === this.invalidBranchName) return { stdout: "", stderr: "fatal: not a valid branch name", exitCode: 128 };
+      if (options.args[2] === this.invalidBranchName) throw new HostProcessError("fatal: not a valid branch name", 128, "", "fatal: not a valid branch name");
       return { stdout: `${options.args[2]}\n`, stderr: "", exitCode: 0 };
+    }
+    if (options.args[0] === "ls-remote") {
+      if (this.cancelOnProbe && options.requestId !== undefined) this.cancel(options.requestId);
+      // 同真实的 runner：非零退出码以 HostProcessError 拒绝。
+      if (!this.sshReachable) throw new HostProcessError("ssh: connect to host example.invalid port 2222: Connection refused", 128, "", "ssh: connect to host example.invalid port 2222: Connection refused");
+      return { stdout: "", stderr: "", exitCode: 0 };
     }
     if (options.args[0] === "branch") return { stdout: this.currentBranch ? `${this.currentBranch}\n` : "", stderr: "", exitCode: 0 };
     return { stdout: "", stderr: "", exitCode: 0 };
@@ -185,7 +197,79 @@ test("cloneInto refuses an invalid To branch name before running the clone", asy
   }
 });
 
-test("cloneInto runs a real clone onto the To branch and leaves a taken destination to Git", async (context) => {
+test("cloneInto probes SSH for a pool repository and falls back to HTTP", async () => {
+  const { root, project, registry, workspaceId, picker, pickDirectory } = await createFixture();
+  const runner = new RecordingRunner();
+  const service = createDesktopGitService({ registry, pickDirectory, preferencesPath: join(root, "git-preferences.json"), runner });
+  const urlSsh = "ssh://git@example.invalid:2222/acme/tools.git";
+  const urlHttp = "http://example.invalid/acme/tools.git";
+  const repository = { name: "acme-tools", urlSsh, urlHttp };
+  const target = join(project, "libs", "acme-tools");
+  const commands = () => runner.calls.map((call) => [call.args.join(" "), call.cwd, call.requestId, call.timeoutMs]);
+  const argv = () => commands().map((command) => command[0]);
+  try {
+    const overSsh = await service.execute({ workspaceId, operation: { kind: "cloneInto", repository, parentPath: "libs" } }, request("pool-ssh"));
+    assert.equal(overSsh.path, "libs/acme-tools");
+    assert.equal(overSsh.via, "ssh");
+    assert.deepEqual(commands(), [
+      ["ls-remote -- " + urlSsh, join(project, "libs"), "pool-ssh", 10_000],
+      ["clone -- " + urlSsh + " " + target, join(project, "libs"), "pool-ssh", 600_000],
+    ]);
+    runner.calls.length = 0;
+
+    runner.sshReachable = false;
+    const overHttp = await service.execute({ workspaceId, operation: { kind: "cloneInto", repository, parentPath: "libs" } }, request("pool-http"));
+    assert.equal(overHttp.via, "http");
+    assert.deepEqual(argv(), ["ls-remote -- " + urlSsh, "clone -- " + urlHttp + " " + target]);
+    runner.calls.length = 0;
+
+    // 同一批里已判定 SSH 不通：带 skipSsh 时不再探测。
+    const skipped = await service.execute({ workspaceId, operation: { kind: "cloneInto", repository, parentPath: "libs", skipSsh: true } }, request("pool-skip"));
+    assert.equal(skipped.via, "http");
+    assert.deepEqual(argv(), ["clone -- " + urlHttp + " " + target]);
+    runner.calls.length = 0;
+
+    // 只有 HTTP 的仓库直接克隆；手输地址不探测，也没有 via。
+    const httpOnly = await service.execute({ workspaceId, operation: { kind: "cloneInto", repository: { urlHttp: "http://example.invalid/acme/http-only.git" }, parentPath: "libs" } }, request("pool-http-only"));
+    assert.equal(httpOnly.path, "libs/http-only");
+    assert.equal(httpOnly.via, "http");
+    assert.deepEqual(argv(), ["clone -- http://example.invalid/acme/http-only.git " + join(project, "libs", "http-only")]);
+    runner.calls.length = 0;
+    const typed = await service.execute({ workspaceId, operation: { kind: "cloneInto", url: "https://example.invalid/acme/typed", parentPath: "libs" } }, request("typed"));
+    assert.equal(typed.via, undefined);
+    assert.deepEqual(argv(), ["clone -- https://example.invalid/acme/typed " + join(project, "libs", "typed")]);
+    runner.calls.length = 0;
+
+    // 既没有手输地址，仓库池条目也没有地址：不运行 Git。
+    await assert.rejects(
+      service.execute({ workspaceId, operation: { kind: "cloneInto", repository: { name: "no-urls" }, parentPath: "libs" } }, request("no-url")),
+      isInvalidArgument,
+    );
+    assert.equal(runner.calls.length, 0);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a cancel during the SSH probe never starts the clone", async () => {
+  const { root, registry, workspaceId, picker, pickDirectory } = await createFixture();
+  const runner = new RecordingRunner();
+  runner.cancelOnProbe = true;
+  const service = createDesktopGitService({ registry, pickDirectory, preferencesPath: join(root, "git-preferences.json"), runner });
+  try {
+    await assert.rejects(
+      service.execute({ workspaceId, operation: { kind: "cloneInto", repository: { urlSsh: "ssh://git@example.invalid:2222/acme/tools.git", urlHttp: "http://example.invalid/acme/tools.git" }, parentPath: "libs" } }, request("pool-cancel")),
+      (error: unknown) => (error as ClientError).code === "UNAVAILABLE",
+    );
+    assert.deepEqual(runner.calls.map((call) => call.args[0]), ["ls-remote"]);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("cloneInto falls back from an unreachable SSH probe, runs a real clone onto the To branch and leaves a taken destination to Git", async (context) => {
   if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
   const { root, project, registry, workspaceId, picker, pickDirectory } = await createFixture();
   const source = join(root, "source-repo");
@@ -200,12 +284,14 @@ test("cloneInto runs a real clone onto the To branch and leaves a taken destinat
   await git("commit", "--quiet", "-m", "initial");
   await git("branch", "develop");
   const service = createDesktopGitService({ registry, pickDirectory, preferencesPath: join(root, "git-preferences.json") });
-  const operation = { kind: "cloneInto", url: source, parentPath: "libs", fromBranch: "develop", toBranch: "feature/x" } as const;
+  // 端口 1 上没有服务：SSH 探测被拒连后回退到第二条地址（这里是本地源仓库）。
+  const operation = { kind: "cloneInto", repository: { name: "source-repo", urlSsh: "ssh://git@127.0.0.1:1/none.git", urlHttp: source }, parentPath: "libs", fromBranch: "develop", toBranch: "feature/x" } as const;
   const clone = join(project, "libs", "source-repo");
   const output = async (...args: string[]) => (await execFileAsync("git", args, { cwd: clone })).stdout.trim();
   try {
     const result = await service.execute({ workspaceId, operation }, request("clone-real"));
     assert.equal(result.path, "libs/source-repo");
+    assert.equal(result.via, "http");
     assert.equal((await readFile(join(clone, "README.md"), "utf8")).trim(), "cloned");
     assert.equal(await output("branch", "--show-current"), "feature/x");
     assert.equal(await output("rev-parse", "feature/x"), await output("rev-parse", "origin/develop"));

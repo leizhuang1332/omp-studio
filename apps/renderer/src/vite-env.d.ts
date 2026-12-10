@@ -25,6 +25,7 @@ declare global {
    */
   var ompStudio: OmpStudioDesktopApi | undefined;
   var ompStudioRemote: import("../../desktop/src/remote/shared").RemoteApi | undefined;
+  var ompStudioRepoPool: import("../../desktop/src/repo-pool-shared").RepoPoolApi | undefined; // [fork-seam] fork 自有仓库池桥，见 doc/fork-seams.md
 
   /**
    * Read-only GPU / low-spec performance profile (P0-6). Absent in a browser

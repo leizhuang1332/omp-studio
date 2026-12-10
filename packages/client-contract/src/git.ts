@@ -191,12 +191,13 @@ export interface GitOperationResult {
   readonly createdWorkspaceId?: WorkspaceId;
   readonly url?: string;
   readonly path?: string; // [fork-seam] `cloneInto` 新建目录的工作区相对路径；fork 自有，见 doc/fork-seams.md
+  readonly via?: "ssh" | "http"; // [fork-seam] `cloneInto` 实际使用的传输（仓库池的 SSH / HTTP）；fork 自有，见 doc/fork-seams.md
 }
 
 export type GitOperation =
   | { readonly kind: "init" }
   | { readonly kind: "clone"; readonly url: string; readonly directoryName?: string }
-  | { readonly kind: "cloneInto"; readonly url: string; readonly parentPath?: string; readonly directoryName?: string; readonly fromBranch?: string; readonly toBranch?: string } // [fork-seam] 克隆到项目内目录且不注册项目；实现在 apps/desktop/src/git-clone-into.ts
+  | { readonly kind: "cloneInto"; readonly url?: string; readonly repository?: { readonly name?: string; readonly urlSsh?: string; readonly urlHttp?: string }; readonly skipSsh?: boolean; readonly parentPath?: string; readonly directoryName?: string; readonly fromBranch?: string; readonly toBranch?: string } // [fork-seam] 克隆到项目内目录且不注册项目；`url` 手输地址与 `repository`（仓库池）二选一；实现在 apps/desktop/src/git-clone-into.ts
   | { readonly kind: "stage"; readonly paths: ReadonlyArray<string> }
   | { readonly kind: "unstage"; readonly paths: ReadonlyArray<string> }
   | { readonly kind: "discard"; readonly paths: ReadonlyArray<string>; readonly expectedRevision: string }

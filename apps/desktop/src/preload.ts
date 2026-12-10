@@ -37,6 +37,8 @@ import {
 import { REMOTE_CHANNELS, type RemoteApi } from "./remote/shared.js";
 import { createOmpStudioChromeApi, subscribeChannel } from "./chrome-api.js";
 import { createPerfProfileApi } from "./perf-profile-shared.js";
+// [fork-seam] 仓库池私有桥（repo-pool-shared.ts）。
+import { REPO_POOL_CHANNELS, type RepoPoolApi } from "./repo-pool-shared.js";
 
 /**
  * Electron `ipcRenderer.on` calls `(IpcRendererEvent, payload)`. The Host
@@ -95,6 +97,16 @@ const remoteApi: RemoteApi = {
   onChanged: listener => subscribeChannel(ipcRenderer, REMOTE_CHANNELS.changed, listener),
 };
 contextBridge.exposeInMainWorld("ompStudioRemote", Object.freeze(remoteApi));
+// [fork-seam] 仓库池：与 ompStudioRemote 同样的固定通道 + 订阅，不暴露通用 invoke。
+const repoPoolApi: RepoPoolApi = {
+  list: () => ipcRenderer.invoke(REPO_POOL_CHANNELS.list),
+  save: entry => ipcRenderer.invoke(REPO_POOL_CHANNELS.save, entry),
+  remove: id => ipcRenderer.invoke(REPO_POOL_CHANNELS.remove, id),
+  importYaml: () => ipcRenderer.invoke(REPO_POOL_CHANNELS.importYaml),
+  exportYaml: () => ipcRenderer.invoke(REPO_POOL_CHANNELS.exportYaml),
+  onChanged: listener => subscribeChannel(ipcRenderer, REPO_POOL_CHANNELS.changed, listener),
+};
+contextBridge.exposeInMainWorld("ompStudioRepoPool", Object.freeze(repoPoolApi));
 contextBridge.exposeInMainWorld("ompStudioChrome", createOmpStudioChromeApi(ipcRenderer, webUtils));
 contextBridge.exposeInMainWorld("ompStudioMobileAccess", Object.freeze({
   status: () => ipcRenderer.invoke(MOBILE_ACCESS_CHANNELS.status),

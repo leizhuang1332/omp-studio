@@ -44,6 +44,7 @@ import { buildGitStatusLookup } from "../git/treeStatus";
 import { type Route, type ShellChrome, type ViewState } from "../workbench/types";
 import { RealFileTree, type WorkspaceCreationKind } from "./WorkspaceTree";
 import { ExplorerCloneInto } from "./ExplorerCloneInto"; // [fork-seam] fork 自有，见 doc/fork-seams.md
+import { REPO_POOL_SETTINGS_EVENT } from "../repoPool/settingsIntent"; // [fork-seam] fork 自有「克隆到此处」打开仓库池设置，见 doc/fork-seams.md
 import { snapshotFrom } from "../workbench/shellState";
 import { AppMenu, ThreadActionMenuItems, ThreadRowMenu } from "../workbench/menus";
 import { CopySessionMenuItem } from "../composer/SessionReferences";
@@ -74,6 +75,12 @@ function runtimeStatusLabel(runtime: ClientBootstrap["runtime"] | undefined, t: 
 }
 
 export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDialog, ompMenuAnchorRef, railCollapsed = false, avatarRef, footerBoxRef, renderFilesPanels = true }: { renderFilesPanels?: boolean; state: ViewState; chrome: ShellChrome; client: StudioClient; onRoute: (route: Route) => void; onOpenAppUpdateDialog: () => void; ompMenuAnchorRef?: RefObject<HTMLButtonElement | null>; /** 左栏（rail）收起时，用户/环境入口回到侧栏底部。 */ railCollapsed?: boolean; /** 底栏里的头像圆本身：壳要量它，才能在收起/展开时把头像交接到位。 */ avatarRef?: RefObject<HTMLElement | null>; /** 底栏盒子本身：壳要用它的底边换算头像落点，这里用它盯实时高度。 */ footerBoxRef?: RefObject<HTMLElement | null> }) {
+  // [fork-seam] 克隆弹窗的「管理仓库池…」经窗口事件请求打开设置：文件面板里拿不到 onRoute，由这里导航。
+  useEffect(() => {
+    const openRepoPool = () => onRoute("settings");
+    window.addEventListener(REPO_POOL_SETTINGS_EVENT, openRepoPool);
+    return () => window.removeEventListener(REPO_POOL_SETTINGS_EVENT, openRepoPool);
+  }, [onRoute]);
   const { document, window } = useConversationDom();
   const mdi = useConversationView();
   const { t, resolvedLanguage } = useI18n();

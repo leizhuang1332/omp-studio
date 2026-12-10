@@ -497,6 +497,7 @@ macOS host 日志：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-
 | `models.*` | `ModelConfigPage` → `omp-models-adapter.ts`（写 `models.yml` / `config.yml`） |
 | `skills.*` / `mcp.*` / `plugins.setEnabled` | 抽屉 / Capabilities：`skills.reveal` / `skills.revealRoot` 开系统目录；`mcp.refresh` / `mcp.test` / `mcp.logs.get` 为 Host 探测；Slash 执行走 Composer `runSlashCommand` |
 | `git.*` / `github.*` | Git 面板 → `git-service.ts` / `github-service.ts` |
+| `git.execute` 的 `cloneInto`（fork）与仓库池 | Explorer「克隆到此处」→ `sidebar/cloneIntoProject.ts` → facade → `apps/desktop/src/git-clone-into.ts`（仓库池条目先 `ls-remote` 探测 SSH，不通回退 HTTP）；仓库池本身走 Main 私有桥 `ompStudioRepoPool` → `repo-pool-{ipc,store}.ts`，设置页 `settings/RepoPoolSettingsPane.tsx`；接缝见 `doc/fork-seams.md` |
 | `workspace.fileTree` | `sidebar/WorkspaceTree.tsx` `RealFileTree` → `workspace-files.ts` |
 | `workspace.paths.resolve` | 对话正文路径链接 `files/{fileLinks,pathResolution,fileBackend}.tsx,ts` → facade 按 `isSystemFilePath` 分流 → `workspace-files.ts` / `system-files.ts` 的 `resolveAll` |
 | `fs.*` | `fileBrowser/fileBrowserSource.ts`、`files/fileBackend.ts` → facade → `apps/desktop/src/system-files.ts`；本机／SSH 同一服务，`file-resources.ts` 承载媒体 Range 读取 |

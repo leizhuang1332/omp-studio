@@ -6,6 +6,8 @@ import { installRemoteRuntime } from "./remote/install.js";
 import { RemoteTerminalManager } from "./remote/terminal.js";
 import { RemoteConnectionManager } from "./remote/manager.js";
 import { registerRemoteIpc } from "./remote/ipc.js";
+import { RepoPoolStore } from "./repo-pool-store.js"; // [fork-seam] fork 自有仓库池，见 doc/fork-seams.md
+import { registerRepoPoolIpc } from "./repo-pool-ipc.js"; // [fork-seam] fork 自有仓库池，见 doc/fork-seams.md
 import { RemoteEnvironmentInstaller } from "./remote/environment-installer.js";
 import { LocalCredentialVault } from "./remote/local-vault.js";
 import { connectRemoteServices } from "./remote/connected-services.js";
@@ -836,6 +838,26 @@ export async function main(): Promise<void> {
       await installRemoteRuntime(remoteConnections, id, picked.filePaths[0], trustedKeys);
       return { installed: true };
     } });
+    // [fork-seam] 仓库池：文件在 stateRoot/repos.yaml，校验与写入都在 store 里。
+    const repoPoolIpc = registerRepoPoolIpc({
+      ipc: ipcMain,
+      store: new RepoPoolStore(join(desktopPaths().stateRoot, "repos.yaml")),
+      isTrusted: isTrustedSender,
+      showOpenDialog: async sender => {
+        const owner = BrowserWindow.fromWebContents(sender as WebContents);
+        const options = { title: desktopText("导入仓库池", "Import Repository Pool"), defaultPath: "repos.yaml", properties: ["openFile"] as Array<"openFile">, filters: [{ name: "YAML", extensions: ["yaml", "yml"] }] };
+        const picked = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+        return { cancelled: picked.canceled, filePath: picked.filePaths[0] };
+      },
+      showSaveDialog: async sender => {
+        const owner = BrowserWindow.fromWebContents(sender as WebContents);
+        const options = { title: desktopText("导出仓库池", "Export Repository Pool"), defaultPath: "repos.yaml", filters: [{ name: "YAML", extensions: ["yaml", "yml"] }] };
+        const picked = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+        return { cancelled: picked.canceled, filePath: picked.filePath };
+      },
+      readFile: path => readFile(path, "utf8"),
+      writeFile: (path, text) => writeFile(path, text, "utf8"),
+    });
     const disposeChrome = registerTitleBarOverlayIpc({ isTrustedSender, hasTitleBarOverlay: sender => sender === window.webContents });
     const disposeLanguage = registerDesktopLanguageIpc({ isTrustedSender });
     const disposeNotify = registerChromeNotifyIpc({
@@ -1273,6 +1295,7 @@ export async function main(): Promise<void> {
         disposeLanguage();
         disposeChrome();
         remoteIpc.dispose();
+        repoPoolIpc.dispose(); // [fork-seam] 仓库池 IPC 随 Host 一起释放
         mobile.dispose();
         webAccess.dispose();
         ipc.dispose();

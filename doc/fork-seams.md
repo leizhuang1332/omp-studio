@@ -13,8 +13,8 @@
    - `node scripts/check.mjs --only desktop`
    - `node scripts/check.mjs --only renderer`
 3. 跑 fork 自己的测试。它们不在 `scripts/core-suites.mjs` 的核心名单里：
-   - desktop 构建完成后：`node --test apps/desktop/dist/test/git-clone-into.test.js`
-   - 在 `apps/renderer` 下：`npx vitest run src/sidebar/cloneIntoProject.test.ts src/sidebar/CloneIntoDialog.test.tsx src/sidebar/ExplorerCloneInto.test.tsx`
+   - desktop 构建完成后：`node --test apps/desktop/dist/test/git-clone-into.test.js apps/desktop/dist/test/repo-pool-store.test.js apps/desktop/dist/test/repo-pool-ipc.test.js`
+   - 在 `apps/renderer` 下：`npx vitest run src/sidebar/cloneIntoProject.test.ts src/sidebar/CloneIntoDialog.test.tsx src/sidebar/ExplorerCloneInto.test.tsx src/sidebar/RepoPicker.test.tsx src/settings/RepoPoolSettingsPane.test.tsx`
 4. 上游实现了同类能力时，删除对应的 fork 文件和接缝，改用上游实现。
 
 ## Explorer「克隆到此处」
@@ -98,3 +98,58 @@
 | 文件 | 锚点 | 内容 |
 |---|---|---|
 | `scripts/preview.mjs` | 启动桌面进程的 `start(electronExecutable, …)` 里 `env` 之前 | `windowsHide: false` |
+
+## 仓库池与批量克隆
+
+「克隆到此处」可以从仓库池多选仓库，最多 3 个并发克隆；仓库池条目先用 `git ls-remote` 探测 SSH，不通回退 HTTP。仓库池文件是 `stateRoot/repos.yaml`，格式即导入 / 导出格式，在设置「仓库池」里管理。设计见 `dev-docs/repo-pool-and-batch-clone.md`。
+
+### 接缝
+
+| 文件 | 锚点 | 内容 |
+|---|---|---|
+| `apps/desktop/src/preload.ts` | `createPerfProfileApi` 的 import 之后 | import `REPO_POOL_CHANNELS`、`RepoPoolApi` |
+| `apps/desktop/src/preload.ts` | `exposeInMainWorld("ompStudioRemote", …)` 之后 | 冻结对象 `ompStudioRepoPool`（固定通道，不暴露通用 invoke） |
+| `apps/desktop/src/main.ts` | `registerRemoteIpc` 的 import 之后 | import `RepoPoolStore`、`registerRepoPoolIpc` |
+| `apps/desktop/src/main.ts` | `registerRemoteIpc({ … })` 之后 | 注册仓库池 IPC：文件在 `stateRoot/repos.yaml`，注入打开 / 另存为对话框与文件读写 |
+| `apps/desktop/src/main.ts` | `remoteIpc.dispose()` 之后 | `repoPoolIpc.dispose()` |
+| `apps/renderer/src/vite-env.d.ts` | `ompStudioRemote` 声明之后 | `ompStudioRepoPool` 的类型声明 |
+| `packages/client-contract/src/git.ts` | `GitOperationResult` 的 `path` 之后 | `via?: "ssh" \| "http"` |
+| `apps/renderer/src/pageIntents.ts` | `SettingsGroupId`、`SETTINGS_GROUPS` | 追加 `"repoPool"`（改已有行） |
+| `apps/renderer/src/settings/catalog.ts` | 「工具与终端」之后 | `["repoPool", "branch", "仓库池", "Repository pool"]` |
+| `apps/renderer/src/SettingsPage.tsx` | `MemoryCredentialPane` 的 import 之后 | import `RepoPoolSettingsPane` |
+| `apps/renderer/src/SettingsPage.tsx` | `legacyGroupContent`、`groupContent` 两个 switch 末尾 | `case "repoPool"` |
+| `apps/renderer/src/SettingsPage.tsx` | 「运行设置保存到」那一行 | 仓库池组不显示该选择器（改已有行） |
+| `apps/renderer/src/sidebar/AppSidebar.tsx` | `ExplorerCloneInto` 的 import 之后 | import `REPO_POOL_SETTINGS_EVENT` |
+| `apps/renderer/src/sidebar/AppSidebar.tsx` | `AppSidebar` 签名之后 | 监听该窗口事件并 `onRoute("settings")`：文件面板里拿不到导航回调 |
+| `apps/renderer/src/i18n/locales/{zh,en}.ts` | `forkExt.cloneInto` 之后 | `forkExt.repoPool` 段；`cloneInto` 段追加选择器与批量文案 |
+
+`cloneInto` 的 `url?`、`repository?`、`skipSsh?` 落在它自己那行 fork 成员上，不新增接缝。依赖：`apps/desktop/package.json` 显式声明 `yaml`，锁文件由 `npm install --package-lock-only` 生成。
+
+### fork 自有文件
+
+| 文件 | 职责 |
+|---|---|
+| `apps/desktop/src/repo-pool-shared.ts` | 私有桥契约：通道、条目类型、`RepoPoolApi` |
+| `apps/desktop/src/repo-pool-store.ts` | 存储：`repos.yaml` 读写、唯一一处校验、按 id 合并导入；文件损坏时先备份 `.bak`，再由导入恢复 |
+| `apps/desktop/src/repo-pool-ipc.ts` | IPC 注册；对话框与文件读写由 `main.ts` 注入，模块不依赖 Electron |
+| `apps/desktop/test/repo-pool-{store,ipc}.test.ts` | Host 测试 |
+| `apps/renderer/src/repoPool/useRepoPoolEntries.ts` | 只读入口：预览读 fixture，真实读桥并在变更后重读 |
+| `apps/renderer/src/repoPool/settingsIntent.ts` | 「管理仓库池…」：写设置意图并发窗口事件，由侧栏接缝导航 |
+| `apps/renderer/src/preview/repoPoolPreview.ts` | 预览演示数据 |
+| `apps/renderer/src/settings/RepoPoolSettingsPane.tsx`、`repoPool.css` | 设置页「仓库池」 |
+| `apps/renderer/src/sidebar/RepoPicker.tsx` | 克隆弹窗的仓库选择器（左栏列表、右栏已选） |
+| `apps/renderer/src/sidebar/{RepoPicker,CloneIntoDialog,ExplorerCloneInto,cloneIntoProject}.test.*`、`settings/RepoPoolSettingsPane.test.tsx` | 界面测试 |
+
+### 依赖的上游符号
+
+- **Host**：`main.ts` 里的 `desktopPaths().stateRoot`、`isTrustedSender`、`dialog`、`BrowserWindow`；`preload.ts` 的 `subscribeChannel`、`contextBridge`。
+- **界面**：`pageIntents.ts` 的 `SettingsGroupId`；`settings/catalog.ts` 的 `SETTINGS_GROUPS`；`SettingsPage.tsx` 的两个内容 switch；`AppSidebar.tsx` 的 `onRoute`；`hostError.ts` 的 `hostErrorMessage`；`preview/PreviewContext.tsx` 的 `usePreviewMode`。
+- **样式**：`SettingRow.tsx` 的 `SettingSection`、`workspaces/StatusBits.tsx` 的 `Callout`。
+- **词典**：`forkExt.repoPool.*`、`forkExt.cloneInto.*`。
+
+### 约定
+
+- 仓库池数据只走 Main 私有桥，不进 client-contract；克隆时把仓库的名称和地址放进 `cloneInto` 操作。
+- 校验只在 `repo-pool-store.ts`，设置页不预检。
+- 批量克隆由渲染层调度，每个仓库一个命令、一个 requestId；并发上限是 `ExplorerCloneInto.tsx` 里的常量。
+- 改了 preload：发布前跑 `npm run test:tooling` 与 `npm run check -- --production`。

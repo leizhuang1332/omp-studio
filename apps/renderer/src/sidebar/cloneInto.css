@@ -58,3 +58,14 @@
   overflow-wrap: anywhere;
 }
 .clone-into-dialog .create-project-error > .icon { flex: none; }
+.clone-into-batch { display: grid; gap: var(--sp-8); }
+.clone-into-batch-title { margin: 0; color: var(--text-2); font-size: var(--fs-12); }
+.clone-into-rows { display: grid; gap: var(--sp-4); margin: 0; padding: 0; max-height: 220px; overflow: auto; list-style: none; }
+.clone-into-row { display: flex; align-items: center; gap: var(--sp-8); min-width: 0; padding: var(--sp-6) var(--sp-10); border: 1px solid var(--border); border-radius: var(--r-6); font-size: var(--fs-12); }
+.clone-into-row > .icon { flex: none; color: var(--text-2); }
+.clone-into-row[data-status="done"] > .icon { color: var(--accent); }
+.clone-into-row-name { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.clone-into-row-status { flex: 1; min-width: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.clone-into-row[data-status="failed"] .clone-into-row-status { color: var(--red); }
+.clone-into-row[data-status="cancelled"] .clone-into-row-name,
+.clone-into-row[data-status="waiting"] .clone-into-row-status { color: var(--text-faint); }

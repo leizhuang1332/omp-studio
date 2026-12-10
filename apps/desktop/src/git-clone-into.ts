@@ -22,6 +22,8 @@ const CLONE_TIMEOUT_MS = 10 * 60_000;
 const CLONE_OUTPUT_LIMIT = 16 * 1024 * 1024;
 /** 分支名预检和克隆后的建分支都是本地命令。 */
 const BRANCH_TIMEOUT_MS = 60_000;
+/** SSH 可达性探测：本机实测端口拒连约 2 秒失败、不可达地址 21 秒，超时卡在 10 秒。 */
+const SSH_PROBE_TIMEOUT_MS = 10_000;
 
 export type CloneIntoOperation = Extract<GitOperation, { kind: "cloneInto" }>;
 
@@ -80,6 +82,20 @@ async function isValidBranchName(deps: CloneIntoDependencies, cwd: string, name:
 }
 
 /**
+ * 仓库池的仓库先探测 SSH：`git ls-remote` 失败（连不上、认证失败、无权限、超时）都算不通，
+ * 回退到 HTTP。HTTP 不探测，克隆时才会弹登录框。探测期间的取消不用在这里识别，
+ * 下一步克隆开始前 HostProcessRunner 会拒绝已取消的请求。
+ */
+async function sshReachable(deps: CloneIntoDependencies, cwd: string, url: string, requestId: CommandRequestId): Promise<boolean> {
+  try {
+    await deps.git(cwd, ["ls-remote", "--", url], { requestId, timeoutMs: SSH_PROBE_TIMEOUT_MS, phase: "probing" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 克隆后从检出的提交新建并切到 `to`。克隆只带出一个本地分支，所以 `to` 与当前分支
  * 同名（含 To === From）就是不新建也不切换。
  */
@@ -99,9 +115,10 @@ async function switchToNewBranch(deps: CloneIntoDependencies, target: string, to
 
 /**
  * 在 `workspaceId` 项目的 `parentPath` 目录（留空 = 项目根）下执行 `git clone`。
- * 目录名取 `directoryName`，没给时从仓库地址推导。`fromBranch` 是检出的分支（留空 =
- * 仓库默认分支），`toBranch` 非空时在它之上新建该分支并切换。返回值里的 `path` 是新目录的
- * 工作区相对路径，文件树刷新后用它定位。
+ * 地址有两种：手输的 `url` 原样克隆；仓库池的 `repository` 先探测 SSH，不通就走 HTTP。
+ * 目录名取 `directoryName`，其次仓库池的名称，最后从地址推导。`fromBranch` 是检出的分支
+ * （留空 = 仓库默认分支），`toBranch` 非空时在它之上新建该分支并切换。返回值里的 `path` 是
+ * 新目录的工作区相对路径，文件树刷新后用它定位；`via` 是仓库池仓库实际使用的传输。
  */
 export async function cloneIntoDirectory(
   operation: CloneIntoOperation,
@@ -114,7 +131,13 @@ export async function cloneIntoDirectory(
   const parentPath = operation.parentPath ? deps.normalizeRelativePath(operation.parentPath) : "";
   const parent = parentPath ? resolve(root, ...parentPath.split("/")) : root;
   await assertDestinationDirectory(root, parent);
-  const guessed = operation.directoryName ?? operation.url.replace(/[\\/]$/u, "").split(/[\\/:]/u).pop()?.replace(/\.git$/u, "") ?? "repository";
+  const pool = operation.repository;
+  const ssh = pool?.urlSsh || undefined;
+  const http = pool?.urlHttp || undefined;
+  const source = http ?? ssh ?? operation.url;
+  if (source === undefined) throw invalidArgument("缺少仓库地址", "A repository URL is required");
+  // 用 HTTP 那条地址推导目录名，换传输时目录名不变。
+  const guessed = operation.directoryName ?? pool?.name ?? source.replace(/[\\/]$/u, "").split(/[\\/:]/u).pop()?.replace(/\.git$/u, "") ?? "repository";
   const name = deps.sanitizeDirectoryName(guessed);
   const from = operation.fromBranch || undefined;
   const to = operation.toBranch || undefined;
@@ -123,7 +146,10 @@ export async function cloneIntoDirectory(
     throw invalidArgument("分支名无效", "Invalid branch name");
   }
   const target = resolve(parent, name);
-  await deps.git(parent, ["clone", ...(from ? ["--branch", deps.assertRef(from)] : []), "--", deps.assertRemoteUrl(operation.url), target], {
+  // 同一批里已判定 SSH 不通时带 skipSsh，不再探测。
+  const useSsh = ssh !== undefined && operation.skipSsh !== true && (await sshReachable(deps, parent, deps.assertRemoteUrl(ssh), requestId));
+  const url = useSsh ? ssh : source;
+  await deps.git(parent, ["clone", ...(from ? ["--branch", deps.assertRef(from)] : []), "--", deps.assertRemoteUrl(url), target], {
     requestId,
     timeoutMs: CLONE_TIMEOUT_MS,
     outputLimit: CLONE_OUTPUT_LIMIT,
@@ -131,5 +157,6 @@ export async function cloneIntoDirectory(
   });
   const path = parentPath ? `${parentPath}/${name}` : name;
   if (to !== undefined) await switchToNewBranch(deps, target, to, requestId, path);
-  return { operation: operation.kind, message: "Repository cloned", workspaceId, path };
+  const via = pool === undefined ? undefined : url === ssh ? "ssh" : "http";
+  return { operation: operation.kind, message: "Repository cloned", workspaceId, path, ...(via ? { via } : {}) };
 }

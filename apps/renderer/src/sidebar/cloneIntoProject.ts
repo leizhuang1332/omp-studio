@@ -1,13 +1,24 @@
 import type { CommandRequestId, GitOperationResult, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { waitReceipt } from "../hostError";
 
+/** 来自仓库池的仓库：Host 先探测 `urlSsh`，不通就走 `urlHttp`。 */
+export interface CloneIntoRepository {
+  readonly name?: string | undefined;
+  readonly urlSsh?: string | undefined;
+  readonly urlHttp?: string | undefined;
+}
+
 export interface CloneIntoProjectInput {
   readonly client: StudioClient;
   readonly workspaceId: WorkspaceId;
-  readonly url: string;
+  /** 手输的仓库地址；与 `repository` 二选一，留空时不发。 */
+  readonly url: string | undefined;
+  readonly repository?: CloneIntoRepository | undefined;
+  /** 同一批里已判定某主机的 SSH 不通时为 true：不再探测，直接走 HTTP。 */
+  readonly skipSsh?: boolean | undefined;
   /** 接收克隆的项目目录（工作区相对路径）；undefined = 项目根。 */
   readonly parentPath: string | undefined;
-  /** 可选目录名；留空时由 Host 从仓库地址推导。 */
+  /** 可选目录名；留空时由 Host 取仓库池的名称，或从仓库地址推导。 */
   readonly directoryName: string | undefined;
   /** 可选源分支；留空时检出仓库默认分支。 */
   readonly fromBranch: string | undefined;
@@ -17,17 +28,29 @@ export interface CloneIntoProjectInput {
   readonly onStarted?: (requestId: CommandRequestId) => void;
 }
 
+/** 克隆结果：新目录的工作区相对路径；仓库池的仓库还带实际使用的传输。 */
+export interface CloneIntoResult {
+  readonly path: string;
+  readonly via?: "ssh" | "http" | undefined;
+}
+
 /**
  * 通过 Host 的 `git.execute`（`cloneInto`）把仓库克隆进项目，等克隆命令的终态回执。
  * 成功时返回新目录的工作区相对路径；失败（包括被取消）时带着 Host 的错误 reject。
  */
-export async function cloneIntoProject(input: CloneIntoProjectInput): Promise<string> {
-  const { client, workspaceId, url } = input;
+export async function cloneIntoProject(input: CloneIntoProjectInput): Promise<CloneIntoResult> {
+  const { client, workspaceId, url, repository } = input;
   const handle = await client.command("git.execute", {
     workspaceId,
     operation: {
       kind: "cloneInto",
-      url,
+      ...(url ? { url } : {}),
+      ...(repository ? { repository: {
+        ...(repository.name ? { name: repository.name } : {}),
+        ...(repository.urlSsh ? { urlSsh: repository.urlSsh } : {}),
+        ...(repository.urlHttp ? { urlHttp: repository.urlHttp } : {}),
+      } } : {}),
+      ...(input.skipSsh === true ? { skipSsh: true } : {}),
       ...(input.parentPath ? { parentPath: input.parentPath } : {}),
       ...(input.directoryName ? { directoryName: input.directoryName } : {}),
       ...(input.fromBranch ? { fromBranch: input.fromBranch } : {}),
@@ -38,7 +61,7 @@ export async function cloneIntoProject(input: CloneIntoProjectInput): Promise<st
   // 克隆没有合适的协议期限：git 进程的超时由 Host 自己掌握。
   const result = await waitReceipt<GitOperationResult>(client, handle.requestId, null);
   if (result.path === undefined) throw new Error("cloneInto receipt did not report the cloned path");
-  return result.path;
+  return { path: result.path, ...(result.via ? { via: result.via } : {}) };
 }
 
 /** 请求 Host 中止正在运行的 Git 命令；那条命令自己的回执随之失败。 */

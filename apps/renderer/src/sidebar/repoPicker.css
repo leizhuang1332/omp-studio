@@ -1,0 +1,144 @@
+/* Explorer「克隆到此处」对话框的仓库选择器（RepoPicker.tsx）。输入框沿用 cloneInto.css 的
+   .clone-into-input；这里只定义 ▾ 按钮、已选标签和两栏面板。面板照 AppSelect 弹出层的做法
+   portal 进对话框并用 fixed 定位，坐标由组件按包含块换算。 */
+.repo-picker { display: grid; gap: var(--sp-6); min-width: 0; }
+.repo-picker-field:has([aria-expanded="true"]) { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-softer); }
+.repo-picker-toggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: var(--sp-4);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.repo-picker-toggle:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.repo-picker-toggle:disabled { color: var(--text-faint); cursor: default; }
+.repo-picker-toggle .icon { transition: transform var(--dur-fast) var(--ease); }
+.repo-picker-field:has([aria-expanded="true"]) .repo-picker-toggle .icon { transform: rotate(180deg); color: var(--accent); }
+.repo-picker-reason { margin: 0; color: var(--text-faint); font-size: var(--fs-11); line-height: 1.5; }
+
+/* 收起时已选仓库以标签列在输入框下方；× 不进 Tab 序列，键盘用取消勾选移除。 */
+.repo-picker-chips { display: flex; flex-wrap: wrap; gap: var(--sp-6); margin: 0; padding: 0; list-style: none; }
+.repo-picker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 100%;
+  height: 28px;
+  padding: 0 var(--sp-4) 0 var(--sp-10);
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+.repo-picker-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-picker-remove {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-4);
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.repo-picker-remove:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.repo-picker-remove:disabled { cursor: default; opacity: 0.6; }
+
+.repo-picker-panel {
+  position: fixed;
+  z-index: calc(var(--z-modal) + 2);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: var(--sp-6);
+  overflow: hidden;
+  border: 1px solid var(--border-float);
+  border-radius: var(--r-8);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+  animation: var(--motion-pop);
+}
+.repo-picker-panel[data-side="top"] { --pop-from: 1; transform-origin: bottom center; }
+.repo-picker-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.repo-picker-pane + .repo-picker-pane { margin-left: var(--sp-6); padding-left: var(--sp-6); border-left: 1px solid var(--border); }
+.repo-picker-pane-title {
+  flex: none;
+  padding: var(--sp-2) var(--sp-8) var(--sp-6);
+  color: var(--text-faint);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-medium);
+}
+.repo-picker-options,
+.repo-picker-picked {
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  max-height: 260px;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.repo-picker-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  padding: var(--sp-6) var(--sp-8);
+  border-radius: var(--r-6);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.repo-picker-option[data-active] { background: var(--surface-hover); color: var(--text); }
+.repo-picker-option[aria-selected="true"],
+.repo-picker-option[aria-selected="true"][data-active] { background: var(--accent-softer); color: var(--text); }
+.repo-picker-check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-4);
+  background: var(--surface);
+  color: var(--accent);
+}
+.repo-picker-option[aria-selected="true"] .repo-picker-check { border-color: var(--accent-border); background: var(--accent-soft); }
+.repo-picker-check .icon { width: 10px; height: 10px; }
+.repo-picker-option-text { display: grid; gap: 2px; min-width: 0; }
+.repo-picker-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--fs-12); }
+.repo-picker-option-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-size: var(--fs-11); }
+.repo-picker-empty { padding: var(--sp-12) var(--sp-8); color: var(--text-3); font-size: var(--fs-12); text-align: center; }
+.repo-picker-picked-row { display: flex; align-items: center; gap: var(--sp-8); min-height: 28px; padding: var(--sp-2) var(--sp-4) var(--sp-2) var(--sp-8); }
+.repo-picker-picked-row .repo-picker-option-name { flex: 1; }
+.repo-picker-note { margin: var(--sp-6) var(--sp-8) var(--sp-2); color: var(--text-3); font-size: var(--fs-12); }
+.repo-picker-note-error { color: var(--red); overflow-wrap: anywhere; }
+.repo-picker-manage {
+  justify-self: start;
+  margin: var(--sp-2) var(--sp-8);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-12);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.repo-picker-panel-single { grid-template-columns: minmax(0, 1fr); }
+.repo-picker-panel-single .repo-picker-note { margin: var(--sp-2) var(--sp-8); }
