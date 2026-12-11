@@ -15,7 +15,7 @@ import {
   type TurnFileChange,
 } from "./toolMeta";
 import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CONVERSATION_REVEAL, revealMountedConversationItem, type ConversationRevealRequest } from "./conversationReveal";
 import { ConversationVirtualList } from "./ConversationVirtualList";
 import type { ConversationTreeActionsProps } from "./BranchNavPill";
@@ -23,6 +23,17 @@ import { usePreviewMode } from "../preview/PreviewContext";
 
 /** One rendered transcript item plus the inputs it was built from. */
 type RenderedItem = { readonly deps: readonly unknown[]; readonly element: ReactNode };
+
+// A rendered row owns callbacks into the workbench. Keep it only as long as
+// the virtualizer mounts this row, even when its transcript data stays in history.
+const MountedTranscriptItem = memo(function MountedTranscriptItem({ index, render }: {
+  index: number; render: (index: number, previous?: RenderedItem) => RenderedItem;
+}) {
+  const cached = useRef<RenderedItem>(undefined);
+  const item = render(index, cached.current);
+  cached.current = item;
+  return item.element;
+});
 
 function sameDeps(previous: readonly unknown[], next: readonly unknown[]): boolean {
   if (previous.length !== next.length) return false;
@@ -262,6 +273,7 @@ export function ConvoTranscript({
   scrollerRef,
   rows,
   stateScopeKey = "",
+  rowHeightPanelKey,
   sessionId,
   demo,
   onRestore,
@@ -284,6 +296,7 @@ export function ConvoTranscript({
   rows: readonly TimelineRow[];
   /** UI disclosure state belongs to one conversation, independently of virtual row mounts. */
   stateScopeKey?: string;
+  rowHeightPanelKey?: string;
   sessionId?: string;
   demo?: boolean;
   onRestore?: (requestId: string) => void;
@@ -343,6 +356,8 @@ export function ConvoTranscript({
   const revealRef = useRef<((index: number, mounted: () => void) => void) | null>(null);
   const revealData = useRef({ rows, visualItems });
   revealData.current = { rows, visualItems };
+  // The parent attaches its scroller ref after child layout effects. Register
+  // once React has committed that ref and before the next reveal animation frame.
   useEffect(() => {
     const scroller = scrollerRef?.current;
     if (!scroller) return;
@@ -374,15 +389,7 @@ export function ConvoTranscript({
    * subtree on reference equality alone, so a frame that only moved one row's
    * height costs one row.
    */
-  const itemCache = useRef<Map<string, RenderedItem>>(new Map());
-  const itemKeys = useMemo(() => {
-    const keys = visualItems.map((item) => item.key);
-    const live = new Set(keys);
-    for (const key of itemCache.current.keys()) {
-      if (!live.has(key)) itemCache.current.delete(key);
-    }
-    return keys;
-  }, [visualItems]);
+  const itemKeys = useMemo(() => visualItems.map(item => item.key), [visualItems]);
   // 只有尾行的链尾能跟随流式，上一轮的链在正文行出现后自动折叠。
   const latestAssistant = useMemo(() => lastAssistantIndex(rows), [structureToken]);
   const buildItem = useCallback(
@@ -477,8 +484,8 @@ export function ConvoTranscript({
       userRestoreDisabledReason,
     ],
   );
-  const renderItem = useCallback(
-    (index: number): ReactNode => {
+  const renderMountedItem = useCallback(
+    (index: number, cached?: RenderedItem): RenderedItem => {
       const visualItem = visualItems[index]!;
       const deps: unknown[] = [demo, sessionId, onInspectSubagent, liveAgents, onReviewChanges, onForkAssistant, assistantForkDisabledReason, onNavigateBranch, branchNavigateDisabledReason];
       if (visualItem.kind === "assistantRun") {
@@ -501,13 +508,11 @@ export function ConvoTranscript({
           userBranchDisabledReason,
         );
       }
-      const cached = itemCache.current.get(visualItem.key);
-      if (cached !== undefined && sameDeps(cached.deps, deps)) return cached.element;
+      if (cached !== undefined && sameDeps(cached.deps, deps)) return cached;
       const anchoredRows = visualItem.kind === "assistantRun" ? rows.slice(visualItem.start, visualItem.end + 1) : [rows[visualItem.index]!];
       const ids = anchoredRows.flatMap(row => "itemId" in row ? [row.itemId] : []);
       const element = <>{buildItem(visualItem)}<InlineBtwNotes itemIds={ids} /></>;
-      itemCache.current.set(visualItem.key, { deps, element });
-      return element;
+      return { deps, element };
     },
     [
       advisorOverrides,
@@ -532,6 +537,7 @@ export function ConvoTranscript({
       visualItems,
     ],
   );
+  const renderItem = useCallback((index: number) => <MountedTranscriptItem index={index} render={renderMountedItem} />, [renderMountedItem]);
   return (
     <>
       {demo === true && marks ? (
@@ -540,6 +546,8 @@ export function ConvoTranscript({
         </div>
       ) : null}
       <ConversationVirtualList
+        key={rowHeightPanelKey}
+        {...(rowHeightPanelKey === undefined ? {} : { rowHeightPanelKey })}
         revealRef={revealRef}
         {...(scrollerRef === undefined || demo ? {} : { scrollerRef })}
         itemKeys={itemKeys}
