@@ -301,6 +301,8 @@ if (plan.arch) {
     command: process.execPath,
     args: ["--test", join(root, "scripts", "architecture.test.mjs")],
   });
+  // [fork-seam] IdeaGit 边界检查：规则在 architecture.md，登记见 doc/fork-seams.md「IdeaGit」
+  staticChecks.push({ name: "idea-git-arch", command: process.execPath, args: [join(root, "ci", "arch-check.mjs")] });
 }
 
 if (plan.selects) {

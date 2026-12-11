@@ -164,6 +164,7 @@ import { snapshotFrom } from "./shellState";
 import { canStartPlanSaveAndQuit, isLiveSessionPreferenceCommand, planSaveAndQuitNotice } from "./sessionActions";
 import { takeSlashUiIntent, type SlashUiIntent } from "./slashUiIntent";
 import { GitWorkbenchPanels } from "../git/GitWorkbenchPanels";
+import { IdeaGitMount } from "../ideaGit/IdeaGitMount"; // [fork-seam] IdeaGit 面板，见 doc/fork-seams.md
 
 const SpillReader = lazyPanel(() => import("../capabilities/ResourcesPane").then(module => ({ default: module.ResourceReader })));
 const LocalFilesPane = lazyPanel(() => import("../capabilities/LocalFilesPane").then(module => ({ default: module.LocalFilesPane })));
@@ -3433,6 +3434,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         queueInstead={snapshot?.isStreaming === true && can("session.compaction.enqueue")}
         compactDisabled={!runtimeConnected || !snapshot || connection?.resyncRequired === true || snapshot.isStreaming && !can("session.compaction.enqueue") || sessionCreating === true} />
       <GitWorkbenchPanels capabilities={capabilities} gitScope={gitScope} client={client} gitSharedWorkspaceId={gitSharedWorkspaceId} composerOwner={composerOwner} activeWorkspace={activeWorkspace} onOpenWorktree={onOpenWorktree} sessionId={snapshot?.sessionId} available={runtimeConnected && executionMatches && !connection?.resyncRequired} onRoute={onRoute} composerInputRef={composerInputRef} onOpenGit={onOpenGit} />
+      <IdeaGitMount client={client} activeWorkspace={activeWorkspace} />
       <DisassemblerDock client={client} sessionId={snapshot?.sessionId} available={runtimeConnected && executionMatches && !connection?.resyncRequired} capabilities={capabilities} />
       <PanelRegistration panels={{
         "local-files": localFilesOpened && <LocalFilesPane key={resourceScope} client={client} sessionId={resourceSessionId} available={resourceAvailable} windowed initialName={localTarget?.name} requestId={localTarget?.serial} />,

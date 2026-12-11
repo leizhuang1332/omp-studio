@@ -10,6 +10,7 @@ const PANEL_TINTS: Record<FixedPanelId, WindowTint> = {
   environment: "teal", context: "blue", "context-viewer": "blue", annotations: "amber", "local-files": "indigo", "spill-output": "green",
   "token-counter": "blue", terminal: "green", jobs: "violet", problems: "rose",
   tests: "green", output: "indigo", logs: "amber", pvlogs: "amber", btw: "violet",
+  "idea-git": "rose", // [fork-seam] IdeaGit 面板的窗口色调，见 doc/fork-seams.md
 };
 
 /** Document opening order stays put while windows are focused, moved or closed. */

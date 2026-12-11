@@ -1,7 +1,7 @@
 import type { ReactNode, PointerEvent } from "react";
 import type { IconName } from "../icons";
 
-export const PANEL_IDS = ["files", "file-browser", "changes", "git", "git-quick", "commit", "browser", "disassembler", "disassembler-quick", "computer", "agents", "agent-detail", "environment", "context", "context-viewer", "annotations", "local-files", "spill-output", "token-counter", "terminal", "jobs", "problems", "tests", "output", "logs", "pvlogs", "btw"] as const;
+export const PANEL_IDS = ["files", "file-browser", "changes", "git", "git-quick", "commit", "browser", "disassembler", "disassembler-quick", "computer", "agents", "agent-detail", "environment", "context", "context-viewer", "annotations", "local-files", "spill-output", "token-counter", "terminal", "jobs", "problems", "tests", "output", "logs", "pvlogs", "btw", "idea-git"] as const; // [fork-seam] IdeaGit 面板，见 doc/fork-seams.md
 export type FixedPanelId = typeof PANEL_IDS[number];
 /** Tools opened from the conversation first appear in a centered, focused window. */
 export const isFocusWindowPanel = (id: PanelId) => id === "context-viewer" || id === "annotations" || id === "local-files" || id === "spill-output";

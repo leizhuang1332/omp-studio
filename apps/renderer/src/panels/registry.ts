@@ -50,4 +50,5 @@ export const WORKBENCH_PANELS: readonly PanelDefinition[] = [
   { id: "logs", title: "OMP Logs", icon: "book" },
   { id: "pvlogs", title: "Preview Logs", icon: "globe" },
   { id: "btw", title: "BTW", icon: "sparkles", initialHeight: 360 },
+  { id: "idea-git", title: "IdeaGit", icon: "branch", minHeight: 320, initialHeight: 480 }, // [fork-seam] IdeaGit 停靠面板，见 doc/fork-seams.md
 ];

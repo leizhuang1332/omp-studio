@@ -1,0 +1,267 @@
+import type { GitFileChange, GitRepositoryReadModel } from "@omp-studio/client-contract";
+import type { IdeaGitBlame, IdeaGitBlameLine, IdeaGitChange, IdeaGitChangeStatus, IdeaGitCommit, IdeaGitCommitDetails, IdeaGitDiff, IdeaGitFilters, IdeaGitGraphRow, IdeaGitLogPage, IdeaGitRefs } from "../../../desktop/src/idea-git-shared";
+
+/** 演示用的工作区号；WorkspaceId 是带标记的字符串，所以断言一次。 */
+const PREVIEW_WORKSPACE = "preview-workspace" as GitRepositoryReadModel["workspaceId"];
+
+/** 把演示提交的编号做成 40 位的十六进制提交号：同一个编号总是得到同一个号，看起来像真的哈希。 */
+const oid = (value: number): string => {
+  let state = (Math.imul(value + 1, 2654435761) + 0x9e3779b9) >>> 0;
+  let hex = "";
+  while (hex.length < 40) {
+    state = (Math.imul(state ^ (state >>> 15), 2246822519) + 3266489917) >>> 0;
+    hex += state.toString(16).padStart(8, "0");
+  }
+  return hex.slice(0, 40);
+};
+
+/** [fork] 预览模式下 IdeaGit 的演示仓库。分支与标签名沿用 preview/fixtures.ts 里的 Git 演示数据，地址都是虚构的。 */
+export function getPreviewIdeaGitRefs(): IdeaGitRefs {
+  return {
+    commonDir: "/preview/repo/.git",
+    head: { oid: oid(12), branch: "main" },
+    local: [
+      { name: "main", oid: oid(12), current: true, upstream: "origin/main", track: "ahead 1" },
+      { name: "feat/mermaid-zoom", oid: oid(11), current: false, upstream: "origin/feat/mermaid-zoom" },
+      { name: "fix/mermaid-theme", oid: oid(10), current: false },
+      { name: "release/2026.1", oid: oid(9), current: false },
+    ],
+    remote: [
+      { name: "origin/main", oid: oid(6), current: false },
+      { name: "origin/feat/mermaid-zoom", oid: oid(11), current: false },
+    ],
+    tags: [{ name: "v0.8.1", oid: oid(8), annotated: false }, { name: "v0.9.0", oid: oid(11), annotated: true }],
+    remotes: ["origin"],
+    shallow: false,
+    fingerprint: "preview",
+  };
+}
+
+interface DemoCommit {
+  readonly parents: readonly number[];
+  readonly subject: string;
+  readonly author: string;
+  readonly authoredAt: string;
+  readonly decorations: string;
+  /** 说明的正文，没有就是只有标题。 */
+  readonly body?: string;
+  readonly changes: readonly IdeaGitChange[];
+}
+
+const ME = "Lei Zhuang";
+const BOT = "Upstream Bot";
+const file = (path: string, status: IdeaGitChangeStatus, additions?: number, deletions?: number, oldPath?: string): IdeaGitChange => ({ path, status, additions, deletions, ...(oldPath === undefined ? {} : { oldPath }) });
+
+/** 演示提交，键是编号。编号和上面分支、标签指向的提交一致。 */
+const DEMO: Record<number, DemoCommit> = {
+  10: { parents: [3], subject: "mermaid: 统一主题色", author: ME, authoredAt: "2026-12-10T10:00:00+08:00", decorations: "fix/mermaid-theme", changes: [
+    file("apps/renderer/src/styles/tokens.css", "modified", 6, 4),
+    file("apps/renderer/src/diagram/DiagramView.tsx", "modified", 18, 9),
+  ] },
+  12: { parents: [6], subject: "跟踪上游 pi-web 更新到 omp-web", author: ME, authoredAt: "2026-12-10T09:00:00+08:00", decorations: "HEAD -> main", body: "同步上游 pi-web 最近两周的提交，带上了会话导出的新参数。\n\n冲突两处：tokens.css、DiagramView.tsx，都保留了 fork 自己的样式。", changes: [
+    file("package.json", "modified", 2, 2),
+    file("packages/platform/package.json", "modified", 1, 1),
+  ] },
+  9: { parents: [5], subject: "release: 准备 2026.1 发布", author: BOT, authoredAt: "2026-12-10T08:00:00+08:00", decorations: "release/2026.1", changes: [
+    file("CHANGELOG.md", "modified", 24),
+    file("apps/desktop/package.json", "modified", 1, 1),
+    file("package.json", "modified", 1, 1),
+  ] },
+  6: { parents: [5], subject: "深色模式下对比度修正", author: ME, authoredAt: "2026-12-10T06:00:00+08:00", decorations: "tag: v0.9.0, origin/main", changes: [
+    file("apps/renderer/src/sidebar/Sidebar.css", "modified", 3, 3),
+    file("apps/renderer/src/styles/tokens.css", "modified", 12, 8),
+    file("assets/logo-dark.png", "added"),
+  ] },
+  5: { parents: [4], subject: "修复导出时丢失图片", author: ME, authoredAt: "2026-12-10T05:00:00+08:00", decorations: "", body: "导出 Markdown 时图片引用丢了，改成先写临时目录再打包。", changes: [
+    file("apps/renderer/src/conversation/ExportDialog.tsx", "modified", 9, 2),
+  ] },
+  4: { parents: [3, 11], subject: "Merge branch 'feat/mermaid-zoom'", author: ME, authoredAt: "2026-12-10T04:00:00+08:00", decorations: "", changes: [
+    file("apps/renderer/src/diagram/DiagramView.tsx", "modified", 41, 6),
+    file("apps/renderer/src/diagram/mermaidRender.ts", "added", 110),
+    file("packages/mermaid-zoom/package.json", "added", 18),
+  ] },
+  11: { parents: [2], subject: "mermaid: 修复缩放后模糊", author: BOT, authoredAt: "2026-12-10T03:00:00+08:00", decorations: "feat/mermaid-zoom, origin/feat/mermaid-zoom", changes: [
+    file("apps/renderer/src/diagram/mermaidRender.ts", "modified", 14, 3),
+    file("packages/mermaid-zoom/src/index.ts", "renamed", 6, 6, "packages/diagram-zoom/src/index.ts"),
+  ] },
+  2: { parents: [8], subject: "mermaid: 支持点击放大", author: BOT, authoredAt: "2026-12-10T02:00:00+08:00", decorations: "", changes: [
+    file("apps/renderer/src/diagram/DiagramView.tsx", "modified", 41, 6),
+    file("apps/renderer/src/diagram/mermaidRender.ts", "added", 96),
+    file("packages/diagram-zoom/package.json", "added", 18),
+  ] },
+  3: { parents: [8], subject: "添加会话导出", author: ME, authoredAt: "2026-12-10T01:00:00+08:00", decorations: "", changes: [
+    file("apps/desktop/src/exportService.ts", "added", 143),
+    file("apps/renderer/src/conversation/ExportDialog.tsx", "added", 210),
+    file("packages/client-contract/src/index.ts", "modified", 12),
+  ] },
+  8: { parents: [1], subject: "添加对话列表", author: ME, authoredAt: "2026-12-10T00:00:00+08:00", decorations: "tag: v0.8.1", changes: [
+    file("apps/renderer/src/conversation/ConversationList.tsx", "added", 260),
+    file("packages/client-contract/src/conversation.ts", "added", 88),
+  ] },
+  1: { parents: [], subject: "初始化项目骨架", author: ME, authoredAt: "2026-12-09T23:00:00+08:00", decorations: "", changes: [
+    file("README.md", "added", 12),
+    file("apps/desktop/src/main.ts", "added", 120),
+    file("apps/renderer/src/main.tsx", "added", 84),
+    file("package.json", "added", 32),
+  ] },
+};
+
+/** 演示提交，日期从新到旧。 */
+const DEMO_ORDER = [10, 12, 9, 6, 5, 4, 11, 2, 3, 8, 1];
+const numberIn = (commitOid: string): number | undefined => DEMO_ORDER.find(number => oid(number) === commitOid);
+
+export const previewLogCommits: readonly IdeaGitCommit[] = DEMO_ORDER.flatMap(number => {
+  const demo = DEMO[number];
+  return demo ? [{ oid: oid(number), parents: demo.parents.map(oid), subject: demo.subject, author: demo.author, authoredAt: demo.authoredAt, decorations: demo.decorations }] : [];
+});
+
+/**
+ * 每一行的节点、连线，按显示顺序排好，和 previewLogCommits 一一对应（引擎给出的顺序正好就是日期顺序）。
+ * 由引擎的 buildGraph 对上面这份提交算出来，previewGraph.test.ts 会核对；改了演示提交就用引擎重算一遍。
+ */
+export const previewLogGraph = {
+  width: 3,
+  rows: [
+    { lane: 0, color: -307809013, above: [], through: [], below: [{ position: 1, color: -307809013, edge: 0 }] },
+    { lane: 0, color: 3343801, above: [], through: [{ from: 0, at: 1, to: 1, color: -307809013, edge: 0 }], below: [{ position: 0, color: 3343801, edge: 1 }] },
+    { lane: 2, color: -530762419, above: [], through: [{ from: 0, at: 0, to: 0, color: 3343801, edge: 1 }, { from: 1, at: 1, to: 1, color: -307809013, edge: 0 }], below: [{ position: 2, color: -530762419, edge: 2 }] },
+    { lane: 0, color: 1685401346, above: [{ position: 0, color: 3343801, edge: 1 }], through: [{ from: 1, at: 1, to: 1, color: -307809013, edge: 0 }, { from: 2, at: 2, to: 0, color: -530762419, edge: 2 }], below: [{ position: 0, color: 1685401346, edge: 3 }] },
+    { lane: 0, color: 1685401346, above: [{ position: 2, color: -530762419, edge: 2 }, { position: 0, color: 1685401346, edge: 3 }], through: [{ from: 1, at: 1, to: 1, color: -307809013, edge: 0 }], below: [{ position: 0, color: 1685401346, edge: 4 }] },
+    { lane: 0, color: 1685401346, above: [{ position: 0, color: 1685401346, edge: 4 }], through: [{ from: 1, at: 1, to: 2, color: -307809013, edge: 0 }], below: [{ position: 0, color: 1685401346, edge: 5 }, { position: 1, color: -71724460, edge: 6 }] },
+    { lane: 1, color: -71724460, above: [{ position: 0, color: -71724460, edge: 6 }], through: [{ from: 0, at: 0, to: 0, color: 1685401346, edge: 5 }, { from: 1, at: 2, to: 2, color: -307809013, edge: 0 }], below: [{ position: 1, color: -71724460, edge: 7 }] },
+    { lane: 1, color: -71724460, above: [{ position: 1, color: -71724460, edge: 7 }], through: [{ from: 0, at: 0, to: 0, color: 1685401346, edge: 5 }, { from: 2, at: 2, to: 0, color: -307809013, edge: 0 }], below: [{ position: 1, color: -71724460, edge: 8 }] },
+    { lane: 0, color: 1685401346, above: [{ position: 2, color: -307809013, edge: 0 }, { position: 0, color: 1685401346, edge: 5 }], through: [{ from: 1, at: 1, to: 0, color: -71724460, edge: 8 }], below: [{ position: 0, color: 1685401346, edge: 9 }] },
+    { lane: 0, color: 1685401346, above: [{ position: 1, color: -71724460, edge: 8 }, { position: 0, color: 1685401346, edge: 9 }], through: [], below: [{ position: 0, color: 1685401346, edge: 10 }] },
+    { lane: 0, color: 1685401346, above: [{ position: 0, color: 1685401346, edge: 10 }], through: [], below: [] },
+  ] satisfies readonly IdeaGitGraphRow[],
+};
+
+const words = (value: string | undefined): string => (value ?? "").trim().toLowerCase();
+
+/**
+ * 预览里的过滤器：和引擎一样，五类取交集。过滤后的图没有引擎来排，画成一条直线。
+ */
+export function getPreviewIdeaGitLog(filters?: IdeaGitFilters | undefined): IdeaGitLogPage {
+  const active = filters !== undefined && Object.values(filters).some(value => (value ?? "").trim() !== "");
+  if (filters === undefined || !active) return { commits: previewLogCommits, rows: previewLogGraph.rows, width: previewLogGraph.width, hasMore: false };
+  const refs = getPreviewIdeaGitRefs();
+  const branch = words(filters.branch);
+  const within = new Set<string>();
+  if (branch !== "") {
+    const tip = [...refs.local, ...refs.remote].find(ref => ref.name === branch)?.oid ?? refs.tags.find(tag => tag.name === branch)?.oid;
+    const stack = tip === undefined ? [] : [tip];
+    while (stack.length > 0) {
+      const next = stack.pop();
+      if (next === undefined || within.has(next)) continue;
+      within.add(next);
+      const number = numberIn(next);
+      if (number !== undefined) stack.push(...(DEMO[number]?.parents ?? []).map(oid));
+    }
+  }
+  const path = (filters.path ?? "").trim();
+  const kept = previewLogCommits.filter(commit => {
+    const number = numberIn(commit.oid);
+    const date = commit.authoredAt.slice(0, 10);
+    return (branch === "" || within.has(commit.oid))
+      && (words(filters.user) === "" || commit.author.toLowerCase().includes(words(filters.user)))
+      && (words(filters.text) === "" || commit.subject.toLowerCase().includes(words(filters.text)))
+      && (words(filters.from) === "" || date >= (filters.from ?? "").trim())
+      && (words(filters.to) === "" || date <= (filters.to ?? "").trim())
+      && (path === "" || (number === undefined ? [] : DEMO[number]?.changes ?? []).some(change => change.path === path || change.path.startsWith(`${path}/`)));
+  });
+  return { commits: kept, rows: kept.map(() => ({ lane: 0, color: 0, above: [], through: [], below: [] })), width: 1, hasMore: false };
+}
+
+const detailsCache = new Map<string, IdeaGitCommitDetails>();
+
+/** 选中提交的详情。预览里每次选中都算一遍太浪费，算过的按提交号留着。 */
+export function getPreviewIdeaGitDetails(commitOid: string): IdeaGitCommitDetails | undefined {
+  const cached = detailsCache.get(commitOid);
+  if (cached) return cached;
+  const number = numberIn(commitOid);
+  const demo = number === undefined ? undefined : DEMO[number];
+  if (number === undefined || demo === undefined) return undefined;
+  const commit = previewLogCommits.find(entry => entry.oid === commitOid);
+  const details: IdeaGitCommitDetails = {
+    oid: commitOid,
+    parents: demo.parents.map(oid),
+    message: demo.body === undefined ? demo.subject : `${demo.subject}\n\n${demo.body}`,
+    author: demo.author,
+    authorEmail: `${demo.author.toLowerCase().replace(" ", ".")}@example.invalid`,
+    authoredAt: demo.authoredAt,
+    committer: demo.author,
+    committedAt: demo.authoredAt,
+    changes: demo.changes,
+  };
+  detailsCache.set(commitOid, { ...details, parents: commit?.parents ?? details.parents });
+  return detailsCache.get(commitOid);
+}
+
+/** 演示的未提交更改：一个已经暂存、一个改了没暂存、一个还没跟踪。形状是上游 `git.repository.get` 的读模型。 */
+export function getPreviewWorkTree(): GitRepositoryReadModel {
+  const changes: readonly GitFileChange[] = [
+    { path: "apps/renderer/src/diagram/DiagramView.tsx", index: "modified", worktree: "unmodified", conflicted: false },
+    { path: "package.json", index: "unmodified", worktree: "modified", conflicted: false },
+    { path: "notes/zoom.md", index: "unmodified", worktree: "untracked", conflicted: false },
+  ];
+  return { workspaceId: PREVIEW_WORKSPACE, isRepository: true, branch: "main", headOid: oid(12), detached: false, unborn: false, ahead: 1, behind: 0, stashCount: 0, changes, revision: "preview" };
+}
+
+/** 演示的逐行归属：最早加入这个文件的提交写头尾几行，最后改过它的提交写中间几行；不带提交号（工作区里的文件）时有一行还没提交。 */
+export function getPreviewIdeaGitBlame(path: string, commitOid?: string): IdeaGitBlame {
+  const demoAt = (number: number): DemoCommit => DEMO[number] ?? { parents: [], subject: "", author: ME, authoredAt: "", decorations: "", changes: [] };
+  const history = DEMO_ORDER.flatMap(number => (demoAt(number).changes.some(change => change.path === path) ? [{ oid: oid(number), demo: demoAt(number) }] : []));
+  const first = history.at(-1) ?? { oid: oid(1), demo: demoAt(1) };
+  const latest = history[0] ?? { oid: oid(12), demo: demoAt(12) };
+  const line = (number: number, text: string, from: { readonly oid: string; readonly demo: DemoCommit } = first): IdeaGitBlameLine =>
+    ({ number, text, oid: from.oid, author: from.demo.author, authoredAt: from.demo.authoredAt, summary: from.demo.subject, path });
+  const uncommitted = { oid: "0".repeat(40), demo: { ...latest.demo, author: "Not Committed Yet", subject: `Version of ${path}` } };
+  return {
+    binary: false,
+    truncated: false,
+    lines: [
+      line(1, `// ${path.slice(path.lastIndexOf("/") + 1)}`),
+      line(2, 'import { readCache } from "./cache";'),
+      line(3, ""),
+      line(4, "export function render(source: string) {"),
+      line(5, "  const cache = readCache();"),
+      line(6, "  const entry = cache.get(source);", latest),
+      line(7, "  if (entry === undefined) return fallback(source);", latest),
+      line(8, "  return entry;", commitOid === undefined ? uncommitted : latest),
+      line(9, "}"),
+    ],
+  };
+}
+
+const MODIFIED_DIFF = [
+  "@@ -12,7 +12,9 @@ export function render(source: string) {",
+  "   const cache = readCache();",
+  "-  return cache.get(source);",
+  "+  const entry = cache.get(source);",
+  "+  if (entry === undefined) return fallback(source);",
+  "+  return entry;",
+  " }",
+].join("\n");
+const ADDED_DIFF = [
+  "@@ -0,0 +1,4 @@",
+  "+export interface ZoomOptions {",
+  "+  readonly min: number;",
+  "+  readonly max: number;",
+  "+}",
+].join("\n");
+const DELETED_DIFF = [
+  "@@ -1,3 +0,0 @@",
+  "-export const ZOOM_STEP = 0.2;",
+  "-export const ZOOM_MIN = 0.5;",
+  "-export const ZOOM_MAX = 4;",
+].join("\n");
+
+/** 演示的差异：按文件的状态给一段像样的统一差异。纯改名没有内容变化；图片是二进制。 */
+export function getPreviewIdeaGitDiff(commitOid: string, path: string): IdeaGitDiff | undefined {
+  const number = numberIn(commitOid);
+  const change = number === undefined ? undefined : DEMO[number]?.changes.find(entry => entry.path === path);
+  if (change === undefined) return undefined;
+  if (/\.(?:png|jpe?g|gif|ico|webp|woff2?)$/u.test(path)) return { binary: true, text: "", truncated: false };
+  if (change.status === "renamed" || change.status === "copied") return { binary: false, text: "", truncated: false };
+  return { binary: false, text: change.status === "added" ? ADDED_DIFF : change.status === "deleted" ? DELETED_DIFF : MODIFIED_DIFF, truncated: false };
+}

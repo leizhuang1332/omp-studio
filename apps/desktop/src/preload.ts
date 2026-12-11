@@ -39,6 +39,7 @@ import { createOmpStudioChromeApi, subscribeChannel } from "./chrome-api.js";
 import { createPerfProfileApi } from "./perf-profile-shared.js";
 // [fork-seam] 仓库池私有桥（repo-pool-shared.ts）。
 import { REPO_POOL_CHANNELS, type RepoPoolApi } from "./repo-pool-shared.js";
+import { IDEA_GIT_CHANNELS, type IdeaGitApi } from "./idea-git-shared.js"; // [fork-seam] IdeaGit 私有桥，见 doc/fork-seams.md
 
 /**
  * Electron `ipcRenderer.on` calls `(IpcRendererEvent, payload)`. The Host
@@ -107,6 +108,13 @@ const repoPoolApi: RepoPoolApi = {
   onChanged: listener => subscribeChannel(ipcRenderer, REPO_POOL_CHANNELS.changed, listener),
 };
 contextBridge.exposeInMainWorld("ompStudioRepoPool", Object.freeze(repoPoolApi));
+// [fork-seam] IdeaGit：固定通道 + 进度订阅，不暴露通用 invoke。见 doc/fork-seams.md
+const ideaGitApi: IdeaGitApi = {
+  request: request => ipcRenderer.invoke(IDEA_GIT_CHANNELS.request, { type: "call", request }),
+  cancel: requestId => ipcRenderer.invoke(IDEA_GIT_CHANNELS.request, { type: "cancel", requestId }),
+  onProgress: listener => subscribeChannel(ipcRenderer, IDEA_GIT_CHANNELS.progress, listener),
+};
+contextBridge.exposeInMainWorld("ompStudioIdeaGit", Object.freeze(ideaGitApi));
 contextBridge.exposeInMainWorld("ompStudioChrome", createOmpStudioChromeApi(ipcRenderer, webUtils));
 contextBridge.exposeInMainWorld("ompStudioMobileAccess", Object.freeze({
   status: () => ipcRenderer.invoke(MOBILE_ACCESS_CHANNELS.status),

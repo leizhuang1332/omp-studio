@@ -12,10 +12,24 @@
 2. 跑受影响范围的检查。类型错误会指出被上游改名的依赖：
    - `node scripts/check.mjs --only desktop`
    - `node scripts/check.mjs --only renderer`
+   - `node scripts/check.mjs --only arch`（含 IdeaGit 边界检查 `ci/arch-check.mjs`）
 3. 跑 fork 自己的测试。它们不在 `scripts/core-suites.mjs` 的核心名单里：
    - desktop 构建完成后：`node --test apps/desktop/dist/test/git-clone-into.test.js apps/desktop/dist/test/repo-pool-store.test.js apps/desktop/dist/test/repo-pool-ipc.test.js`
    - 在 `apps/renderer` 下：`npx vitest run src/sidebar/cloneIntoProject.test.ts src/sidebar/CloneIntoDialog.test.tsx src/sidebar/ExplorerCloneInto.test.tsx src/sidebar/RepoPicker.test.tsx src/settings/RepoPoolSettingsPane.test.tsx`
+   - IdeaGit：desktop 构建完成后 `node --test apps/desktop/dist/test/idea-git-*.test.js`；在 `apps/renderer` 下 `npx vitest run src/ideaGit`
 4. 上游实现了同类能力时，删除对应的 fork 文件和接缝，改用上游实现。
+
+### 演练记录（2026-12-11）
+
+在临时克隆里做的，不动工作区。上游比 fork 多 27 个提交（261 个文件）时，按下面的顺序走了一遍：
+
+1. 把 fork 的工作提交到克隆里的一个分支上。fork 自己的新文件直接拷过去就行；改过的上游文件（上表的 12 个）必须走合并，不能拿工作区的版本去盖，否则上游对它们的修改就被冲掉了。
+2. `git fetch https://github.com/the-snowpear/omp-studio.git main:upstream-main`，然后 `git merge upstream-main`：**0 个冲突**。接缝文件（`main.ts`、`preload.ts`、`WorkbenchCanvas.tsx`、`dock/*`、词典等）都是自动合并的，`WorkbenchCanvas.tsx` 上游改了很多，接缝那两行原样保留。
+3. 合并后先核对便宜的几样：`git grep -c "fork-seam"` 的总数和合并前一样（76）；接缝的锚点还在（`GitWorkbenchPanels`、`registerRepoPoolIpc`、`ompStudioRepoPool`）；上面「依赖的上游符号」里的名字都还在。
+4. 装依赖再跑检查。克隆里有两样工作区里现成、克隆里没有的东西：
+   - `npm ci`（上游改了依赖时必须重装）。
+   - 子模块 `omp-patch/vendor/oh-my-pi`：渲染层的类型检查直接引用它的源码，不在就报 `Cannot find module '@oh-my-pi/pi-tui/html-form/…'`。子模块指针没变时，可以拿目录联接指向工作区的那一份，省一次克隆（它有 842 MB）；指针变了就 `git submodule update --init`，再按 `omp-patch/README.md` 套 overlay。
+5. 结果：`node scripts/check.mjs --only arch`、`--only desktop`、`--only renderer` 都通过；`node --test apps/desktop/dist/test/idea-git-*.test.js` 31 个全过；`npx vitest run src/ideaGit` 94 个全过。
 
 ## Explorer「克隆到此处」
 
@@ -153,3 +167,86 @@
 - 校验只在 `repo-pool-store.ts`，设置页不预检。
 - 批量克隆由渲染层调度，每个仓库一个命令、一个 requestId；并发上限是 `ExplorerCloneInto.tsx` 里的常量。
 - 改了 preload：发布前跑 `npm run test:tooling` 与 `npm run check -- --production`。
+
+## IdeaGit
+
+复刻 IntelliJ IDEA Git 工具窗口核心功能的停靠面板，面板 id 是 `idea-git`。点标签栏的「+」，在「工作区与版本」里选 IdeaGit，它加到底部面板。边界见 `architecture.md`，决策见 `adrs/`，计划与进度见 `doc/idea-git-development-plan.md`。
+
+读数据走 Main 私有桥：渲染层 → preload → `main.ts` 的引导通道 → `idea-git-ipc.ts` → worker 线程里的引擎。写操作不走这里，用上游的 `git.execute`。
+
+### 接缝
+
+| 文件 | 锚点 | 内容 |
+|---|---|---|
+| `apps/renderer/src/dock/types.ts` | `PANEL_IDS` 末尾（改已有行） | `"idea-git"` |
+| `apps/renderer/src/dock/model.ts` | `createDefaultLayout` 的 `hidden` 末尾（改已有行） | `"idea-git"` 记为 `bottom-main` 的隐藏面板，默认关闭 |
+| `apps/renderer/src/dock/toolGroups.ts` | `workspace` 分组的 `panels`（改已有行） | `"idea-git"`，排在 `git` 之后 |
+| `apps/renderer/src/dock/windowTint.ts` | `PANEL_TINTS` 末尾 | `"idea-git": "rose"` |
+| `apps/renderer/src/panels/registry.ts` | `WORKBENCH_PANELS` 末尾 | 面板定义：标题、图标、最小高度 |
+| `apps/renderer/src/workbench/WorkbenchCanvas.tsx` | `GitWorkbenchPanels` 的 import 之后、挂载之后 | import 和 `<IdeaGitMount>` |
+| `apps/renderer/src/i18n/locales/zh.ts`、`en.ts` | `forkExt` 开头 | `forkExt.ideaGit` 段 |
+| `apps/renderer/src/vite-env.d.ts` | `ompStudioRepoPool` 声明之后 | `ompStudioIdeaGit` 的类型声明 |
+| `apps/desktop/src/preload.ts` | 仓库池的 import 之后、`ompStudioRepoPool` 暴露之后 | import 桥契约；冻结对象 `ompStudioIdeaGit`（固定通道，不暴露通用 invoke） |
+| `apps/desktop/src/main.ts` | `registerRepoPoolIpc` 调用之后 | 引导通道 `omp-studio:idea-git:request`：信任检查后动态加载 `idea-git-ipc.js` |
+| `scripts/check.mjs` | `arch` 静态检查之后 | `idea-git-arch` 一步：运行 `ci/arch-check.mjs` |
+
+`main.ts` 接缝里的通道名字面量必须和 `idea-git-shared.ts` 的 `IDEA_GIT_CHANNELS.request` 一致。
+
+### fork 自有文件
+
+| 文件 | 职责 |
+|---|---|
+| `apps/desktop/src/idea-git-shared.ts` | 桥契约：通道名、请求与响应类型。preload 只 import 这个文件 |
+| `apps/desktop/src/idea-git-process.ts` | 唯一执行 git 的地方：只读子命令白名单、固定参数 |
+| `apps/desktop/src/idea-git-refs.ts` | 引擎：HEAD、分支、标签、远程 |
+| `apps/desktop/src/idea-git-log.ts`、`idea-git-graph.ts`、`idea-git-filter.ts` | 引擎：提交日志、五类过滤器的求值、提交图的排版 |
+| `apps/desktop/src/idea-git-index.ts` | 引擎：磁盘索引，位置 `stateRoot/idea-git/` |
+| `apps/desktop/src/idea-git-details.ts` | 引擎：提交详情和 Diff |
+| `apps/desktop/src/idea-git-blame.ts` | 引擎：逐行归属 |
+| `apps/desktop/src/idea-git-worker.ts` | worker 入口 |
+| `apps/desktop/src/idea-git-ipc.ts` | Main 侧私有 IPC：输入校验、启动 worker、转发。不依赖 Electron |
+| `apps/desktop/test/idea-git-*.test.ts` | Host 测试 |
+| `apps/renderer/src/ideaGit/IdeaGitMount.tsx` | 面板内容注册，内容懒加载 |
+| `apps/renderer/src/ideaGit/IdeaGitPanel.tsx`、`ideaGit.css` | 面板外壳：工具栏、操作菜单、进行中的提示、三栏 |
+| `apps/renderer/src/ideaGit/useIdeaGitRepository.ts` | 仓库读取：预览读演示数据，真实读桥；另读上游的工作区读模型；订阅上游的仓库变化通知 |
+| `apps/renderer/src/ideaGit/branches/{BranchesPane.tsx,branchTree.ts}` | 分支树；点一行给出针对它的操作 |
+| `apps/renderer/src/ideaGit/log/*` | 提交日志：虚拟列表、提交图、分页 |
+| `apps/renderer/src/ideaGit/details/*` | 提交说明、变更文件树、Diff；没有选中提交时放未提交的更改 |
+| `apps/renderer/src/ideaGit/blame/BlameView.tsx` | 逐行归属视图。入口：提交里选中文件后的「归属」页签，未提交的更改每一行的「归属」 |
+| `apps/renderer/src/ideaGit/filters/*` | 过滤栏和过滤状态 |
+| `apps/renderer/src/ideaGit/actions/*` | 写操作：操作定义（`operations.ts`）、对话框、流程（`useGitAction.ts`）。`gitExecute.ts` 是唯一调用上游写入口的文件 |
+| `apps/renderer/src/ideaGit/changes/*` | 未提交的更改：暂存、取消暂存、丢弃、提交（可 amend） |
+| `apps/renderer/src/ideaGit/testing/gitClientFixture.ts` | 写操作测试用的上游客户端替身，只有测试在用 |
+| `apps/renderer/src/ideaGit/**/*.test.ts(x)` | 界面测试 |
+| `apps/renderer/src/preview/ideaGitPreview.ts` | 预览演示数据 |
+| `architecture.md`、`constraints.md`、`adrs/`、`doc/idea-git-development-plan.md` | 冻结的边界、约束、决策和计划 |
+
+### 依赖的上游符号
+
+除样式类和词典键外，改名都会被类型检查发现。
+
+- **Host**：`git-process.ts` 的 `HostProcessRunner`、`HostProcessError`，只在 `idea-git-process.ts` 里用。
+- **界面**：`dock/PanelRegistration.tsx` 的 `PanelRegistration`；`DeferredPanel.tsx` 的 `lazyPanel`；`preview/PreviewContext.tsx` 的 `usePreviewMode`；`hostError.ts` 的 `hostErrorMessage`、`waitReceipt`；`workbench/types.ts` 的 `ClientStateSource`；`fileBrowser/FileBrowserChrome.tsx` 的 `Popover`、`MenuEntries`、`MenuEntry`；`AppSelect.tsx` 的 `AppSelect`；`dock/SurfaceContext.tsx` 的 `useSurfaceDocument`；`WorkbenchCanvas.tsx` 里的 `client`、`activeWorkspace`；`client-contract` 的 `WorkspaceRecord.root`、`GitOperation`、`GitOperationResult`、`GitRepositoryReadModel`、`git.repository.get` 查询、`git.repository.changed` 事件、`client.subscribe`。
+- **样式（不会报错，只会掉样式）**：`styles/` 里的 `btn`、`input`、`select`、`modal-backdrop`、`create-project-*`、`create-branch-*`、`icon-btn`、`spinner`；`dock/dock.css` 的 `.dock-panel-content` 和它的 `data-panel`、`data-dock-region`、`data-dock-auto-height` 属性（IdeaGit 靠它们在侧栏里占满高度，见 `ideaGit.css`）；词典键 `common.cancel`、`common.close`、`common.demo`。
+- **检查**：`scripts/check.mjs` 的 `staticChecks`、`plan.arch`。
+
+### 约定
+
+- 改了 `ci/arch-check.mjs` 或 `architecture.md` 里的名单后，跑 `node ci/arch-check.mjs --self-test`。要放开某条规则，先改 `architecture.md` 和 `adrs/`，再改检查。
+- 引擎只在面板第一次请求时启动，不要改成启动期注册。
+- 改了 `preload.ts`：跑 `node --test scripts/preload-bundle.test.mjs` 会重新生成 `apps/desktop/dist/preload.cjs`；发布前跑 `npm run test:tooling` 与 `npm run check -- --production`。
+
+### 磁盘索引（缓存）
+
+IdeaGit 给每个用过的仓库建一份索引（`apps/desktop/src/idea-git-index.ts`），用来快速回答过滤器和分页。一个仓库一个 JSON 文件，文件名是「仓库公共目录 + 工作树」的哈希；里面是每个提交的说明、作者、时间，和路径过滤器的结果。不含源码，也不含凭据。
+
+| 系统 | 位置 |
+|---|---|
+| Windows | `%APPDATA%\omp-studio\idea-git\` |
+| macOS | `~/Library/Application Support/omp-studio/idea-git/` |
+| Linux | `$XDG_CONFIG_HOME/omp-studio/idea-git/`，没设这个变量时是 `~/.config/omp-studio/idea-git/` |
+
+- 读取：首屏不读它（大仓库的索引有十几 MB，读一遍比问 git 要几十行说明还慢）。第一次按说明、作者、时间或路径过滤时才读，之后留在内存里。
+- 失效：HEAD 或引用变了，就删掉已经不在历史里的提交、清空路径结果。文件读不出来或写坏了当空的，下一次写入覆盖它。删掉仓库不会自动删它的索引。
+- 清理：关掉 OMP Studio，删掉整个 `idea-git` 目录。下次打开面板自动重建，提交多的仓库第一次会慢一些。
+- 位置来自 `platform/desktop-paths.ts` 的 `desktopPaths().stateRoot`，由 `main.ts` 的接缝交给 `idea-git-ipc.ts`。

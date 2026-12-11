@@ -926,6 +926,11 @@ export async function main(): Promise<void> {
       readFile: path => readFile(path, "utf8"),
       writeFile: (path, text) => writeFile(path, text, "utf8"),
     });
+    // [fork-seam] IdeaGit 引导通道：启动期只挂这一处，第一次调用时才加载模块。通道名与 idea-git-shared.ts 一致，见 doc/fork-seams.md
+    ipcMain.handle("omp-studio:idea-git:request", (event, message: unknown) => {
+      if (!isTrustedSender(event.sender)) throw new Error("Untrusted IdeaGit client");
+      return import("./idea-git-ipc.js").then(module => module.handleIdeaGitMessage(event.sender, message, desktopPaths().stateRoot));
+    });
     const disposeChrome = registerTitleBarOverlayIpc({ isTrustedSender, hasTitleBarOverlay: sender => sender === window.webContents });
     const disposeLanguage = registerDesktopLanguageIpc({ isTrustedSender });
     taskbarController = createTaskbarController({
