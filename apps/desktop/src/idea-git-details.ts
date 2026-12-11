@@ -7,6 +7,7 @@ import type { CommandRequestId } from "@omp-studio/client-contract";
 
 import { IdeaGitGitError, type IdeaGitProcess, type IdeaGitRunOptions } from "./idea-git-process.js";
 import type { IdeaGitChange, IdeaGitChangeStatus, IdeaGitCommitDetails, IdeaGitDiff } from "./idea-git-shared.js";
+import { toplevelOf } from "./idea-git-toplevel.js";
 
 const SHOW_FORMAT = ["%H", "%P", "%aI", "%an", "%ae", "%cI", "%cn", "%ce", "%B"].join("%x00");
 const DIFF_TREE = ["-r", "-M", "--root", "--no-commit-id", "-m", "--first-parent"];
@@ -65,8 +66,9 @@ export async function readDiff(git: IdeaGitProcess, repositoryRoot: string, oid:
   const options: IdeaGitRunOptions = { ...(requestId === undefined ? {} : { requestId }), outputLimit: DIFF_LIMIT };
   let text: string;
   try {
-    // 路径放在 -- 后面，以 - 开头也不会被当成选项。
-    text = await git.git("diff-tree", repositoryRoot, { ...options, args: ["-p", "-M", "-m", "--first-parent", "--root", "--no-commit-id", "--unified=3", oid, "--", path, ...(oldPath === undefined ? [] : [oldPath])] });
+    // 路径相对仓库顶层，从顶层跑 git：工作区根目录可能是仓库的子目录。路径放在 -- 后面，以 - 开头也不会被当成选项。
+    const top = await toplevelOf(git, repositoryRoot);
+    text = await git.git("diff-tree", top, { ...options, args: ["-p", "-M", "-m", "--first-parent", "--root", "--no-commit-id", "--unified=3", oid, "--", path, ...(oldPath === undefined ? [] : [oldPath])] });
   } catch (error) {
     if (error instanceof IdeaGitGitError && error.kind === "overflow") return { binary: false, text: "", truncated: true };
     throw error;

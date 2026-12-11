@@ -113,6 +113,23 @@ test("IdeaGit reads a file's diff against the first parent", async (context) => 
   }
 });
 
+test("IdeaGit reads a commit's diff from the top level of the repository, whichever directory it is asked from", async (context) => {
+  if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
+  const repository = await createRepository();
+  const git = new IdeaGitProcess();
+  try {
+    // 打开的是仓库的子目录 src：变更文件还是相对仓库顶层的，仓库根下的和子目录里的都取得到差异。
+    const inside = join(repository.root, "src");
+    const details = await readDetails(git, inside, repository.oids.second);
+    assert.deepEqual(details.changes.map(change => change.path), ["bin.dat", "dir with space/renamed.txt", "keep.txt", "src/old.txt"]);
+    assert.deepEqual(await readDiff(git, inside, repository.oids.second, "keep.txt", undefined), { binary: false, text: "@@ -1 +1,2 @@\n one\n+two\n", truncated: false });
+    assert.deepEqual(await readDiff(git, inside, repository.oids.second, "dir with space/renamed.txt", "dir with space/name.txt"), { binary: false, text: "", truncated: false });
+    assert.equal((await readDiff(git, inside, repository.oids.second, "src/old.txt", undefined)).text, "@@ -1,2 +0,0 @@\n-a\n-b\n");
+  } finally {
+    await repository.cleanup();
+  }
+});
+
 test("IdeaGit details parsers keep unusual paths and strip the trailing blank lines of a message", () => {
   assert.deepEqual(parseNameStatus(["A", "新建 汉字.txt", "R100", "old name.txt", "new.txt", "M", "a\tb.txt", ""].join("\0")), [
     { path: "新建 汉字.txt", status: "added" },

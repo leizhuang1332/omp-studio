@@ -205,8 +205,9 @@
 | `apps/desktop/src/idea-git-refs.ts` | 引擎：HEAD、分支、标签、远程 |
 | `apps/desktop/src/idea-git-log.ts`、`idea-git-graph.ts`、`idea-git-filter.ts` | 引擎：提交日志、五类过滤器的求值、提交图的排版 |
 | `apps/desktop/src/idea-git-index.ts` | 引擎：磁盘索引，位置 `stateRoot/idea-git/` |
-| `apps/desktop/src/idea-git-details.ts` | 引擎：提交详情和 Diff |
-| `apps/desktop/src/idea-git-blame.ts` | 引擎：逐行归属 |
+| `apps/desktop/src/idea-git-details.ts` | 引擎：提交详情和 Diff。差异从仓库顶层跑，路径相对顶层 |
+| `apps/desktop/src/idea-git-blame.ts` | 引擎：逐行归属。从仓库顶层跑，路径相对顶层 |
+| `apps/desktop/src/idea-git-toplevel.ts` | 引擎：一个目录所在仓库的顶层目录，按目录记住最近问过的几个。工作区根目录是仓库的子目录时，取差异、取归属靠它找对地方 |
 | `apps/desktop/src/idea-git-repositories.ts` | 引擎：发现工作区里的仓库和 worktree（根目录自己不是仓库的根、却在某个仓库里面时让 git 往上找），按公共目录合并成日志单元，标出哪些 worktree 能写。IdeaGit 里唯一读目录的文件 |
 | `apps/desktop/src/idea-git-watch.ts` | 引擎：每个日志单元一套磁盘监视，防抖后通知。IdeaGit 里唯一做磁盘监视的文件，句柄一律 `unref()` |
 | `apps/desktop/src/idea-git-log-view.ts` | 引擎：合并时间线（各单元的历史拼起来排一次）和分段视图（每个单元各排各的），按窗口出行 |

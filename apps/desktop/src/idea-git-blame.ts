@@ -7,6 +7,7 @@
 import type { CommandRequestId } from "@omp-studio/client-contract";
 
 import { IdeaGitGitError, type IdeaGitProcess, type IdeaGitRunOptions } from "./idea-git-process.js";
+import { toplevelOf } from "./idea-git-toplevel.js";
 import type { IdeaGitBlame, IdeaGitBlameLine } from "./idea-git-shared.js";
 
 /** 归属的输出上限。超过它的文件不取，只告诉界面太大了。 */
@@ -59,7 +60,9 @@ export async function readBlame(git: IdeaGitProcess, repositoryRoot: string, pat
   const options: IdeaGitRunOptions = { ...(requestId === undefined ? {} : { requestId }), outputLimit: BLAME_LIMIT };
   let stdout: string;
   try {
-    stdout = await git.git("blame", repositoryRoot, { ...options, args: ["--porcelain", ...(oid === undefined ? [] : [oid]), "--", path] });
+    // 路径相对仓库顶层，从顶层跑 git：工作区根目录可能是仓库的子目录。
+    const top = await toplevelOf(git, repositoryRoot);
+    stdout = await git.git("blame", top, { ...options, args: ["--porcelain", ...(oid === undefined ? [] : [oid]), "--", path] });
   } catch (error) {
     if (error instanceof IdeaGitGitError && error.kind === "overflow") return { lines: [], binary: false, truncated: true };
     throw error;

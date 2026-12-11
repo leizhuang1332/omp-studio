@@ -124,6 +124,10 @@ test("readBlame blames the working tree and any commit, and refuses what it cann
     assert.equal(binary.binary, true);
     assert.deepEqual(binary.lines, []);
 
+    // 打开的是仓库的子目录 src：路径还是相对仓库顶层的，仓库根下的和子目录里的文件都取得到。
+    const inside = join(root, "src");
+    assert.deepEqual((await readBlame(engine, inside, "src/app.ts", second)).lines.map(line => line.author), ["Alice", "Bob", "Alice", "Bob"]);
+    assert.equal((await readBlame(engine, inside, "bin.dat", second)).binary, true);
     await assert.rejects(readBlame(engine, root, "no/such/file.ts", second), IdeaGitGitError);
   } finally {
     await rm(root, { recursive: true, force: true });
