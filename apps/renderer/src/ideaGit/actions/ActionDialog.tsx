@@ -1,11 +1,12 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { AppSelect } from "../../AppSelect";
 import { useSurfaceDocument } from "../../dock/SurfaceContext";
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
-import type { ActionRequest, ActionValues, FieldSpec } from "./operations";
+import type { IdeaGitWorkTreeEntry } from "../useIdeaGitWorkTrees";
+import type { ActionRepository, ActionRequest, ActionResult, ActionValues, FieldSpec } from "./operations";
 
 const labelOf = (field: FieldSpec): string => `forkExt.ideaGit.fields.${field.label}`;
 
@@ -17,6 +18,13 @@ function initialValues(request: ActionRequest): ActionValues {
   const fromTarget = request.spec.defaults?.(request.target) ?? {};
   return Object.fromEntries(request.spec.fields.map(field => [field.name, fromTarget[field.name] ?? field.value ?? (field.type === "checkbox" ? false : "")]));
 }
+
+/** 默认勾上的仓库：HEAD 在这个分支上的那个，或者当前仓库；都没有就勾第一个。 */
+function defaultChecked(repositories: readonly ActionRepository[]): string {
+  return (repositories.find(repository => repository.preferred) ?? repositories[0])?.key ?? "";
+}
+
+const without = (values: ReadonlySet<string>, dropped: readonly string[]): ReadonlySet<string> => new Set([...values].filter(value => !dropped.includes(value)));
 
 function Field({ field, value, disabled, onChange }: { readonly field: FieldSpec; readonly value: string | boolean; readonly disabled: boolean; readonly onChange: (value: string | boolean) => void }) {
   const { t } = useI18n();
@@ -43,22 +51,30 @@ function Field({ field, value, disabled, onChange }: { readonly field: FieldSpec
 interface ActionDialogProps {
   readonly request: ActionRequest;
   readonly running: boolean;
-  readonly error: string | undefined;
-  readonly onConfirm: (values: ActionValues) => void;
+  /** 这个对话框里各个仓库上一轮的结果：成功的不再重发，失败的写明原因。 */
+  readonly results: readonly ActionResult[];
+  /** 各候选仓库的读模型到了没有；缺省（单独测试、演示）时不用等。 */
+  readonly states: ReadonlyMap<string, IdeaGitWorkTreeEntry> | undefined;
+  readonly onConfirm: (values: ActionValues, repositories: readonly ActionRepository[]) => void;
   readonly onCancel: () => void;
 }
 
 /**
  * [fork] 写操作的对话框：按操作的定义画几个输入框。破坏性操作要先勾选确认才给按。
+ * 操作可能落在好几个仓库上时（adrs/007），对话框里先选仓库：默认勾 HEAD 在这个分支上的那个（或者当前仓库），
+ * 至少勾一个才能确认；读模型还没到的仓库显示「正在读取仓库状态…」，不能勾。有失败的留在对话框里，逐个仓库写明原因。
  * 写法和上游的删除确认框（history/DeleteSessionDialog.tsx）一样：画在面板所在的文档里，
  * 打开时焦点落在「取消」上，关掉后回到原来的按钮，Tab 出不去。
  * 每打开一项操作就是一个新的实例（调用方给 key），所以输入框只用初始化一次。
  */
-export function ActionDialog({ request, running, error, onConfirm, onCancel }: ActionDialogProps) {
+export function ActionDialog({ request, running, results, states, onConfirm, onCancel }: ActionDialogProps) {
   const { t } = useI18n();
   const doc = useSurfaceDocument();
-  const { spec } = request;
+  const { spec, repositories } = request;
+  // 只有一个候选时不出现选择。
+  const choosing = repositories.length > 1;
   const [values, setValues] = useState<ActionValues>(() => initialValues(request));
+  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set(repositories.length > 0 ? [defaultChecked(repositories)] : []));
   const [agreed, setAgreed] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
   const titleId = useId();
@@ -67,6 +83,16 @@ export function ActionDialog({ request, running, error, onConfirm, onCancel }: A
   const described = description === "" ? {} : { "aria-describedby": `${titleId}-what` };
   const title = t(`forkExt.ideaGit.actions.${spec.id}`);
   const missing = spec.fields.some(field => field.type === "text" && field.required && String(values[field.name] ?? "").trim() === "");
+  // 读模型还没到的仓库不能勾：缺省 states 时（单独测试、演示）不用等。
+  const ready = (repository: ActionRepository): boolean => states === undefined || states.get(repository.key)?.state === "ready";
+  // 读不出来的仓库勾不了：默认勾上的那个读失败了就取消勾选。
+  useEffect(() => {
+    const unreadable = repositories.filter(repository => states?.get(repository.key)?.state === "failed").map(repository => repository.key);
+    if (unreadable.length > 0) setChecked(previous => without(previous, unreadable));
+  }, [repositories, states]);
+  // 确认时实际执行的仓库：勾了的，而且读模型到了。只有一个候选时就是它，不用勾。
+  const chosen = choosing ? repositories.filter(repository => checked.has(repository.key) && ready(repository)) : repositories;
+  const failed = results.filter(result => !result.succeeded);
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -108,6 +134,33 @@ export function ActionDialog({ request, running, error, onConfirm, onCancel }: A
           <button type="button" className="icon-btn" aria-label={t("common.close")} disabled={running} onClick={onCancel}><Icon name="x" /></button>
         </div>
         <div className="create-project-body">
+          {choosing ? (
+            <fieldset className="idea-git-dialog-repositories" aria-label={t("forkExt.ideaGit.pickRepositories")}>
+              <legend>{t("forkExt.ideaGit.pickRepositories")}</legend>
+              {repositories.map(repository => {
+                const state = states?.get(repository.key);
+                // 上一轮成功的仓库：勾着、不能再改，也不再重发。
+                const done = results.some(result => result.key === repository.key && result.succeeded);
+                const unreadable = state?.state === "failed";
+                return (
+                  <label key={repository.key} className="idea-git-check" htmlFor={`idea-git-repository-${repository.key}`}>
+                    <input
+                      id={`idea-git-repository-${repository.key}`}
+                      type="checkbox"
+                      checked={checked.has(repository.key)}
+                      disabled={running || done || unreadable || state?.state === "loading"}
+                      onChange={event => setChecked(previous => (event.target.checked ? new Set(previous).add(repository.key) : without(previous, [repository.key])))}
+                    />
+                    <span>{repository.label}</span>
+                    {done ? <span className="idea-git-detail">{t("forkExt.ideaGit.repositoryDone")}</span> : null}
+                    {state?.state === "loading" ? <span className="idea-git-detail">{t("forkExt.ideaGit.readingRepository")}</span> : null}
+                    {unreadable ? <span className="idea-git-dialog-reason">{t("forkExt.ideaGit.readFailed", { message: state.error ?? "" })}</span> : null}
+                  </label>
+                );
+              })}
+              {chosen.length === 0 ? <p className="idea-git-hint">{t("forkExt.ideaGit.pickAtLeastOne")}</p> : null}
+            </fieldset>
+          ) : null}
           {spec.fields.map(field => (
             <div key={field.name} className="idea-git-dialog-row">
               {field.type === "checkbox" ? null : <label htmlFor={`idea-git-field-${field.name}`}>{t(labelOf(field))}</label>}
@@ -120,16 +173,25 @@ export function ActionDialog({ request, running, error, onConfirm, onCancel }: A
               <span>{t("forkExt.ideaGit.actionConfirm")}</span>
             </label>
           ) : null}
-          {error === undefined ? null : <div className="create-project-error" role="alert"><Icon name="alert" extra="sm" />{t("forkExt.ideaGit.actionFailed", { message: error })}</div>}
-          {error !== undefined && CONFLICT_PRONE.has(spec.id) ? <p className="create-branch-hint">{t("forkExt.ideaGit.conflictHint")}</p> : null}
+          {failed.length === 0 ? null : (
+            <div className="create-project-error" role="alert">
+              <Icon name="alert" extra="sm" />
+              {choosing
+                ? <ul className="idea-git-dialog-results">{failed.map(result => (
+                  <li key={result.key}>{t("forkExt.ideaGit.repositoryResult", { repository: result.label, message: t("forkExt.ideaGit.actionFailed", { message: result.message ?? "" }) })}</li>
+                ))}</ul>
+                : t("forkExt.ideaGit.actionFailed", { message: failed[0]?.message ?? "" })}
+            </div>
+          )}
+          {failed.length > 0 && CONFLICT_PRONE.has(spec.id) ? <p className="create-branch-hint">{t("forkExt.ideaGit.conflictHint")}</p> : null}
         </div>
         <div className="create-project-foot">
           <button ref={cancel} type="button" className="btn outline" disabled={running} onClick={onCancel}>{t("common.cancel")}</button>
           <button
             type="button"
             className={spec.danger ? "btn danger solid" : "btn primary"}
-            disabled={running || missing || (spec.danger && !agreed)}
-            onClick={() => onConfirm(values)}
+            disabled={running || missing || (spec.danger && !agreed) || chosen.length === 0}
+            onClick={() => onConfirm(values, chosen)}
           >
             {running ? <span className="spinner" aria-hidden="true" /> : null}
             {running ? t("forkExt.ideaGit.running") : title}

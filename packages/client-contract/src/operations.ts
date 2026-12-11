@@ -202,7 +202,8 @@ export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, Con
     readonly refresh?: boolean;
   };
   "git.toolchain.get": EmptyInput;
-  "git.repository.get": { readonly workspaceId: WorkspaceId };
+  // [fork-seam] fork 自有：`repositoryPath` 读工作区里的另一个仓库，见 doc/fork-seams.md「上游接缝（多仓库）」
+  "git.repository.get": { readonly workspaceId: WorkspaceId; readonly repositoryPath?: string };
   "git.repository.summary": { readonly workspaceId: WorkspaceId };
   "git.diff.get": { readonly workspaceId: WorkspaceId; readonly path: string; readonly target: GitDiffTarget };
   "git.branches.list": { readonly workspaceId: WorkspaceId };

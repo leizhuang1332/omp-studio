@@ -172,7 +172,7 @@
 
 复刻 IntelliJ IDEA Git 工具窗口核心功能的停靠面板，面板 id 是 `idea-git`。点标签栏的「+」，在「工作区与版本」里选 IdeaGit，它加到底部面板。边界见 `architecture.md`，决策见 `adrs/`，计划与进度见 `doc/idea-git-development-plan.md`。
 
-读数据走 Main 私有桥：渲染层 → preload → `main.ts` 的引导通道 → `idea-git-ipc.ts` → worker 线程里的引擎。写操作不走这里，用上游的 `git.execute`。
+读数据走 Main 私有桥：渲染层 → preload → `main.ts` 的引导通道 → `idea-git-ipc.ts` → worker 线程里的引擎。写操作不走这里，用上游的 `git.execute`。多仓库（`adrs/007`、`adrs/008`）之后，写工作区里的其他仓库、读它的仓库读模型时，给 `git.execute` 和 `git.repository.get` 带上 `repositoryPath`。
 
 ### 接缝
 
@@ -186,9 +186,13 @@
 | `apps/renderer/src/workbench/WorkbenchCanvas.tsx` | `GitWorkbenchPanels` 的 import 之后、挂载之后 | import 和 `<IdeaGitMount>` |
 | `apps/renderer/src/i18n/locales/zh.ts`、`en.ts` | `forkExt` 开头 | `forkExt.ideaGit` 段 |
 | `apps/renderer/src/vite-env.d.ts` | `ompStudioRepoPool` 声明之后 | `ompStudioIdeaGit` 的类型声明 |
-| `apps/desktop/src/preload.ts` | 仓库池的 import 之后、`ompStudioRepoPool` 暴露之后 | import 桥契约；冻结对象 `ompStudioIdeaGit`（固定通道，不暴露通用 invoke） |
+| `apps/desktop/src/preload.ts` | 仓库池的 import 之后、`ompStudioRepoPool` 暴露之后 | import 桥契约；冻结对象 `ompStudioIdeaGit`（固定通道，不暴露通用 invoke）。多仓库后多一个 `onChanged`，只监听桥契约里的 `changed` 通道 |
 | `apps/desktop/src/main.ts` | `registerRepoPoolIpc` 调用之后 | 引导通道 `omp-studio:idea-git:request`：信任检查后动态加载 `idea-git-ipc.js` |
 | `scripts/check.mjs` | `arch` 静态检查之后 | `idea-git-arch` 一步：运行 `ci/arch-check.mjs` |
+| `packages/client-contract/src/git.ts` | `GitExecuteInput` 的 `workspaceId` 之后 | 可选的 `repositoryPath`（只插入）。注释不写 IdeaGit 字样 |
+| `packages/client-contract/src/operations.ts` | `git.repository.get` 的输入（改已有行） | 同一个可选字段 |
+| `packages/host-client-api/src/facade/workspace.ts` | `case "git.repository.get"` 的类型断言（改已有行） | 断言里带上这个字段。`services.ts` 的签名不用动 |
+| `apps/desktop/src/git-service.ts` | `execute()` 取身份处、`#executeQueued` 的 11 处读写、`repository()` / `#status` / `#readRepository` / `#assertRevision`（改已有行）；新增 `#repositoryIdentity`、`#assertRepositoryPath`（插入） | 带仓库目录的操作走另一个身份解析：不进 `#identity` 的缓存，不挂上游的磁盘监视。路径必须在工作区根目录内，或者是「公共目录在根目录内的仓库」登记的链接 worktree |
 
 `main.ts` 接缝里的通道名字面量必须和 `idea-git-shared.ts` 的 `IDEA_GIT_CHANNELS.request` 一致。
 
@@ -203,20 +207,25 @@
 | `apps/desktop/src/idea-git-index.ts` | 引擎：磁盘索引，位置 `stateRoot/idea-git/` |
 | `apps/desktop/src/idea-git-details.ts` | 引擎：提交详情和 Diff |
 | `apps/desktop/src/idea-git-blame.ts` | 引擎：逐行归属 |
+| `apps/desktop/src/idea-git-repositories.ts` | 引擎：发现工作区里的仓库和 worktree（根目录自己不是仓库的根、却在某个仓库里面时让 git 往上找），按公共目录合并成日志单元，标出哪些 worktree 能写。IdeaGit 里唯一读目录的文件 |
+| `apps/desktop/src/idea-git-watch.ts` | 引擎：每个日志单元一套磁盘监视，防抖后通知。IdeaGit 里唯一做磁盘监视的文件，句柄一律 `unref()` |
+| `apps/desktop/src/idea-git-log-view.ts` | 引擎：合并时间线（各单元的历史拼起来排一次）和分段视图（每个单元各排各的），按窗口出行 |
+| `apps/desktop/test/idea-git-repository-path.test.ts` | 上游接缝的测试：哪些仓库目录能写、不能写；带仓库目录的破坏性操作用该仓库的版本号 |
 | `apps/desktop/src/idea-git-worker.ts` | worker 入口 |
 | `apps/desktop/src/idea-git-ipc.ts` | Main 侧私有 IPC：输入校验、启动 worker、转发。不依赖 Electron |
 | `apps/desktop/test/idea-git-*.test.ts` | Host 测试 |
 | `apps/renderer/src/ideaGit/IdeaGitMount.tsx` | 面板内容注册，内容懒加载 |
 | `apps/renderer/src/ideaGit/IdeaGitPanel.tsx`、`ideaGit.css` | 面板外壳：工具栏、操作菜单、进行中的提示、三栏 |
-| `apps/renderer/src/ideaGit/useIdeaGitRepository.ts` | 仓库读取：预览读演示数据，真实读桥；另读上游的工作区读模型；订阅上游的仓库变化通知 |
+| `apps/renderer/src/ideaGit/useIdeaGitRepositories.ts`、`units.ts` | 发现：预览读演示数据，真实经桥找出日志单元；上游的仓库变化通知、手动刷新、面板可见时重做发现（面板自己的写操作做完时上游也会通知，面板不再自己重扫一遍），`changed` 通道只重读变了的单元的引用、并通知面板重读未提交的更改；发现之后让引擎盯住这些单元。`units.ts` 给当前仓库和显示用的名字 |
+| `apps/renderer/src/ideaGit/useIdeaGitWorkTrees.ts` | 各个仓库的上游读模型（`git.repository.get` 带 `repositoryPath`），给未提交的更改和写操作的对话框用 |
 | `apps/renderer/src/ideaGit/branches/{BranchesPane.tsx,branchTree.ts}` | 分支树；点一行给出针对它的操作 |
-| `apps/renderer/src/ideaGit/log/*` | 提交日志：虚拟列表、提交图、分页 |
+| `apps/renderer/src/ideaGit/log/*` | 提交日志：按窗口累加（`useIdeaGitLog.ts`，分段视图一个窗口一个请求，先回来的先显示），摊平成标题行和提交行（`logRows.ts`，合并时间线、按仓库、按目录三种看法），虚拟列表和提交图 |
 | `apps/renderer/src/ideaGit/details/*` | 提交说明、变更文件树、Diff；没有选中提交时放未提交的更改 |
 | `apps/renderer/src/ideaGit/blame/BlameView.tsx` | 逐行归属视图。入口：提交里选中文件后的「归属」页签，未提交的更改每一行的「归属」 |
 | `apps/renderer/src/ideaGit/filters/*` | 过滤栏和过滤状态 |
-| `apps/renderer/src/ideaGit/actions/*` | 写操作：操作定义（`operations.ts`）、对话框、流程（`useGitAction.ts`）。`gitExecute.ts` 是唯一调用上游写入口的文件 |
+| `apps/renderer/src/ideaGit/actions/*` | 写操作：操作定义（`operations.ts`）、对话框（可能落在几个仓库上时先选仓库）、流程（`useGitAction.ts`，逐个仓库执行、逐个汇报）。`gitExecute.ts` 是唯一调用上游写入口的文件 |
 | `apps/renderer/src/ideaGit/changes/*` | 未提交的更改：暂存、取消暂存、丢弃、提交（可 amend） |
-| `apps/renderer/src/ideaGit/testing/gitClientFixture.ts` | 写操作测试用的上游客户端替身，只有测试在用 |
+| `apps/renderer/src/ideaGit/testing/{gitClientFixture,ideaGitBridge,ideaGitUnits}.ts` | 测试用的上游客户端替身、桥替身和日志单元，只有测试在用 |
 | `apps/renderer/src/ideaGit/**/*.test.ts(x)` | 界面测试 |
 | `apps/renderer/src/preview/ideaGitPreview.ts` | 预览演示数据 |
 | `architecture.md`、`constraints.md`、`adrs/`、`doc/idea-git-development-plan.md` | 冻结的边界、约束、决策和计划 |
@@ -227,18 +236,20 @@
 
 - **Host**：`git-process.ts` 的 `HostProcessRunner`、`HostProcessError`，只在 `idea-git-process.ts` 里用。
 - **界面**：`dock/PanelRegistration.tsx` 的 `PanelRegistration`；`DeferredPanel.tsx` 的 `lazyPanel`；`preview/PreviewContext.tsx` 的 `usePreviewMode`；`hostError.ts` 的 `hostErrorMessage`、`waitReceipt`；`workbench/types.ts` 的 `ClientStateSource`；`fileBrowser/FileBrowserChrome.tsx` 的 `Popover`、`MenuEntries`、`MenuEntry`；`AppSelect.tsx` 的 `AppSelect`；`dock/SurfaceContext.tsx` 的 `useSurfaceDocument`；`WorkbenchCanvas.tsx` 里的 `client`、`activeWorkspace`；`client-contract` 的 `WorkspaceRecord.root`、`GitOperation`、`GitOperationResult`、`GitRepositoryReadModel`、`git.repository.get` 查询、`git.repository.changed` 事件、`client.subscribe`。
+- **上游接缝（多仓库）**：`GitExecuteInput.repositoryPath`、`git.repository.get` 输入的 `repositoryPath`；`git-service.ts` 里 `#executeQueued` 对 `#readRepository` / `#assertRevision` 的调用方式。上游改这几处时接缝会冲突，合并后跑 `node --test apps/desktop/dist/test/idea-git-repository-path.test.js`。
 - **样式（不会报错，只会掉样式）**：`styles/` 里的 `btn`、`input`、`select`、`modal-backdrop`、`create-project-*`、`create-branch-*`、`icon-btn`、`spinner`；`dock/dock.css` 的 `.dock-panel-content` 和它的 `data-panel`、`data-dock-region`、`data-dock-auto-height` 属性（IdeaGit 靠它们在侧栏里占满高度，见 `ideaGit.css`）；词典键 `common.cancel`、`common.close`、`common.demo`。
 - **检查**：`scripts/check.mjs` 的 `staticChecks`、`plan.arch`。
 
 ### 约定
 
 - 改了 `ci/arch-check.mjs` 或 `architecture.md` 里的名单后，跑 `node ci/arch-check.mjs --self-test`。要放开某条规则，先改 `architecture.md` 和 `adrs/`，再改检查。
+- 带仓库目录的写操作：界面每次都显式带 `repositoryPath`（`ci/arch-check.mjs` 第 10 条）；嵌套仓库的读模型不走上游的共享缓存。
 - 引擎只在面板第一次请求时启动，不要改成启动期注册。
 - 改了 `preload.ts`：跑 `node --test scripts/preload-bundle.test.mjs` 会重新生成 `apps/desktop/dist/preload.cjs`；发布前跑 `npm run test:tooling` 与 `npm run check -- --production`。
 
 ### 磁盘索引（缓存）
 
-IdeaGit 给每个用过的仓库建一份索引（`apps/desktop/src/idea-git-index.ts`），用来快速回答过滤器和分页。一个仓库一个 JSON 文件，文件名是「仓库公共目录 + 工作树」的哈希；里面是每个提交的说明、作者、时间，和路径过滤器的结果。不含源码，也不含凭据。
+IdeaGit 给每个用过的仓库建一份索引（`apps/desktop/src/idea-git-index.ts`），用来快速回答过滤器和分页。一个日志单元一个 JSON 文件，文件名是仓库公共目录的哈希（同一个仓库的几个 worktree 共用一份）；里面是每个提交的说明、作者、时间，和路径过滤器的结果。不含源码，也不含凭据。多仓库之前按「公共目录 + 工作树」取名，那些旧文件不会再被读到。
 
 | 系统 | 位置 |
 |---|---|

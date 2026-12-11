@@ -71,14 +71,14 @@ it("turns a color id into the hue IDEA's DefaultColorGenerator gives it", () => 
   expect(graphColor(0)).toBe("var(--text-2)");
 });
 
-it("puts the scroll position back on the same commit after the list is replaced", () => {
-  const before = ["d", "c", "b", "a"];
-  const after = Array.from({ length: 60 }, (_, index) => `new${index}`);
+it("puts the scroll position back on the same row after the list is replaced", () => {
+  const before = ["repo:d", "repo:c", "repo:b", "repo:a"];
+  const after = Array.from({ length: 60 }, (_, index) => `repo:new${index}`);
   // 40 行新提交排在最前面，原来在最上面的 b 现在在第 42 行。
   after.splice(40, 0, ...before);
-  const anchor = { oid: "b", offset: 12, atTop: false };
+  const anchor = { key: "repo:b", offset: 12, atTop: false };
   expect(restoredScrollTop(after, anchor)).toBe(42 * ROW_HEIGHT - 12);
-  // 停在顶部时留在顶部，把新提交显示出来；原来的提交被改写没了也回到顶部。
+  // 停在顶部时留在顶部，把新提交显示出来；原来的那一行被改写没了也回到顶部。
   expect(restoredScrollTop(after, { ...anchor, atTop: true })).toBe(0);
   expect(restoredScrollTop(["x", "y"], anchor)).toBe(0);
   expect(restoredScrollTop(after, undefined)).toBeUndefined();
@@ -91,4 +91,6 @@ it("leaves room for the text columns however many lanes the graph has", () => {
   // 还没量到面板多宽时按 640 算；窄到文字都放不下也留一条泳道。
   expect(laneRoom(undefined)).toBe(15);
   expect(laneRoom(300)).toBe(1);
+  // 合并视图里多一列仓库（88px）：剩 232，11 条泳道。
+  expect(laneRoom(646, true)).toBe(11);
 });

@@ -6,16 +6,17 @@ export const ROW_HEIGHT = 28;
 export const LANE_WIDTH = 20;
 /** 节点的半径。 */
 const NODE_RADIUS = 4.5;
-
 /** 提交号、说明、作者、日期四栏，加上图后面的留白，一共要的地方；数字和 ideaGit.css 里 .idea-git-commit 的列宽一致。 */
 const TEXT_COLUMNS = 62 + 80 + 112 + 64 + 8;
+/** 合并视图里多出来的仓库列；数字和 ideaGit.css 里 .idea-git-commit[data-repository] 的列宽一致。 */
+const REPOSITORY_COLUMN = 88;
 
 /**
- * 提交图最多画几条泳道：把右边四栏的文字留够之后剩下的地方。
+ * 提交图最多画几条泳道：把右边几栏的文字留够之后剩下的地方。
  * 过滤以后一个提交可能连出上百条线，全画出来会把文字挤出面板；放不下的泳道不画。
  */
-export function laneRoom(paneWidth: number | undefined): number {
-  return Math.max(1, Math.floor(((paneWidth ?? 640) - TEXT_COLUMNS) / LANE_WIDTH));
+export function laneRoom(paneWidth: number | undefined, repositoryColumn = false): number {
+  return Math.max(1, Math.floor(((paneWidth ?? 640) - TEXT_COLUMNS - (repositoryColumn ? REPOSITORY_COLUMN : 0)) / LANE_WIDTH));
 }
 
 export interface GraphPath {
@@ -26,7 +27,8 @@ export interface GraphPath {
 }
 
 export interface LogAnchor {
-  readonly oid: string;
+  /** 那一行的键：提交行是「单元:提交号」，组行是「group:组的 id」。 */
+  readonly key: string;
   /** 那一行顶端离可视区顶部的距离。 */
   readonly offset: number;
   /** 记下来的时候列表就停在顶部。新提交进来后留在顶部，把它们显示出来。 */
@@ -85,11 +87,11 @@ export function rowPaths(row: IdeaGitGraphRow, hollow = false): readonly GraphPa
   ];
 }
 
-/** 列表被替换（取到更早的提交、刷新）之后的滚动位置。`order` 是替换后每一行的提交号；没有要恢复的位置时返回 undefined。 */
+/** 列表被替换（取到更早的提交、刷新、折叠）之后的滚动位置。`order` 是替换后每一行的键；没有要恢复的位置时返回 undefined。 */
 export function restoredScrollTop(order: readonly string[], anchor: LogAnchor | undefined): number | undefined {
   if (anchor === undefined) return undefined;
   if (anchor.atTop) return 0;
-  const index = order.indexOf(anchor.oid);
+  const index = order.indexOf(anchor.key);
   // 提交被改写，原来那一行不在了：回到顶部。
   return index < 0 ? 0 : index * ROW_HEIGHT - anchor.offset;
 }

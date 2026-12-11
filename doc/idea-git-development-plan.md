@@ -62,7 +62,7 @@
 
 ## 接缝
 
-共十二个上游文件，全部带 `[fork-seam]` 标记，并登记到 `doc/fork-seams.md`。
+共十六个上游文件，全部带 `[fork-seam]` 标记，并登记到 `doc/fork-seams.md`。后三行是 M9 加的（`repositoryPath`，adrs/008）。
 
 | 文件 | 改动 | 近 400 次提交改动次数 |
 |---|---|---|
@@ -77,8 +77,11 @@
 | `scripts/check.mjs` | `arch` 步骤之后挂 `ci/arch-check.mjs` | 9 |
 | `apps/renderer/src/dock/toolGroups.ts` | `workspace` 分组里加 `"idea-git"`。改已有行 | 6 |
 | `apps/renderer/src/dock/windowTint.ts` | `PANEL_TINTS` 加一行 | 5 |
+| `apps/desktop/src/git-service.ts` | M9：`#assertRepositoryPath`、`#repositoryIdentity`，写操作和仓库读模型带 `repositoryPath`。只插入 | 11 |
+| `packages/client-contract/src/git.ts`、`operations.ts` | M9：`GitExecuteInput.repositoryPath`、`git.repository.get` 输入的 `repositoryPath`。只插入，注释不写 IdeaGit 字样 | 9、66 |
+| `packages/host-client-api/src/facade/workspace.ts` | M9：`repositoryPath` 原样交给 Host。只插入 | 5 |
 
-不改的文件：`apps/renderer/src/git/**`、`packages/**`。
+不改的文件：`apps/renderer/src/git/**`。M9 之前 `packages/**` 也不改；多仓库的 `repositoryPath` 是上游写入口的接缝，只落在上表最后两行的三个文件里。
 
 三处改已有行都是单行字面量，没有只插入的办法：`PANEL_IDS`、默认布局的 `hidden`、`workspace` 分组的面板数组。
 
@@ -163,6 +166,56 @@
 
 还没解决的：往后翻到一万行以上，每翻一页都把已经取到的行重新传一遍（两万行时引擎 2.1 秒、数据 132 MB）。记在 `adrs/006` 的「需要重新审视」里。
 
+### M9 多仓库日志聚合与分组
+
+决策见 `adrs/007`、`adrs/008`，边界见 `architecture.md` 的第 9 到 11 条。分四步，每步单独验收。M8 留下的「一万行以上每翻一页整页重传」在这里改成只传窗口。
+
+**M9-1 上游接缝：`repositoryPath`**
+
+- `packages/client-contract/src/git.ts`：`GitExecuteInput` 加可选的 `repositoryPath`（只插入）。`packages/client-contract/src/operations.ts`：`git.repository.get` 的输入加同一个字段（改已有行）。`packages/host-client-api/src/facade/workspace.ts`：类型断言带上它（改已有行）。`services.ts` 不动。
+- `apps/desktop/src/git-service.ts`：新增 `#repositoryIdentity(workspaceId, repositoryPath)` 和 `#assertRepositoryPath`。路径只有两种合法：在工作区根目录之内；或者是「公共目录在根目录内的仓库」登记的链接 worktree，读 `<公共目录>/worktrees/*/gitdir` 核对。不进 `#identity` 的缓存，不挂上游的磁盘监视。`execute()` 取身份的一行、`#executeQueued` 里 11 处 `#readRepository` / `#assertRevision`、`repository()` 和三个私有方法的签名改成按作用域取（改已有行）。
+- fork 测试 `apps/desktop/test/idea-git-repository-path.test.ts`：根目录内的嵌套仓库读写成功；根目录外的链接 worktree 读写成功；根目录外的陌生目录、相对路径、带 `..` 的路径、不是仓库的目录都被拒绝；带 `repositoryPath` 的破坏性操作用该仓库自己的版本号。
+- 渲染层 `actions/gitExecute.ts` 每次都显式带 `repositoryPath`，根仓库带工作区根目录。
+
+**M9-2 发现与日志单元**
+
+- 新增 `apps/desktop/src/idea-git-repositories.ts`：从工作区根目录找 `.git`（目录，或 `gitdir:` 文件）。跳过 `node_modules`、`vendor`、点开头的目录和 `dist`、`build`、`out`、`target`；深度上限 12、条目上限 5 万，到上界时结果带 `truncated`。每个发现出来的仓库再读它的 `.gitmodules`，里面列出的路径不受跳过规则影响。候选逐个容错：跑不出 `rev-parse` 的跳过并计数。
+- 公共目录用 `rev-parse --path-format=absolute --git-common-dir` 取，再做 realpath 和 Windows 小写归一，当单元的键。读 `<公共目录>/worktrees/*/gitdir` 把链接 worktree 并进来，根目录外的也算。操作目标：根目录本身是它的 worktree 就用根目录，否则用主工作树。
+- 桥契约：新增 `repositories` 请求；`log` 请求带上单元集合、每个单元的指纹、视图（合并或分段）和窗口。
+- 缓存：`IdeaGitLogCache` 改成最多留 4 个单元的 LRU，合并视图排好的图只留当前这一份。单元的磁盘索引只用公共目录做键。
+
+**M9-3 合并时间线与分组视图**
+
+- 新增 `apps/desktop/src/idea-git-log-view.ts`。合并视图：各单元的历史按仓库拼接（每个单元内部保持 `git log --date-order`），交给 `prepareGraph` 排一次。分段视图：每个单元各排各的。
+- 过滤：分支按名字在每个单元里各求值，没有这个分支的单元不出段；路径过滤对包含这个路径的每个单元都查（最里层的和上层的）；新增「仓库」多选。
+- 翻页只传窗口：请求带 `offset` 和 `count`，应答只含这一段的行。读到一半某个单元的指纹变了，应答的 `stale` 里列出它，面板重读那一个。
+- 渲染层：`LogPane` 改成扁平化的树，标题行和提交行同高，折叠是纯界面状态；合并视图加仓库列；每个单元的标题行可以切换操作目标的 worktree。`branchTree.ts` 支持按仓库、目录分组；不分组时同名分支合成一个节点并带仓库列表，叶子和文件夹重名的那一层退回按仓库分组。写操作的对话框先选目标仓库，可以多选，逐个执行、逐个汇报。
+- 未提交更改面板：嵌套仓库的读模型用 `client.query("git.repository.get", { workspaceId, repositoryPath })`。
+
+**M9-4 变更通知与收尾**
+
+- 新增 `apps/desktop/src/idea-git-watch.ts`：每个单元一套监视，盯解析出来的 git 目录（submodule 的 `.git` 是文件）和公共目录的 `packed-refs`、`refs`；400 毫秒防抖；一个单元的监视失败不影响别的。发现重做之后按 git 目录去重，多出来的关掉，句柄一律 `unref()`。
+- 新增通道 `changed`：`idea-git-ipc.ts` 把它转给发过请求的窗口；`preload.ts` 的接缝里加 `onChanged`。
+- 重做发现的时机：面板变得可见、手动刷新、上游的 `git.repository.changed`。面板自己的写操作做完时上游也会发这条通知，所以面板不在写操作之后自己再扫一遍（adrs/007）。`changed` 通道合并之后另外通知面板，未提交的更改跟着重读。
+- 预览 fixture 换成三个仓库的演示数据；新文案中英文；`doc/fork-seams.md` 登记；`doc/feature-index.md` 加新文件。
+
+验收：
+
+- 打开本仓库：能看到根仓库和 `omp-patch/vendor/oh-my-pi` 两个日志单元，扫描不进 `node_modules`。
+- 两个仓库都有 `main`：合并视图里两组提交图交错在一起；按仓库分组后是两段；分支面板不分组时 `main` 是一个节点，点删除先选仓库。
+- 在 submodule 的提交上新建分支：分支建在 submodule 里，根仓库不动。
+- 连续暂存 20 次后，进程里的监视句柄数不增加。
+- 十几个仓库、合计几十万提交的工作区：翻到第 20 万行时，一次翻页在引擎里不超过 300 毫秒、传输不超过 1 MB；超过就给连线加可续算的游标。
+
+结果（2026-12-11）：
+
+- 打开本仓库：发现约 1.9 秒，两个日志单元（根仓库在 `main`，`omp-patch/vendor/oh-my-pi` 在分离的 HEAD 上），没有扫进 `node_modules`。合并时间线约三万行；翻到第一万行时一页 79 毫秒、869 KiB。行里横穿的线多的时候引擎少给几行（一页按 JSON 估不超过约 900 KiB），剩下的下一页接着取。
+- 51.5 万个提交的合成历史：排图约 0.7 秒；翻到第 20 万行取 200 行，第一次 106 毫秒（含建线表），之后中位数 50 毫秒。没有触发「可续算的游标」。
+- 同一份监视名单重发 20 次：目录不重复盯，没有留下会拦着进程收尾的句柄。Windows 上盯不住的目录每次都会再试一下，试失败的句柄过一小会儿自己收掉。
+- 预览（三个演示仓库）在浏览器里看过：合并时间线带仓库列、按仓库分段、按目录分组（目录折叠后还能展开）、仓库过滤、`?marks=off` 和英文。
+- 没有在真实应用里走界面：改代码的时候已安装的应用正在运行（单实例锁），没有动它。引擎是直接在本仓库上跑的，上游写路径由 `idea-git-repository-path.test.ts` 在临时仓库上验证。
+- 窗口窄的时候（日志一栏 600 像素上下）合并视图的说明列只剩几十个像素：提交号、仓库列、作者、日期都是固定宽度。窗口宽的时候没有这个问题，窄窗口的排布留待在真实应用里看过再定。
+
 ## 每个里程碑结束前的检查
 
 - 动了桌面端：`npm run check -- --only desktop`，然后 `node --test apps/desktop/dist/test/idea-git-*.test.js`。
@@ -181,10 +234,14 @@
 | 上游删除 `git.repository.changed` | 退回手动刷新，或在私有桥里加 `.git` 监视 |
 | 底部面板太矮 | 最小高度加全屏按钮。可以拖成浮窗 |
 | 大仓库首次建索引慢 | 在 worker 里做，显示进度，可以取消 |
+| `git-service.ts` 里身份来源的接缝冲突 | 只动身份来源的行和新增的两个私有方法。合并后跑 `node --test apps/desktop/dist/test/idea-git-repository-path.test.js` |
+| 十几个仓库时首屏慢 | 各单元的 git 进程并行起，解析在 worker 里串行；合并视图等最慢的单元，分段视图先到先显示 |
+| 监视句柄泄漏 | 发现重做后按 git 目录去重，句柄一律 `unref()`；验收里有「连续暂存 20 次句柄数不增加」 |
 
 ## 不在本计划里
 
 - 交互式 rebase 相关操作、从提交还原指定文件、cherry-pick 不提交、推送全部标签：上游 `git.execute` 不支持。
 - 初始化仓库、克隆：走上游已有的入口。
 - SSH 远程工作区、独立 Web Host、秒级实时、与 Composer 联动、替代上游 Git 面板。
-- submodule 合并显示、Issue / PR / MR 集成：暂不排除，第一版不做。
+- submodule 的提交并进父仓库的日志、Issue / PR / MR 集成：暂不排除，不做。submodule 自己作为独立的日志单元显示（M9）。
+- 写入既不在工作区根目录内、也不是根目录内仓库的链接 worktree 的仓库。

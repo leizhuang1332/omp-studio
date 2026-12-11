@@ -20,6 +20,8 @@ function groupChanges(changes: readonly GitFileChange[]): readonly (readonly [id
 interface ChangesPaneProps {
   readonly client: ClientStateSource;
   readonly workspaceId: WorkspaceId | undefined;
+  /** 这些更改属于哪个仓库：读模型和暂存、取消暂存、丢弃、提交都针对它（单元当前的操作目标 worktree）。 */
+  readonly repositoryPath: string;
   readonly repository: GitRepositoryReadModel | undefined;
   /** 只有上游读取失败时才有值。 */
   readonly failed: string | undefined;
@@ -37,7 +39,7 @@ const EMPTY: readonly GitFileChange[] = [];
  * [fork] 未提交的更改：暂存、取消暂存、丢弃、提交（可以修改上一条提交）。
  * 全部经 actions/gitExecute.ts 交给上游；丢弃和上游一样带着工作区的版本号，仓库变了上游会拒绝。
  */
-export function ChangesPane({ client, workspaceId, repository, failed, enabled, onChanged, onBlame }: ChangesPaneProps) {
+export function ChangesPane({ client, workspaceId, repositoryPath, repository, failed, enabled, onChanged, onBlame }: ChangesPaneProps) {
   const { t } = useI18n();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,7 +55,7 @@ export function ChangesPane({ client, workspaceId, repository, failed, enabled, 
     setBusy(true);
     setArmed(undefined);
     try {
-      await gitExecute(client, workspaceId, operation);
+      await gitExecute(client, workspaceId, repositoryPath, operation);
       setError(undefined);
       onChanged();
       return true;

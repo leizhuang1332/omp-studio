@@ -7,7 +7,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 
 import { IdeaGitProcess } from "../src/idea-git-process.js";
-import { IdeaGitLogCache, decorationsOf, headRefsOf, parseHashes, parseMeta, readLog } from "../src/idea-git-log.js";
+import { IdeaGitLogCache, decorationsOf, fitPage, headRefsOf, loadUnit, parseHashes, parseMeta, readLog } from "../src/idea-git-log.js";
 import { readRefs } from "../src/idea-git-refs.js";
 import type { IdeaGitRefs } from "../src/idea-git-shared.js";
 
@@ -94,11 +94,22 @@ test("IdeaGit pages the commit log from the top and reports whether more is left
     assert.equal(all?.hasMore, false);
     assert.equal(await readLog(git, plain, 10), undefined);
 
+    assert.equal(all?.hasMore, false);
+    // 翻页只传窗口（adrs/007）：从第几行起取几行，前面的行只推连线、不建对象，连线和整页里的一样。
+    const window = await readLog(git, repository.root, 2, { offset: 2 });
+    assert.equal(window?.offset, 2);
+    assert.deepEqual(window?.commits.map(entry => entry.subject), ["f2", "f1"]);
+    assert.deepEqual(window?.rows, all?.rows.slice(2, 4));
+    assert.equal(window?.hasMore, true);
+    const tail = await readLog(git, repository.root, 10, { offset: 4 });
+    assert.deepEqual(tail?.commits.map(entry => entry.subject), ["r1", "r0"]);
+    assert.equal(tail?.hasMore, false);
+    assert.deepEqual(await readLog(git, repository.root, 10, { offset: 9 }), { offset: 6, commits: [], rows: [], width: 0, hasMore: false });
     const unborn = await mkdtemp(join(tmpdir(), "omp-idea-git-log-empty-"));
     try {
       await execFileAsync("git", ["init", "-q", "-b", "main"], { cwd: unborn });
       const empty = await readLog(git, unborn, 10);
-      assert.deepEqual(empty, { commits: [], rows: [], width: 0, hasMore: false });
+      assert.deepEqual(empty, { offset: 0, commits: [], rows: [], width: 0, hasMore: false });
     } finally {
       await rm(unborn, { recursive: true, force: true });
     }
@@ -204,7 +215,7 @@ test("IdeaGit keeps what it read in memory while the refs stay the same, and rer
 
     // 路径过滤器的结果也留在内存里：同一个路径第二次不用再问 git（这个仓库的提交都是空的，所以结果是空的）。
     const byPath = { cache, fingerprint: refs.fingerprint, filters: { path: "nothing.txt" } };
-    const empty = { commits: [], rows: [], width: 0, hasMore: false };
+    const empty = { offset: 0, commits: [], rows: [], width: 0, hasMore: false };
     calls = [];
     assert.deepEqual(await readLog(counted, repository.root, 10, byPath), empty);
     assert.deepEqual(calls, ["log"]);
@@ -224,4 +235,67 @@ test("IdeaGit keeps what it read in memory while the refs stay the same, and rer
   } finally {
     await repository.cleanup();
   }
+});
+
+/** 只有一个提交的仓库，拿来看缓存淘汰。 */
+async function tinyRepository(): Promise<{ root: string; cleanup(): Promise<void> }> {
+  const root = await mkdtemp(join(tmpdir(), "omp-idea-git-tiny-"));
+  const git = async (...args: string[]) => (await execFileAsync("git", args, { cwd: root })).stdout.trim();
+  try {
+    await git("init", "-q", "-b", "main");
+    await git("config", "user.email", "idea-git@example.invalid");
+    await git("config", "user.name", "IdeaGit Test");
+    await git("config", "commit.gpgsign", "false");
+    await git("commit", "-q", "--allow-empty", "-m", "only");
+    return { root, cleanup: () => rm(root, { recursive: true, force: true }) };
+  } catch (error) {
+    await rm(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+test("IdeaGit keeps the four units used most recently and rereads the fifth one", async (context) => {
+  if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
+  const roots: string[] = [];
+  const cleanups: (() => Promise<void>)[] = [];
+  const real = new IdeaGitProcess();
+  let calls: string[] = [];
+  const git: IdeaGitProcess["git"] = (subcommand, cwd, options = {}) => {
+    calls.push(`${subcommand} ${cwd}`);
+    return real.git(subcommand, cwd, options);
+  };
+  // 只有 git() 的替身，对不上完整的 IdeaGitProcess，断言一次。
+  const counted = { git } as unknown as IdeaGitProcess;
+  const cache = new IdeaGitLogCache();
+  try {
+    for (let index = 0; index < 5; index += 1) {
+      const repository = await tinyRepository();
+      roots.push(repository.root);
+      cleanups.push(repository.cleanup);
+    }
+    for (const root of roots) await loadUnit(counted, { root }, { cache });
+    const hashReads = (root: string): number => calls.filter(call => call.startsWith("log ") && call.endsWith(root)).length;
+    // 第 5 个单元读进来时，最久没用的第 1 个被淘汰（硬性要求 19）：再读它要重新读提交号，最近用过的第 5 个不用。
+    calls = [];
+    // 调用方手里有指纹的，按指纹找缓存；被淘汰的那个找不到，只能重读。
+    await Promise.all([roots[0]!, roots[4]!].map(root => loadUnit(counted, { root }, { cache, fingerprint: cache.last("", root)?.fingerprint })));
+    assert.equal(hashReads(roots[0]!), 1);
+    assert.equal(hashReads(roots[4]!), 0);
+  } finally {
+    for (const cleanup of cleanups) await cleanup();
+  }
+});
+
+test("IdeaGit cuts a page short when its rows would be too heavy to carry, but never to nothing", () => {
+  const narrow = { lane: 0, color: 0, above: [], through: [], below: [] };
+  const wide = { lane: 100, color: 0, above: [], through: Array.from({ length: 150 }, (_, at) => ({ edge: at, from: at, at, to: at, color: 0 })), below: [] };
+  const zero = Array.from({ length: 400 }, () => 0);
+  // 窄行：要多少给多少。
+  assert.equal(fitPage(Array.from({ length: 400 }, () => narrow), zero), 400);
+  // 每行 150 条横穿的线，约 8.6 KB：一页 900 KB，截在一百行上下；剩下的下一页接着取。
+  const kept = fitPage(Array.from({ length: 400 }, () => wide), zero);
+  assert.ok(kept > 90 && kept < 115, String(kept));
+  // 再重也至少给一行。
+  assert.equal(fitPage([wide], [10_000_000]), 1);
+  assert.equal(fitPage([], []), 0);
 });

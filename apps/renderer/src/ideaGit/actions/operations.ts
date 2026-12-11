@@ -1,4 +1,5 @@
-import type { GitOperation } from "@omp-studio/client-contract";
+import type { GitOperation, GitRepositoryReadModel } from "@omp-studio/client-contract";
+import type { IdeaGitRefs } from "../../../../desktop/src/idea-git-shared";
 
 export type ActionValues = Readonly<Record<string, string | boolean>>;
 
@@ -181,4 +182,51 @@ export type ActionId = keyof typeof definitions;
 /** 每一项的定义都是同一个形状（`ActionSpec`），调用的时候不用区分是哪一项。 */
 export const ACTIONS: Record<ActionId, ActionSpec> = definitions;
 
-export type ActionRequest = { readonly spec: ActionSpec; readonly target: string };
+/**
+ * 一项操作可能落在一个单元上（adrs/007：合成的分支节点先选目标仓库）。
+ * `current`：它的 HEAD 正是在这个分支上，对话框里默认勾它。`oid`：目标是提交号，而同一个引用在这个单元里指向另一个提交时带上。
+ */
+export interface ActionTarget {
+  readonly unit: string;
+  readonly current?: boolean | undefined;
+  readonly oid?: string | undefined;
+}
+
+/** 操作的候选仓库：`root` 是这个单元当前的操作目标 worktree（切换、检出、暂存、贮藏落在它上面）。 */
+export interface ActionRepository {
+  readonly key: string;
+  readonly root: string;
+  readonly label: string;
+  /** 默认勾它；都没有就勾第一个。 */
+  readonly preferred: boolean;
+  /** 目标是提交号而这个仓库里它是另一个提交：这个仓库自己的提交号。 */
+  readonly target?: string | undefined;
+}
+
+export interface ActionRequest {
+  readonly spec: ActionSpec;
+  readonly target: string;
+  /** 这项操作可能落在哪些仓库，按顺序逐个执行；只有一个时对话框里不出现选择。 */
+  readonly repositories: readonly ActionRepository[];
+}
+
+/** 一个仓库上一轮的结果：成功了，或者失败的原因。 */
+export interface ActionResult {
+  readonly key: string;
+  readonly label: string;
+  readonly succeeded: boolean;
+  /** 只有失败时有值。 */
+  readonly message: string | undefined;
+}
+
+/** 发起操作时某个仓库的样子：分支和远程提交从单元的引用算，版本号和进行中的操作来自上游的仓库读模型。 */
+export function actionContext(refs: IdeaGitRefs | undefined, workTree: GitRepositoryReadModel | undefined): ActionContext {
+  return {
+    currentBranch: refs?.head.branch,
+    headOid: refs?.head.oid,
+    // 强推时拿它核对远程：每个远程分支现在指向的提交。
+    remoteOids: Object.fromEntries((refs?.remote ?? []).map(branch => [branch.name, branch.oid])),
+    revision: workTree?.revision,
+    inProgress: workTree?.operation,
+  };
+}

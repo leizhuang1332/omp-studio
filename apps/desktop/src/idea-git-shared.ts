@@ -1,6 +1,6 @@
 /**
  * [fork] IdeaGit：渲染层与 Main 进程之间的私有桥契约。只有常量和类型，preload 只 import 这个文件。
- * 读请求经 Main 转给 worker 线程里的引擎；写操作不走这里，用上游的 `git.execute`。
+ * 读请求经 Main 转给 worker 线程里的引擎；写操作不走这里，用上游的 `git.execute`（带 `repositoryPath` 指到目标仓库，见 adrs/008）。
  * 边界见 architecture.md，接缝清单见 doc/fork-seams.md。
  */
 
@@ -8,6 +8,8 @@
 export const IDEA_GIT_CHANNELS = {
   request: "omp-studio:idea-git:request",
   progress: "omp-studio:idea-git:progress",
+  /** worker → 面板：某个日志单元的 `.git` 变了（adrs/007）。不在飞的请求也收得到。 */
+  changed: "omp-studio:idea-git:changed",
 } as const;
 
 export interface IdeaGitBranch {
@@ -44,7 +46,69 @@ export interface IdeaGitRefs {
   readonly fingerprint: string;
 }
 
+/** 一个工作树。 */
+export interface IdeaGitWorktree {
+  readonly root: string;
+  /** 这个工作树自己的 git 目录：主工作树就是公共目录，链接工作树是公共目录下的 `worktrees/<名字>`。 */
+  readonly gitDir: string;
+  /** 公共目录就在这个工作树的 `.git` 里。 */
+  readonly main: boolean;
+  /** 工作区根目录本身。 */
+  readonly workspaceRoot: boolean;
+  /**
+   * 写操作能不能落在它上面，规则和上游 `git-service.ts` 一致（adrs/008）：在工作区根目录里面，或者是公共目录在工作区里面的仓库登记的链接 worktree。
+   * 读提交不受它限制：面板只让把操作目标切到能写的那些。
+   */
+  readonly writable: boolean;
+}
+
+/**
+ * 日志单元：一个公共目录对应一个（adrs/007）。同一个仓库的几个 worktree 合成一个单元，同一批提交只出现一遍。
+ * 读提交可以从任何一个 worktree 读；写操作落在 `root`。
+ */
+export interface IdeaGitRepositoryUnit {
+  /** 规范化后的公共目录再做哈希，稳定不变。日志、过滤、监视、写操作都用它指代这个单元。 */
+  readonly key: string;
+  readonly commonDir: string;
+  /** 操作默认落到的 worktree：根目录本身是它的 worktree 就用根目录，否则用主工作树。 */
+  readonly root: string;
+  /** `root` 这个工作树自己的 git 目录。 */
+  readonly gitDir: string;
+  readonly worktrees: readonly IdeaGitWorktree[];
+  /** 相对工作区根目录的路径；根目录自己是 `.`；在工作区外时是绝对路径。一律用正斜杠。 */
+  readonly path: string;
+  /** 显示用：目录名；几个单元重名时改用 `path`。 */
+  readonly label: string;
+  readonly insideWorkspace: boolean;
+  /** `root` 这个工作树的引用。 */
+  readonly refs: IdeaGitRefs;
+}
+
+export interface IdeaGitRepositories {
+  readonly units: readonly IdeaGitRepositoryUnit[];
+  /** 扫描到了上界（深度或条目数），更深处没有找。 */
+  readonly truncated: boolean;
+  /** 跳过了几个坏候选：里面有 `.git`，但 git 认不出它是仓库。 */
+  readonly skipped: number;
+}
+
+/** 日志请求里指代一个单元要带的几项。 */
+export interface IdeaGitUnitRef {
+  readonly key: string;
+  readonly root: string;
+  readonly commonDir: string;
+}
+
+/** 要监视的单元：每个工作树的 git 目录各盯一份 HEAD，公共目录的引用大家共用。 */
+export interface IdeaGitWatchUnit {
+  readonly key: string;
+  readonly commonDir: string;
+  readonly gitDirs: readonly string[];
+}
+
 export interface IdeaGitCommit {
+  /** 这个提交属于第几个仓库：`IdeaGitLogResult.repositories` 的下标。提交的身份是「仓库 + 提交号」。 */
+  readonly repository: number;
   readonly oid: string;
   /** 父提交号，第一父提交在前。 */
   readonly parents: readonly string[];
@@ -82,17 +146,61 @@ export interface IdeaGitGraphRow {
   readonly below: readonly IdeaGitGraphArc[];
 }
 
+/**
+ * 一段日志。合并视图里是合并时间线的一个窗口；分段视图里是某个单元自己那段的一个窗口。
+ * 翻页只传窗口（adrs/007）：`commits[k]` 是这一段的第 `offset + k` 行，连线在 `rows[k]`。
+ */
 export interface IdeaGitLogPage {
-  /** 按显示顺序：第 k 行显示 commits[k]，连线在 rows[k]。 */
+  /** 这一页从这一段的第几行开始。 */
+  readonly offset: number;
   readonly commits: readonly IdeaGitCommit[];
   readonly rows: readonly IdeaGitGraphRow[];
-  /** 所有行里最大的位置数。 */
+  /** 这一页所有行里最大的位置数。 */
   readonly width: number;
-  /** 还有更早的提交没取。 */
+  /** 这一段还有更早的提交没取。 */
   readonly hasMore: boolean;
 }
 
-/** 五类过滤器，每一类都可以留空；留空的那一类不过滤。 */
+export interface IdeaGitRepositorySummary {
+  readonly key: string;
+  readonly label: string;
+  readonly path: string;
+}
+
+export interface IdeaGitLogSection {
+  /** 分段视图里这一段属于哪个单元；合并视图里没有。 */
+  readonly unit: string | undefined;
+  readonly page: IdeaGitLogPage;
+}
+
+export interface IdeaGitLogResult {
+  /**
+   * 请求里的仓库，按请求里的顺序；没读出来的单元（列在 `stale` 里的）也占一个位置，只有键、名字和路径。
+   * `IdeaGitCommit.repository` 是它在里的下标。
+   */
+  readonly repositories: readonly IdeaGitRepositorySummary[];
+  /** 合并视图只有一个；分段视图每个要了行的单元一个。 */
+  readonly sections: readonly IdeaGitLogSection[];
+  /** 读的过程中指纹变了的单元，或者已经读不出来的单元。调用方重读它们的引用再来。 */
+  readonly stale: readonly string[];
+}
+
+/** `merged`：各单元的提交交错成一条时间线。`sections`：每个单元自成一段。 */
+export type IdeaGitLogView = "merged" | "sections";
+
+export interface IdeaGitLogWindow {
+  /** 分段视图里要哪个单元的那一段；合并视图不用。 */
+  readonly unit: string | undefined;
+  /** 从这一段的第几行开始。 */
+  readonly offset: number;
+  /** 最多取多少行；这一页太重时引擎可以少给几行，`hasMore` 说明这一段还有。 */
+  readonly count: number;
+}
+
+/**
+ * 五类过滤器，每一类都可以留空；留空的那一类不过滤。
+ * 分支按名字在每个单元里各自求值；路径是相对工作区根目录的，引擎把它换成每个单元自己的相对路径。
+ */
 export interface IdeaGitFilters {
   /** 只看这个引用能到达的提交：分支或标签的名字，例如 main、origin/main、v1.0。 */
   readonly branch?: string | undefined;
@@ -104,7 +212,7 @@ export interface IdeaGitFilters {
   readonly to?: string | undefined;
   /** 提交说明或提交号包含这段文字，不分大小写。 */
   readonly text?: string | undefined;
-  /** 改过这个路径或它下面的文件的提交。 */
+  /** 改过这个路径或它下面的文件的提交。相对工作区根目录；落在哪个单元里，就按那个单元的相对路径去查。 */
   readonly path?: string | undefined;
 }
 
@@ -175,10 +283,28 @@ export interface IdeaGitBlame {
 export type IdeaGitRequest =
   | { readonly kind: "refs"; readonly requestId: string; readonly repositoryRoot: string }
   /**
-   * 取最新的 count 个提交并排好图；带了过滤器就只留符合的提交。
-   * fingerprint 是调用方手里的仓库指纹（IdeaGitRefs.fingerprint）：和引擎上次见到的一样，引擎就不用再读分支和提交号。
+   * 找出工作区里的仓库和 worktree，按公共目录合并成日志单元（adrs/007）。带上了每个单元的引用和指纹。
+   * 调用方在面板可见、手动刷新、上游 `git.repository.changed`、worktree 操作之后重做；不在每次写操作之后重做。
    */
-  | { readonly kind: "log"; readonly requestId: string; readonly repositoryRoot: string; readonly count: number; readonly filters?: IdeaGitFilters | undefined; readonly fingerprint?: string | undefined }
+  | { readonly kind: "repositories"; readonly requestId: string; readonly workspaceRoot: string }
+  /**
+   * 取日志的若干个窗口。合并视图只有一个窗口（不带 `unit`）；分段视图每个要了行的单元一个窗口。
+   * `fingerprints` 是调用方手里每个单元的指纹（`IdeaGitRepositoryUnit.refs.fingerprint`）：和引擎上次见到的一样，
+   * 引擎就不用再读分支和提交号；不一样或者读不出来，单元会出现在应答的 `stale` 里。
+   */
+  | {
+      readonly kind: "log";
+      readonly requestId: string;
+      readonly workspaceRoot: string;
+      readonly view: IdeaGitLogView;
+      /** 参与的单元。合并视图按这个顺序拼接；`repositories` 也按这个顺序。 */
+      readonly units: readonly IdeaGitUnitRef[];
+      readonly fingerprints: Readonly<Record<string, string>>;
+      readonly windows: readonly IdeaGitLogWindow[];
+      readonly filters?: IdeaGitFilters | undefined;
+    }
+  /** 盯住这些单元的 `.git`；变了经 `changed` 通道通知。给空数组就全部松开。 */
+  | { readonly kind: "watch"; readonly requestId: string; readonly workspaceRoot: string; readonly units: readonly IdeaGitWatchUnit[] }
   | { readonly kind: "details"; readonly requestId: string; readonly repositoryRoot: string; readonly oid: string }
   /** 某个文件在这个提交里的差异。 */
   | { readonly kind: "diff"; readonly requestId: string; readonly repositoryRoot: string; readonly oid: string; readonly path: string; readonly oldPath?: string | undefined }
@@ -188,7 +314,10 @@ export type IdeaGitRequest =
 export interface IdeaGitResponseMap {
   /** 目录不属于任何 Git 仓库时为 undefined。 */
   refs: IdeaGitRefs | undefined;
-  log: IdeaGitLogPage | undefined;
+  repositories: IdeaGitRepositories;
+  log: IdeaGitLogResult;
+  /** 现在盯着的单元个数。 */
+  watch: { readonly watching: number };
   details: IdeaGitCommitDetails;
   diff: IdeaGitDiff;
   blame: IdeaGitBlame;
@@ -199,9 +328,17 @@ export interface IdeaGitProgress {
   readonly phase: string;
 }
 
+/** 某个单元的 `.git` 变了（提交、切分支、抓取）。已经防抖过；面板比对指纹后只重读变了的单元。 */
+export interface IdeaGitChanged {
+  readonly workspaceRoot: string;
+  readonly unit: string;
+}
+
 /** 其他失败一律 reject。 */
 export interface IdeaGitApi {
   request<K extends IdeaGitRequest["kind"]>(request: Extract<IdeaGitRequest, { readonly kind: K }>): Promise<IdeaGitResponseMap[K]>;
   cancel(requestId: string): Promise<void>;
   onProgress(listener: (event: IdeaGitProgress) => void): () => void;
+  /** 订阅单元变更。返回的函数退订。 */
+  onChanged(listener: (event: IdeaGitChanged) => void): () => void;
 }

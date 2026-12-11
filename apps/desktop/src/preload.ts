@@ -108,11 +108,12 @@ const repoPoolApi: RepoPoolApi = {
   onChanged: listener => subscribeChannel(ipcRenderer, REPO_POOL_CHANNELS.changed, listener),
 };
 contextBridge.exposeInMainWorld("ompStudioRepoPool", Object.freeze(repoPoolApi));
-// [fork-seam] IdeaGit：固定通道 + 进度订阅，不暴露通用 invoke。见 doc/fork-seams.md
+// [fork-seam] IdeaGit：固定通道 + 进度、变更订阅，不暴露通用 invoke。见 doc/fork-seams.md
 const ideaGitApi: IdeaGitApi = {
   request: request => ipcRenderer.invoke(IDEA_GIT_CHANNELS.request, { type: "call", request }),
   cancel: requestId => ipcRenderer.invoke(IDEA_GIT_CHANNELS.request, { type: "cancel", requestId }),
   onProgress: listener => subscribeChannel(ipcRenderer, IDEA_GIT_CHANNELS.progress, listener),
+  onChanged: listener => subscribeChannel(ipcRenderer, IDEA_GIT_CHANNELS.changed, listener),
 };
 contextBridge.exposeInMainWorld("ompStudioIdeaGit", Object.freeze(ideaGitApi));
 contextBridge.exposeInMainWorld("ompStudioChrome", createOmpStudioChromeApi(ipcRenderer, webUtils));

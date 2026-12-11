@@ -4,18 +4,20 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { I18nProvider, useI18n } from "../../i18n";
 import { ActionDialog } from "./ActionDialog";
-import { ACTIONS } from "./operations";
+import { ACTIONS, type ActionRepository, type ActionResult } from "./operations";
 
 afterEach(cleanup);
 
+const app: ActionRepository = { key: "app", root: "C:/ws", label: "app", preferred: true };
+const lib: ActionRepository = { key: "lib", root: "C:/ws/lib", label: "lib", preferred: false };
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
-const view = (id: keyof typeof ACTIONS, target: string, error: string | undefined = undefined, running = false) => {
+const view = (id: keyof typeof ACTIONS, target: string, results: readonly ActionResult[] = [], running = false, repositories: readonly ActionRepository[] = [app]) => {
   const onConfirm = vi.fn();
   const onCancel = vi.fn();
   const page = (
     <I18nProvider forcedLanguage="zh">
-      <ActionDialog request={{ spec: ACTIONS[id], target }} running={running} error={error} onConfirm={onConfirm} onCancel={onCancel} />
+      <ActionDialog request={{ spec: ACTIONS[id], target, repositories }} running={running} results={results} states={undefined} onConfirm={onConfirm} onCancel={onCancel} />
     </I18nProvider>
   );
   return { onConfirm, onCancel, ...render(page) };
@@ -33,7 +35,9 @@ it("keeps a destructive operation unconfirmed until the box is ticked, and names
   fireEvent.click(screen.getByRole("checkbox", { name: "我知道这个操作会丢东西，继续" }));
   expect(confirm().disabled).toBe(false);
   fireEvent.click(confirm());
-  expect(onConfirm).toHaveBeenCalledWith({ mode: "mixed" });
+  // 只有一个候选仓库时不出选择，确认的就是它。
+  expect(screen.queryByRole("group", { name: "选择要操作的仓库" })).toBeNull();
+  expect(onConfirm).toHaveBeenCalledWith({ mode: "mixed" }, [app]);
 });
 
 it("explains a one-click operation and confirms it straight away", () => {
@@ -42,7 +46,7 @@ it("explains a one-click operation and confirms it straight away", () => {
   const confirm = () => button("切换到这个分支");
   expect(confirm().disabled).toBe(false);
   fireEvent.click(confirm());
-  expect(onConfirm).toHaveBeenCalledWith({});
+  expect(onConfirm).toHaveBeenCalledWith({}, [app]);
 });
 
 it("prefills from the branch that was clicked and waits for a required name", () => {
@@ -55,7 +59,40 @@ it("prefills from the branch that was clicked and waits for a required name", ()
   fireEvent.change(name, { target: { value: "zoom" } });
   expect(confirm().disabled).toBe(false);
   fireEvent.click(confirm());
-  expect(onConfirm).toHaveBeenCalledWith({ name: "zoom" });
+  expect(onConfirm).toHaveBeenCalledWith({ name: "zoom" }, [app]);
+});
+
+it("makes the user pick the repositories first when the operation could land on several, and needs at least one", () => {
+  const { onConfirm } = view("branchRename", "main", [], false, [app, lib]);
+  const home = screen.getByRole("checkbox", { name: "app" }) as HTMLInputElement;
+  const nested = screen.getByRole("checkbox", { name: "lib" }) as HTMLInputElement;
+  // 默认只勾当前仓库。
+  expect(home.checked).toBe(true);
+  expect(nested.checked).toBe(false);
+  fireEvent.click(home);
+  expect(button("重命名分支").disabled).toBe(true);
+  expect(screen.getByText("至少勾选一个仓库")).toBeDefined();
+  fireEvent.click(nested);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "dev" } });
+  fireEvent.click(button("重命名分支"));
+  expect(onConfirm).toHaveBeenCalledWith({ newName: "dev" }, [lib]);
+});
+
+it("keeps the dialog open after one repository failed, saying which one, and does not offer the ones that succeeded again", () => {
+  view("branchCreate", "main", [
+    { key: "app", label: "app", succeeded: true, message: undefined },
+    { key: "lib", label: "lib", succeeded: false, message: "branch 'feat/zoom' already exists" },
+  ], false, [app, lib]);
+  expect(screen.getByRole("alert").textContent).toBe("lib：操作失败：branch 'feat/zoom' already exists");
+  const home = screen.getByRole("checkbox", { name: /app/ }) as HTMLInputElement;
+  expect(home.disabled).toBe(true);
+  expect(home.checked).toBe(true);
+  expect(screen.getByText("已完成")).toBeDefined();
+  // 没做成的那个还能勾，能直接再试。
+  fireEvent.click(screen.getByRole("checkbox", { name: "lib" }));
+  const nested = screen.getByRole("checkbox", { name: /lib/ }) as HTMLInputElement;
+  expect(nested.disabled).toBe(false);
+  expect(nested.checked).toBe(true);
 });
 
 it("starts on Cancel, keeps Tab inside, cancels on Escape and gives the focus back", () => {
@@ -81,7 +118,7 @@ it("starts on Cancel, keeps Tab inside, cancels on Escape and gives the focus ba
 });
 
 it("shows the host's reason inside the dialog, and locks every control while it runs", () => {
-  view("tagCreate", "", "标签已经存在", true);
+  view("tagCreate", "", [{ key: "app", label: "app", succeeded: false, message: "标签已经存在" }], true);
   expect(screen.getByRole("alert").textContent).toBe("操作失败：标签已经存在");
   const locked = [...screen.getByRole("dialog").querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")];
   expect(locked.length).toBeGreaterThan(0);
@@ -90,11 +127,11 @@ it("shows the host's reason inside the dialog, and locks every control while it 
 });
 
 it("points to where a conflict shows up when a merge, rebase, cherry-pick or revert fails", () => {
-  view("merge", "feat/zoom", "process exited with code 1");
+  view("merge", "feat/zoom", [{ key: "app", label: "app", succeeded: false, message: "process exited with code 1" }]);
   expect(screen.getByRole("alert").textContent).toBe("操作失败：process exited with code 1");
   expect(screen.getByText(/多半是有冲突/)).toBeDefined();
   cleanup();
-  view("branchSwitch", "feat/zoom", "error: Your local changes would be overwritten by checkout");
+  view("branchSwitch", "feat/zoom", [{ key: "app", label: "app", succeeded: false, message: "error: Your local changes would be overwritten by checkout" }]);
   expect(screen.queryByText(/多半是有冲突/)).toBeNull();
 });
 

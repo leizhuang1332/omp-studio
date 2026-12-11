@@ -57,7 +57,8 @@
   width: 100%;
   height: 28px;
   display: grid;
-  grid-template-columns: calc(var(--idea-git-lanes, 1) * 20px + var(--sp-8)) 62px minmax(80px, 1fr) 112px 64px;
+  /* 作者、日期两栏挤的时候可以让出一点给说明；graphGeometry.ts 算泳道宽度时按最宽的那头留。 */
+  grid-template-columns: calc(var(--idea-git-lanes, 1) * 20px + var(--sp-8)) 62px minmax(80px, 1fr) minmax(72px, 112px) minmax(52px, 64px);
   align-items: center;
   padding-inline-end: var(--sp-8);
   white-space: nowrap;
@@ -175,3 +176,50 @@
 .idea-git-blame-text { flex: none; padding: 0 var(--sp-4); border: 0; background: none; color: var(--text-1); font: inherit; text-align: start; white-space: pre; cursor: pointer; }
 .idea-git-blame-text:not(button) { cursor: default; }
 .idea-git-blame-line button:hover { background: var(--surface-hover); }
+
+/* 多仓库（adrs/007）：日志视图切换、分支分组、扫描提示、仓库过滤的弹层。 */
+.idea-git-views { display: flex; gap: var(--sp-4); }
+.idea-git-pane-head { display: flex; flex: none; align-items: center; gap: var(--sp-6); }
+.idea-git-pane-head .select { max-width: 148px; margin-inline-start: auto; }
+.idea-git-scan { margin: 0; padding: var(--sp-2) var(--sp-8); border-radius: var(--r-6); background: var(--amber-soft); color: var(--text-1); font-size: var(--fs-12); }
+.idea-git-scan[role="alert"] { background: var(--red-soft); }
+.idea-git-repository-filter > div { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 220px; padding: var(--sp-4) var(--sp-8); }
+
+/* 日志的标题行：仓库、目录（log/LogPane.tsx）。行高 28px，和提交行同高。 */
+.idea-git-group {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  padding-inline-start: calc(var(--sp-4) + var(--idea-git-depth, 0) * var(--sp-12));
+  padding-inline-end: var(--sp-8);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.idea-git-group .icon { flex: none; width: 14px; height: 14px; color: var(--text-3); }
+.idea-git-twisty { display: grid; flex: none; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--r-4); background: none; color: var(--text-3); cursor: pointer; }
+.idea-git-twisty:hover { background: var(--surface-hover); }
+/* 加载状态、重试、操作目标靠右排。 */
+.idea-git-group > :is(.btn, .idea-git-detail, .idea-git-target) { margin-inline-start: auto; }
+.idea-git-group > :is(.btn, .idea-git-detail) + :is(.btn, .idea-git-detail, .idea-git-target) { margin-inline-start: var(--sp-6); }
+.idea-git-target { flex: none; max-width: 180px; font-weight: 400; }
+.idea-git-log-stalled { display: flex; align-items: center; gap: var(--sp-8); }
+
+/* 合并视图里的仓库列：88px，和 graphGeometry.ts 的 REPOSITORY_COLUMN 一致。 */
+.idea-git-commit[data-repository] { grid-template-columns: calc(var(--idea-git-lanes, 1) * 20px + var(--sp-8)) 62px 88px minmax(80px, 1fr) minmax(72px, 112px) minmax(52px, 64px); }
+.idea-git-repository { overflow: hidden; color: var(--text-2); font-size: var(--fs-11); text-overflow: ellipsis; }
+
+/* 写操作先选仓库（actions/ActionDialog.tsx）；右栏选仓库看未提交的更改、详情头上的仓库（details/）。 */
+.idea-git-dialog-repositories { margin: 0 0 var(--sp-8); padding: var(--sp-4) var(--sp-8); border: 1px solid var(--border-subtle); border-radius: var(--r-6); }
+.idea-git-dialog-repositories legend { padding: 0 var(--sp-4); color: var(--text-2); font-size: var(--fs-12); }
+.idea-git-dialog-repositories .idea-git-check { min-height: 26px; }
+.idea-git-dialog-reason { margin-inline-start: auto; color: var(--red); font-size: var(--fs-11); }
+.idea-git-dialog-results { margin: 0; padding-inline-start: var(--sp-12); }
+.idea-git-uncommitted-head { flex: none; }
+.idea-git-details-repository { display: flex; align-items: center; gap: var(--sp-6); color: var(--text-2); font-size: var(--fs-11); }
+.idea-git-details-repository .icon { flex: none; width: 14px; height: 14px; color: var(--text-3); }

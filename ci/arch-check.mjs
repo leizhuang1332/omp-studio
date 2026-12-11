@@ -113,6 +113,56 @@ export function check(files, frozen) {
     if (isRendererFork(file.name) && !TEST.test(file.name) && file.text.includes("git.execute") && file.name !== EXECUTE_FILE) fail("禁止项 8", file.name, `git.execute 只能出现在 ${EXECUTE_FILE}`);
   }
 
+  // 第 9 到 12 条都在生效：字段、调用和文件都已经有了。
+  const REPOSITORY_PATH_FILES = [
+    "packages/client-contract/src/git.ts", "packages/client-contract/src/operations.ts",
+    "packages/host-client-api/src/facade/workspace.ts", "apps/desktop/src/git-service.ts",
+  ];
+  const WATCH_FILE = "apps/desktop/src/idea-git-watch.ts";
+  const DISCOVERY_FILE = "apps/desktop/src/idea-git-repositories.ts";
+  for (const file of files) {
+    if (!/\.[cm]?[jt]sx?$/u.test(file.name) || TEST.test(file.name) || !/\brepositoryPath\b/u.test(file.text)) continue;
+    if (REPOSITORY_PATH_FILES.includes(file.name) || isForkOwned(file.name) || file.name.startsWith("apps/renderer/src/ideaGit/")) continue;
+    fail("禁止项 9", file.name, "仓库目录字段只能出现在四个上游接缝文件里");
+  }
+  const executeFile = files.find(file => file.name === EXECUTE_FILE);
+  if (executeFile?.text.includes("repositoryPath")) {
+    for (const call of executeFile.text.matchAll(/client\.command\(\s*"git\.execute"\s*,\s*\{/g)) {
+      // 从对象字面量的开花括号数到和它配对的闭花括号，中间的内容要带 repositoryPath。
+      let depth = 0;
+      let end = call.index + call[0].length - 1;
+      for (; end < executeFile.text.length; end += 1) {
+        const char = executeFile.text[end];
+        if (char === "{") depth += 1;
+        else if (char === "}" && (depth -= 1) === 0) break;
+      }
+      if (!/\brepositoryPath\b/u.test(executeFile.text.slice(call.index, end))) fail("禁止项 10", executeFile.name, "git.execute 的输入没有带 repositoryPath");
+    }
+  }
+  const FS_IMPORT = /import\s+(?:type\s+)?([^;]*?)\s+from\s+["'](?:node:)?fs(?:\/promises)?["']/gu;
+  for (const file of engine) {
+    const watches = (file.text.match(/\bwatch\(/gu) ?? []).length;
+    const unrefs = (file.text.match(/\.unref\(\)/gu) ?? []).length;
+    if (watches > 0 && (file.name !== WATCH_FILE || unrefs < watches)) {
+      fail("禁止项 11", file.name, file.name === WATCH_FILE ? "watch() 的句柄没有全部 unref()" : `磁盘监视只能出现在 ${WATCH_FILE}`);
+    }
+    if (/\b(?:readdir|readdirSync|opendir|opendirSync)\(/gu.test(file.text) && file.name !== DISCOVERY_FILE) {
+      fail("禁止项 11", file.name, `目录读取只能出现在 ${DISCOVERY_FILE}`);
+    }
+    // 改名引入和整包引入也能绕过去，所以连 import 子句一起查。
+    for (const match of file.text.matchAll(FS_IMPORT)) {
+      const clause = match[1] ?? "";
+      const namespace = /^\*\s+as\b/u.test(clause);
+      const watching = /\b(?:watch|readdir|readdirSync|opendir|opendirSync)\b/u.test(clause);
+      if (file.name !== WATCH_FILE && file.name !== DISCOVERY_FILE && (namespace || watching)) {
+        fail("禁止项 11", file.name, `从 node:fs 引入了监视或读目录的能力：${clause.trim()}`);
+      }
+    }
+  }
+  const gitService = files.find(file => file.name === "apps/desktop/src/git-service.ts");
+  const identity = gitService?.text.match(/^[ \t]+(?:async\s+)?#identity\([^)]*\)[^{]*\{[\s\S]*?^[ \t]{2}\}/mu);
+  if (identity && /\brepositoryPath\b/u.test(identity[0])) fail("禁止项 12", gitService.name, "#identity 的定义里出现了 repositoryPath");
+
   const preload = files.find(file => file.name === "apps/desktop/src/preload.ts");
   if (preload) {
     for (const specifier of all(preload.text, IMPORT)) {
@@ -154,6 +204,14 @@ function selfTest(frozen) {
     ["依赖方向", [{ name: "apps/desktop/src/preload.ts", text: 'import { x } from "./idea-git-ipc.js";' }]],
     ["依赖方向", [{ name: "apps/desktop/src/main.ts", text: 'import { registerIdeaGitIpc } from "./idea-git-ipc.js";' }]],
     ["依赖方向", [ui("bridge.ts", 'import { IDEA_GIT_CHANNELS } from "../../../desktop/src/idea-git-shared";')]],
+    ["禁止项 9", [{ name: "packages/studio-host/src/git.ts", text: "input.repositoryPath" }]],
+    ["禁止项 10", [ui("actions/gitExecute.ts", 'async function gitExecute(client, workspaceId, repositoryPath, operation) {\n  await client.command("git.execute", { workspaceId, operation });\n}')]],
+    ["禁止项 11", [engine("log", 'import { watch } from "node:fs";\nwatch(p, () => {});')]],
+    ["禁止项 11", [engine("watch", 'import { watch } from "node:fs";\nconst a = watch(p, () => {});\na.unref();\nconst b = watch(q, () => {});')]],
+    ["禁止项 11", [engine("log", 'import { readdir } from "node:fs/promises";\nawait readdir(p);')]],
+    ["禁止项 11", [engine("log", 'import { watch as fsWatch } from "node:fs";\nfsWatch(p, () => {});')]],
+    ["禁止项 11", [engine("log", 'import * as fs from "node:fs";\nfs.readFileSync(p);')]],
+    ["禁止项 12", [{ name: "apps/desktop/src/git-service.ts", text: "class A {\n  async #identity(workspaceId, repositoryPath): Promise<X> {\n    return x;\n  }\n}" }]],
   ];
   const compliant = [
     ui("actions/gitExecute.ts", 'client.command("git.execute", {})'),
@@ -164,6 +222,12 @@ function selfTest(frozen) {
     { name: "apps/desktop/src/preload.ts", text: 'import { IDEA_GIT_CHANNELS } from "./idea-git-shared.js";' },
     { name: "apps/desktop/src/main.ts", text: 'ipcMain.handle("x", () => import("./idea-git-ipc.js"));' },
     { name: "apps/renderer/src/dock/types.ts", text: '"idea-git"' },
+    ui("actions/gitExecute.ts", 'client.command("git.execute", { workspaceId, repositoryPath, operation })'),
+    engine("watch", 'import { watch } from "node:fs";\nconst a = watch(p, () => {});\na.unref();'),
+    engine("repositories", 'import { readdir } from "node:fs/promises";\nawait readdir(p);'),
+    { name: "packages/client-contract/src/git.ts", text: "readonly repositoryPath?: string" },
+    { name: "apps/desktop/src/git-service.ts", text: "input.repositoryPath" },
+    { name: "apps/desktop/src/git-service.ts", text: "class A {\n  async #identity(workspaceId): Promise<X> {\n    return x;\n  }\n}" },
   ];
   let failed = 0;
   for (const [rule, files] of violations) {

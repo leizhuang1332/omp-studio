@@ -213,7 +213,8 @@ export class WorkspaceFacade {
       }
       case "git.repository.get": {
         const service = this.#requireGit(request.queryName);
-        return { ok: true, queryName: request.queryName, result: await service.repository(request.input as { readonly workspaceId: WorkspaceId }) } as ClientQueryResponse;
+        // [fork-seam] fork 自有：`repositoryPath` 原样交给 Host，见 doc/fork-seams.md「上游接缝（多仓库）」
+        return { ok: true, queryName: request.queryName, result: await service.repository(request.input as { readonly workspaceId: WorkspaceId; readonly repositoryPath?: string }) } as ClientQueryResponse;
       }
       case "git.repository.summary": {
         const service = this.#requireGit(request.queryName);

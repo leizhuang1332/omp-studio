@@ -236,6 +236,11 @@ export type GitOperation =
 export interface GitExecuteInput {
   /** Clone is allowed without a current workspace; every other operation requires it. */
   readonly workspaceId?: WorkspaceId;
+  /**
+   * [fork-seam] fork 自有：操作落在工作区里的哪个仓库。缺省是工作区根目录那个仓库；给了，它就必须是工作区之内的仓库，
+   * 或者公共目录在工作区之内的仓库登记的链接 worktree。见 doc/fork-seams.md「上游接缝（多仓库）」
+   */
+  readonly repositoryPath?: string;
   readonly operation: GitOperation;
 }
 

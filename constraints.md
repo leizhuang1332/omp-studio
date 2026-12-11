@@ -71,3 +71,63 @@
 | 2026-12-10 | 写操作范围选全部十组，含远程管理、工作树管理、暂存与提交 | 【人】 |
 | 2026-12-10 | 面板分类改为「工作区与版本」，接受 `dock/toolGroups.ts` 的一处改已有行。取代先前「落其他」的裁决 | 【人】 |
 | 2026-12-10 | 更正：新增停靠面板要动的上游文件是六个，不是四个。两条上游测试要求面板登记在分组表和默认布局里 | 【仓】 |
+| 2026-12-11 | 多仓库日志聚合与分组视图选方案 A：扩展上游 `git.execute`（加可选的仓库目录），写路径仍只有一条；IdeaGit 引擎保持只读；嵌套仓库的变更通知由 worker 自己监视。`adrs/002` 待对抗审查后改写 | 【人】 |
+| 2026-12-11 | 多仓库方案的对抗审查在独立会话里做，审查者只拿到方案和本文件。18 组意见全部判定命中，全部进入修正 | 【人】 |
+| 2026-12-11 | 嵌套仓库的版本号和未提交更改：连上游读模型一起扩展，`git.repository.get` 也带仓库目录。方案 A 起草时写的「两个上游文件」因此作废 | 【人】 |
+| 2026-12-11 | 根目录外的链接 worktree：公共目录在根目录内的仓库，它登记的链接 worktree 即使建在旁边也纳入，可读可写；Host 自己读 git 元数据核对，不接受任意路径 | 【人】 |
+| 2026-12-11 | 合成分支节点上的写操作：先选目标仓库，可以多选；逐个执行、逐个汇报 | 【人】 |
+| 2026-12-11 | 一个日志单元的操作目标：根目录本身是它的 worktree 就用根目录，否则用主工作树；标题行上可以切换 | 【人】 |
+| 2026-12-11 | 多仓库部分的边界冻结确认：`architecture.md` 的禁止项 9 到 12、`adrs/007`、`adrs/008`，四条旧 ADR 的修订。上游接缝定为四个文件（`services.ts` 不用动） | 【人】 |
+
+## 五、多仓库日志聚合与分组视图（2026-12-11 追加）
+
+标记同上：【人】= 用户在 2026-12-11 的约束表单中提供；【仓】= 从本仓库查证，出处见括号。前四节继续有效，本节只补充这一项功能新引入的约束。
+
+### 用户提供的约束
+
+| 项 | 约束 | 来源 |
+|---|---|---|
+| 仓库来源范围 | 工作区根目录下嵌套的仓库（含 submodule 已检出的目录），加同一仓库的其他 worktree（按公共目录合并成一份日志）。所有仓库都要能读能写；上游 `git.execute` 做不到就重写或扩展 | 【人】 |
+| 分组视图形态 | 两处都要：日志列表里按仓库或仓库所在目录分组，不分组时是一条合并时间线；左侧分支、标签面板也按仓库、目录分组 | 【人】 |
+| 规模 | 十几个仓库，合计几十万提交 | 【人】 |
+| 同名分支的过滤语义 | 按名字：所有仓库里同名的分支都算（IDEA 的做法） | 【人】 |
+
+### 由上表推出的硬性要求
+
+10. 提交的身份从提交号变成「仓库 + 提交号」，贯穿桥契约、引擎、列表、选中状态和预览 fixture。
+11. 发现的仓库都要能读能写。写路径怎么走由方案裁决；裁决后复审 `adrs/002`。
+12. 同一公共目录的 worktree 只算一个日志单元，同一批提交不出现两遍。
+13. 分组视图同时落在日志列表和分支、标签面板；不分组时是一条合并时间线。
+14. 分支过滤器按名字匹配，对每个仓库各自求值。
+15. 改已有行的上游文件，在第三节第 1 条的三处之外再加两处：`packages/client-contract/src/operations.ts`、`packages/host-client-api/src/facade/workspace.ts`，以及 `apps/desktop/src/git-service.ts` 里身份来源的那些行。登记见 `doc/fork-seams.md`。
+16. 上游的 `#identity(workspaceId)` 不改。带仓库目录的操作走另一个身份解析：不进 16 项缓存，不挂上游的磁盘监视。
+17. 发现有上界，不在每次写操作之后重扫；每个发现出来的仓库再读它的 `.gitmodules`，submodule 不受跳过规则影响。
+18. 变更通知走专用通道并防抖；监视按 git 目录去重，句柄一律 `unref()`。
+19. 内存缓存有上限；翻页只传窗口，不再整页重传。
+20. `git.execute` 的输入每次都显式带 `repositoryPath`，根仓库带工作区根目录。
+
+### 仓库查证的约束
+
+| 项 | 事实 | 出处 |
+|---|---|---|
+| 面板的仓库输入 | 挂载点只拿到 `activeWorkspace`（工作区号和根目录），`repositoryRoot` 就是工作区根目录 | `apps/renderer/src/ideaGit/IdeaGitMount.tsx`、`packages/client-contract/src/read-models.ts:306` |
+| 提交的身份是提交号 | 图引擎用 `Map<提交号, 下标>` 建索引；`IdeaGitCommit` 没有仓库字段；选中的提交是 `{ 仓库根, 提交号 }` | `apps/desktop/src/idea-git-graph.ts`（`prepareGraph`）、`idea-git-shared.ts`、`apps/renderer/src/ideaGit/IdeaGitPanel.tsx` |
+| 列表以提交号认行 | `LogPane` 用提交号做行的 key 和 `aria-activedescendant`，滚动位置也按提交号还原 | `apps/renderer/src/ideaGit/log/LogPane.tsx`、`log/graphGeometry.ts:89` |
+| 内存缓存只留一个仓库 | `IdeaGitLogCache` 只记最近一个仓库；磁盘索引一仓库一份 JSON，键是公共目录加工作树 | `apps/desktop/src/idea-git-log.ts`、`idea-git-index.ts:26` |
+| 上游写操作只认工作区根目录 | `git.execute` 只带 `workspaceId`，Host 用工作区的规范路径当 cwd；工作区里别的仓库发不了写操作 | `packages/client-contract/src/git.ts:236`、`apps/desktop/src/git-service.ts:533、556` |
+| 上游只监视工作区根目录那一个仓库 | 磁盘监视只挂在根目录仓库的 `.git`（HEAD、packed-refs、refs），事件只带 `workspaceId` | `apps/desktop/src/git-service.ts:455-503`、`apps/renderer/src/ideaGit/useIdeaGitRepository.ts` |
+| 仓库里没有发现嵌套仓库的代码 | 上游 Git 只解析工作区根目录的 `rev-parse --show-toplevel / --git-common-dir / --git-dir` 和 `worktree list --porcelain`；后者不在 IdeaGit 的只读子命令里 | `apps/desktop/src/git-service.ts:558-560、805`、`architecture.md`「只读子命令」 |
+| 分支树已有分组节点 | `BranchTreeNode` 是 `leaf` 或 `folder(label, children)`，`buildBranchTree` 按 `/` 折叠，是纯函数 | `apps/renderer/src/ideaGit/branches/branchTree.ts` |
+| 日志一次读全、整页重传 | 每个仓库一次读全部提交号并排好全量顺序；翻页把已取到的行整份重传（两万行时引擎 2.1 秒、数据 132 MB） | `apps/desktop/src/idea-git-log.ts`、`adrs/006-index-and-filters.md` |
+| 路径过滤器是仓库相对路径 | 过滤栏的 `path` 直接交给 `git log -- <路径>` | `apps/desktop/src/idea-git-log.ts`（`readLog`）、`apps/renderer/src/ideaGit/filters/FilterBar.tsx` |
+| 读与展示不需要新的接缝，写路径需要 | 发现、聚合、分组、监视都落在 `apps/desktop/src/idea-git-*.ts` 和 `apps/renderer/src/ideaGit/**`。写嵌套仓库、读它的仓库读模型，要在四个上游文件里加一个可选的仓库目录，见 `adrs/008-upstream-repository-path.md` | `architecture.md`、`adrs/008` |
+| 上游写队列按公共目录串行 | `execute()` 把操作放进 `this.#queue.run(identity.commonDir, …)`；同一仓库的各个 worktree 共用一把锁。仓库路径全部来自 `#identity(workspaceId)`，它以工作区的规范路径为 cwd，身份缓存最多 16 项，超出就淘汰并释放磁盘监视 | `apps/desktop/src/git-service.ts:46、532-548、976` |
+| 给 `git.execute` 加一个可选字段要动的文件（起草方案 A 时的口径，已被「上游接缝共四个文件」那一行取代） | facade 把整个 `request.input` 原样交给 `service.execute`，不用改。`execute()` 里已有一处 fork 接缝（`cloneInto`） | `packages/host-client-api/src/facade/workspace.ts:446` |
+| 自建写路径要重写的量 | 上游 `#executeQueued` 一个函数承载全部写操作的参数拼装与预期版本校验，外面包着取消检查和写队列 | `apps/desktop/src/git-service.ts:962-1111` |
+| 上游接缝共四个文件 | `packages/client-contract/src/git.ts`（`GitExecuteInput`，只插入，近 400 次提交改 9 次）；`packages/client-contract/src/operations.ts`（`git.repository.get` 的输入，改已有行，66 次）；`packages/host-client-api/src/facade/workspace.ts`（类型断言，改已有行，5 次）；`apps/desktop/src/git-service.ts`（改已有行，11 次）。`host-client-api/src/services.ts`（58 次）不用动：它的参数只声明 `workspaceId`，多出来的字段照样传得过去 | `git log -400 --oneline -- <文件>`、`packages/host-client-api/src/services.ts:650` |
+| `git-service.ts` 里要改的已有行 | 身份全部来自 `#identity(workspaceId)`：`execute()` 取身份一行；`#executeQueued` 里 7 处 `#readRepository({ workspaceId })`、4 处 `#assertRevision(workspaceId, …)`；`repository()`、`#status`、`#readRepository`、`#assertRevision` 的签名 | `apps/desktop/src/git-service.ts:581、611、622、952、976、1005-1112` |
+| 版本号只能由上游算 | 破坏性操作要的 `expectedRevision` 是上游对 `git status` 输出、进行中操作、每个改动文件的 stat、索引文件 stat 的哈希；`#assertRevision` 重读仓库读模型来比对 | `apps/desktop/src/git-service.ts:730-760、952-955` |
+| 引擎线程在主进程里 | `idea-git-ipc.ts` 由 `main.ts` 的接缝加载，`new Worker` 起在 Electron 主进程；worker 的内存算在主进程头上 | `apps/desktop/src/idea-git-ipc.ts`（`engine()`） |
+| progress 通道只服务在飞的请求 | `idea-git-ipc.ts` 按请求号登记；worker 发来的消息查不到请求号就丢弃 | `apps/desktop/src/idea-git-ipc.ts`（`started.on("message")`） |
+| 本仓库的 submodule 在被跳过的目录下 | submodule 路径是 `omp-patch/vendor/oh-my-pi`，其中一级目录名是 `vendor` | `.gitmodules` |
+| 单仓库的实测 | git/git 的克隆 86,610 个提交：首屏 1.28 秒，翻到 5000 行 0.59 秒；一万行以上每翻一页整页重传（两万行 2.1 秒、132 MB） | `doc/idea-git-development-plan.md` M8 |

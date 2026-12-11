@@ -64,6 +64,9 @@ interface RepositoryIdentity {
   readonly worktreeId: GitWorktreeId;
 }
 
+/** [fork-seam] fork 自有：一次操作落在哪个仓库。`repositoryPath` 缺省就是工作区根目录那个仓库，见 doc/fork-seams.md「上游接缝（多仓库）」。 */
+type RepositoryScope = { readonly workspaceId: WorkspaceId; readonly repositoryPath?: string };
+
 /** Per-workspace external-change watch state. Working-tree edits are not covered. */
 interface RepositoryWatchEntry {
   readonly gitDir: string;
@@ -578,7 +581,71 @@ export class DesktopGitService implements HostGitService {
     return identity;
   }
 
-  async repository(input: { readonly workspaceId: WorkspaceId }): Promise<GitRepositoryReadModel> {
+  /** [fork-seam] fork 自有：工作区里别的仓库的身份。写操作和仓库读模型带 `repositoryPath` 时用它：现算，不进 `#identity` 的缓存，也不挂上游的磁盘监视；路径先经 `#assertRepositoryPath`。 */
+  async #repositoryIdentity(workspaceId: WorkspaceId, repositoryPath: string): Promise<RepositoryIdentity> {
+    const workspace = this.#workspace(workspaceId);
+    const cwd = await this.#assertRepositoryPath(workspace.canonicalPath, repositoryPath);
+    // [fork-seam] fork 自有：点名了的目录不是 Git 仓库，是调用方的错，不按「工作区不是仓库」那条路走。
+    const probe = (args: string[]) => this.#git(cwd, args, { readOnly: true }).catch((): never => { throw clientError("INVALID_ARGUMENT", "repositoryPath must name a Git repository"); });
+    const [top, common, gitDir] = await Promise.all([
+      probe(["rev-parse", "--show-toplevel"]),
+      probe(["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+      probe(["rev-parse", "--git-dir"]),
+    ]);
+    const [topLevel, commonDir, resolvedGitDir, realWorkspace] = await Promise.all([
+      canonicalPath(resolveGitPath(cwd, top.stdout)),
+      canonicalPath(resolveGitPath(cwd, common.stdout)),
+      canonicalPath(resolveGitPath(cwd, gitDir.stdout)),
+      canonicalPath(workspace.canonicalPath),
+    ]);
+    // 状态和提交的路径都是相对仓库顶层的。工作区根目录自己就在这个仓库的子目录里时（打开的是仓库的子目录），
+    // 读模型带 workspacePrefix，和按工作区读的时候一样；仓库在工作区里面的子目录里时路径就相对它自己的顶层，不带。
+    const within = relative(topLevel, realWorkspace).replaceAll("\\", "/");
+    const enclosed = within !== ".." && !within.startsWith("../");
+    return {
+      cwd: topLevel,
+      topLevel,
+      workspacePrefix: enclosed ? workspacePrefix(realWorkspace, topLevel) : "",
+      commonDir,
+      gitDir: resolvedGitDir,
+      repositoryId: opaqueId("repo", commonDir) as GitRepositoryId,
+      worktreeId: opaqueId("wt", topLevel) as GitWorktreeId,
+    };
+  }
+
+  /**
+   * [fork-seam] fork 自有：`repositoryPath` 的校验只在这里。它必须是绝对路径、真实存在的仓库，并且是下面两种之一：
+   * 在工作区根目录之内；或者是「公共目录在根目录内的仓库」登记的链接 worktree（拿 `git worktree list --porcelain` 核对，不接受任意路径）。
+   * 返回规范化之后的路径。
+   */
+  async #assertRepositoryPath(workspaceRoot: string, repositoryPath: string): Promise<string> {
+    if (!isAbsolute(repositoryPath) || repositoryPath.includes("\0")) throw clientError("INVALID_ARGUMENT", "repositoryPath must be an absolute path");
+    const root = await canonicalPath(workspaceRoot);
+    let target: string;
+    try { target = await realpath(repositoryPath); } catch { throw clientError("INVALID_ARGUMENT", "repositoryPath does not exist"); }
+    const sameOrInside = (base: string, path: string): boolean => {
+      const rel = relative(base, path);
+      return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+    };
+    if (sameOrInside(root, target)) return target;
+    let commonDir: string;
+    try {
+      commonDir = await canonicalPath(resolveGitPath(target, (await this.#git(target, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { readOnly: true })).stdout));
+    } catch {
+      throw clientError("INVALID_ARGUMENT", "repositoryPath must name a Git repository inside the workspace, or a linked worktree of one");
+    }
+    if (!sameOrInside(root, commonDir)) throw clientError("INVALID_ARGUMENT", "repositoryPath is outside the workspace");
+    const listed = await this.#git(target, ["worktree", "list", "--porcelain", "-z"], { readOnly: true });
+    const roots = await Promise.all(listed.stdout.split("\0").filter(entry => entry.startsWith("worktree ")).map(entry => canonicalPath(entry.slice("worktree ".length).trim())));
+    if (!roots.some(path => sameOrInside(target, path) && sameOrInside(path, target))) {
+      throw clientError("INVALID_ARGUMENT", "repositoryPath is outside the workspace and is not a linked worktree of a repository in it");
+    }
+    return target;
+  }
+
+  async repository(input: { readonly workspaceId: WorkspaceId; readonly repositoryPath?: string }): Promise<GitRepositoryReadModel> {
+    // [fork-seam] fork 自有：读工作区里别的仓库时不走按工作区号共享的缓存，见 doc/fork-seams.md「上游接缝（多仓库）」
+    if (input.repositoryPath !== undefined) return this.#readRepository(input, false);
     const existing = this.#repositoryReads.get(input.workspaceId);
     if (existing) return existing;
     const read = this.#readRepository(input, true).finally(() => { if (this.#repositoryReads.get(input.workspaceId) === read) this.#repositoryReads.delete(input.workspaceId); });
@@ -608,21 +675,23 @@ export class DesktopGitService implements HostGitService {
     }
   }
 
-  #status(workspaceId: WorkspaceId, share: boolean) {
-    const existing = share ? this.#statuses.get(workspaceId) : undefined;
+  #status(workspaceId: WorkspaceId, share: boolean, repositoryPath?: string) {
+    // [fork-seam] fork 自有：别的仓库的读不走共享缓存，身份也现算
+    const shared = share && repositoryPath === undefined;
+    const existing = shared ? this.#statuses.get(workspaceId) : undefined;
     if (existing) return existing;
-    const read = this.#identity(workspaceId).then(async identity => {
+    const read = (repositoryPath === undefined ? this.#identity(workspaceId) : this.#repositoryIdentity(workspaceId, repositoryPath)).then(async identity => {
       const result = await this.#git(identity.cwd, ["status", "--porcelain=v2", "--branch", "--show-stash", "--untracked-files=all", "-z"], { readOnly: true, timeoutMs: READ_TIMEOUT, outputLimit: 16 * 1024 * 1024 });
       return { identity, stdout: result.stdout, parsed: parseStatus(result.stdout) };
     }).finally(() => { if (this.#statuses.get(workspaceId) === read) this.#statuses.delete(workspaceId); });
-    if (share) this.#statuses.set(workspaceId, read);
+    if (shared) this.#statuses.set(workspaceId, read);
     return read;
   }
 
-  async #readRepository(input: { readonly workspaceId: WorkspaceId }, share = false): Promise<GitRepositoryReadModel> {
+  async #readRepository(input: RepositoryScope, share = false): Promise<GitRepositoryReadModel> {
     const workspace = this.#workspace(input.workspaceId);
     try {
-      const { identity, parsed, stdout } = await this.#status(input.workspaceId, share);
+      const { identity, parsed, stdout } = await this.#status(input.workspaceId, share, input.repositoryPath);
       const operation = await this.#operation(identity);
       const revision = await this.#repositoryRevision(identity, stdout, parsed.changes, operation);
       const stats = await this.#uncommittedStats(identity, parsed.changes, parsed.unborn).catch(() => undefined);
@@ -648,6 +717,8 @@ export class DesktopGitService implements HostGitService {
       };
     } catch (error) {
       const mapped = displayError(error, workspace.canonicalPath);
+      // [fork-seam] fork 自有：点名了仓库目录却读不出来（路径不合法、出了允许的范围、不是仓库），照实拒绝，不说成「不是仓库」。
+      if (input.repositoryPath !== undefined && mapped.code === "INVALID_ARGUMENT") throw mapped;
       if (mapped.code === "INVALID_ARGUMENT" || mapped.code === "CAPABILITY_UNAVAILABLE" || mapped.code === "UNAVAILABLE") {
         return { workspaceId: input.workspaceId, isRepository: false, detached: false, unborn: false, ahead: 0, behind: 0, stashCount: 0, changes: [], unavailableReason: mapped.message };
       }
@@ -949,8 +1020,8 @@ export class DesktopGitService implements HostGitService {
     return { workspaceId: input.workspaceId, oid, path, patch, binary: /Binary files|GIT binary patch/u.test(patch), truncated: result.stdout.length > DIFF_LIMIT };
   }
 
-  async #assertRevision(workspaceId: WorkspaceId, expected: string): Promise<void> {
-    const current = await this.#readRepository({ workspaceId });
+  async #assertRevision(scope: RepositoryScope, expected: string): Promise<void> {
+    const current = await this.#readRepository(scope);
     if (current.revision !== expected) throw clientError("STATE_VERSION_CONFLICT", "Repository state changed; review the operation again");
   }
 
@@ -972,10 +1043,11 @@ export class DesktopGitService implements HostGitService {
         await this.#git(workspace.canonicalPath, ["init"], { requestId, timeoutMs: WRITE_TIMEOUT, phase: "initializing" });
         return { operation: operation.kind, message: "Repository initialized", repository: await this.#readRepository({ workspaceId: input.workspaceId }), workspaceId: input.workspaceId };
       }
-      const identity = await this.#identity(input.workspaceId);
+      // [fork-seam] fork 自有：带 repositoryPath 的操作落在工作区里的另一个仓库，身份现算，不进 #identity 的缓存，见 doc/fork-seams.md「上游接缝（多仓库）」
+      const identity = input.repositoryPath === undefined ? await this.#identity(input.workspaceId) : await this.#repositoryIdentity(input.workspaceId, input.repositoryPath);
       return await this.#queue.run(identity.commonDir, async () => {
         this.#runner.assertNotCancelled(requestId);
-        return await this.#executeQueued(identity, input.workspaceId!, operation, requestId);
+        return await this.#executeQueued(identity, { workspaceId: input.workspaceId!, ...(input.repositoryPath === undefined ? {} : { repositoryPath: input.repositoryPath }) }, operation, requestId);
       });
     } finally {
       this.#runner.untrack(requestId);
@@ -1002,7 +1074,8 @@ export class DesktopGitService implements HostGitService {
     return { operation: operation.kind, message: "Repository cloned", createdWorkspaceId: workspaceId, workspaceId, repository: await this.#readRepository({ workspaceId }) };
   }
 
-  async #executeQueued(identity: RepositoryIdentity, workspaceId: WorkspaceId, operation: GitOperation, requestId: CommandRequestId): Promise<GitOperationResult> {
+  async #executeQueued(identity: RepositoryIdentity, scope: RepositoryScope, operation: GitOperation, requestId: CommandRequestId): Promise<GitOperationResult> {
+    const workspaceId = scope.workspaceId;
     let args: string[] = [];
     let stdin: string | undefined;
     let timeoutMs = WRITE_TIMEOUT;
@@ -1011,14 +1084,14 @@ export class DesktopGitService implements HostGitService {
       case "stage": args = ["add", "--", ...operation.paths.map(path => literalPathspec(normalizeRelativePath(path)))]; break;
       case "unstage": {
         const paths = operation.paths.map(normalizeRelativePath);
-        const current = await this.#readRepository({ workspaceId });
+        const current = await this.#readRepository(scope);
         args = current.unborn
           ? ["rm", "--cached", "-r", "--ignore-unmatch", "--", ...paths.map(literalPathspec)]
           : ["restore", "--staged", "--", ...paths.map(literalPathspec)];
         break;
       }
       case "discard": {
-        const current = await this.#readRepository({ workspaceId });
+        const current = await this.#readRepository(scope);
         if (current.revision !== operation.expectedRevision) throw clientError("STATE_VERSION_CONFLICT", "Repository state changed; review the operation again");
         const paths = operation.paths.map(normalizeRelativePath);
         const untrackedPaths = new Set(current.changes.filter((change) => change.worktree === "untracked").map((change) => change.path));
@@ -1026,7 +1099,7 @@ export class DesktopGitService implements HostGitService {
         const tracked = paths.filter((path) => !untrackedPaths.has(path));
         if (tracked.length > 0) await this.#git(identity.cwd, ["restore", "--worktree", "--", ...tracked.map(literalPathspec)], { requestId, timeoutMs, phase: operation.kind });
         if (untracked.length > 0) await this.#git(identity.cwd, ["clean", "-f", "--", ...untracked.map(literalPathspec)], { requestId, timeoutMs, phase: operation.kind });
-        return { operation: operation.kind, message: `${operation.kind} completed`, workspaceId, repository: await this.#readRepository({ workspaceId }) };
+        return { operation: operation.kind, message: `${operation.kind} completed`, workspaceId, repository: await this.#readRepository(scope) };
       }
       case "commit": {
         if (operation.paths !== undefined && operation.amend === true) throw clientError("INVALID_ARGUMENT", "Cannot combine amend with a path-limited commit");
@@ -1050,10 +1123,10 @@ export class DesktopGitService implements HostGitService {
           }
           throw clientError("INVALID_ARGUMENT", [SWITCH_BLOCKED_HEADER, ...lines].join("\n"));
         }
-        return { operation: operation.kind, message: "branch.switch completed", workspaceId, repository: await this.#readRepository({ workspaceId }) };
+        return { operation: operation.kind, message: "branch.switch completed", workspaceId, repository: await this.#readRepository(scope) };
       }
       case "branch.rename": args = ["branch", "-m", ...(operation.oldName ? [assertRef(operation.oldName)] : []), assertRef(operation.newName)]; break;
-      case "branch.delete": if (operation.force) { if (!operation.expectedRevision) throw clientError("INVALID_ARGUMENT", "Force delete requires a reviewed repository revision"); await this.#assertRevision(workspaceId, operation.expectedRevision); } args = ["branch", operation.force ? "-D" : "-d", assertRef(operation.name)]; break;
+      case "branch.delete": if (operation.force) { if (!operation.expectedRevision) throw clientError("INVALID_ARGUMENT", "Force delete requires a reviewed repository revision"); await this.#assertRevision(scope, operation.expectedRevision); } args = ["branch", operation.force ? "-D" : "-d", assertRef(operation.name)]; break;
       case "worktree.pickRoot": {
         const root = await this.options.pickDirectory();
         if (root === undefined) throw clientError("UNAVAILABLE", "Worktree root selection was cancelled");
@@ -1061,7 +1134,7 @@ export class DesktopGitService implements HostGitService {
         const inside = relative(identity.topLevel, canonical);
         if (!inside.startsWith("..") && !isAbsolute(inside)) throw clientError("INVALID_ARGUMENT", "Worktree root must be outside the current worktree");
         await this.#preferences.set(identity.repositoryId, canonical);
-        return { operation: operation.kind, message: "Worktree root saved", workspaceId, repository: await this.#readRepository({ workspaceId }) };
+        return { operation: operation.kind, message: "Worktree root saved", workspaceId, repository: await this.#readRepository(scope) };
       }
       case "worktree.create": {
         const root = await this.#preferences.get(identity.repositoryId);
@@ -1074,11 +1147,11 @@ export class DesktopGitService implements HostGitService {
         await this.#git(identity.cwd, args, { requestId, timeoutMs: WRITE_TIMEOUT, phase: "creating-worktree" });
         const stored = await this.options.registry.upsertByPath(target);
         createdWorkspaceId = stored.workspaceId as WorkspaceId;
-        return { operation: operation.kind, message: "Worktree created", workspaceId, createdWorkspaceId, repository: await this.#readRepository({ workspaceId }) };
+        return { operation: operation.kind, message: "Worktree created", workspaceId, createdWorkspaceId, repository: await this.#readRepository(scope) };
       }
       case "worktree.lock": { const target = await this.#resolveWorktree(identity, operation.worktreeId); args = ["worktree", "lock", ...(operation.reason ? ["--reason", operation.reason] : []), target]; break; }
       case "worktree.unlock": { const target = await this.#resolveWorktree(identity, operation.worktreeId); args = ["worktree", "unlock", target]; break; }
-      case "worktree.remove": { if (operation.force) { if (!operation.expectedRevision) throw clientError("INVALID_ARGUMENT", "Force removal requires a reviewed repository revision"); await this.#assertRevision(workspaceId, operation.expectedRevision); } const target = await this.#resolveWorktree(identity, operation.worktreeId); args = ["worktree", "remove", ...(operation.force ? ["--force"] : []), target]; break; }
+      case "worktree.remove": { if (operation.force) { if (!operation.expectedRevision) throw clientError("INVALID_ARGUMENT", "Force removal requires a reviewed repository revision"); await this.#assertRevision(scope, operation.expectedRevision); } const target = await this.#resolveWorktree(identity, operation.worktreeId); args = ["worktree", "remove", ...(operation.force ? ["--force"] : []), target]; break; }
       case "worktree.prune": args = ["worktree", "prune", ...(operation.dryRun ? ["--dry-run"] : [])]; break;
       case "remote.add": args = ["remote", "add", assertRef(operation.name), assertRemoteUrl(operation.url)]; break;
       case "remote.setUrl": args = ["remote", "set-url", ...(operation.push ? ["--push"] : []), assertRef(operation.name), assertRemoteUrl(operation.url)]; break;
@@ -1093,7 +1166,7 @@ export class DesktopGitService implements HostGitService {
       }
       case "stash.push": args = ["stash", "push", ...(operation.includeUntracked ? ["--include-untracked"] : []), ...(operation.message ? ["-m", operation.message] : [])]; break;
       case "stash.apply": args = ["stash", operation.pop ? "pop" : "apply", ...(operation.stash ? [assertRef(operation.stash)] : [])]; break;
-      case "stash.drop": await this.#assertRevision(workspaceId, operation.expectedRevision); args = ["stash", "drop", assertRef(operation.stash)]; break;
+      case "stash.drop": await this.#assertRevision(scope, operation.expectedRevision); args = ["stash", "drop", assertRef(operation.stash)]; break;
       case "tag.create": args = ["tag", ...(operation.message ? ["-a", "-F", "-"] : []), assertRef(operation.name), ...(operation.target ? [assertRef(operation.target)] : [])]; stdin = operation.message; break;
       case "tag.delete": args = ["tag", "-d", assertRef(operation.name)]; break;
       case "merge": args = ["merge", ...(operation.noFastForward ? ["--no-ff"] : []), assertRef(operation.ref)]; break;
@@ -1101,7 +1174,7 @@ export class DesktopGitService implements HostGitService {
       case "cherry-pick": args = ["cherry-pick", assertRef(operation.ref)]; break;
       case "revert": args = ["revert", "--no-edit", assertRef(operation.ref)]; break;
       case "checkout": args = ["switch", "--detach", assertRef(operation.ref)]; break;
-      case "reset": await this.#assertRevision(workspaceId, operation.expectedRevision); args = ["reset", `--${operation.mode}`, assertRef(operation.ref)]; break;
+      case "reset": await this.#assertRevision(scope, operation.expectedRevision); args = ["reset", `--${operation.mode}`, assertRef(operation.ref)]; break;
       case "continue": args = [operation.operation, "--continue"]; break;
       case "abort": args = [operation.operation, "--abort"]; break;
       case "init":
@@ -1109,7 +1182,7 @@ export class DesktopGitService implements HostGitService {
       case "cancel": throw clientError("INVALID_ARGUMENT", "Operation is not valid in this context");
     }
     await this.#git(identity.cwd, args, { requestId, ...(stdin === undefined ? {} : { stdin }), timeoutMs, phase: operation.kind });
-    return { operation: operation.kind, message: `${operation.kind} completed`, workspaceId, ...(createdWorkspaceId === undefined ? {} : { createdWorkspaceId }), repository: await this.#readRepository({ workspaceId }) };
+    return { operation: operation.kind, message: `${operation.kind} completed`, workspaceId, ...(createdWorkspaceId === undefined ? {} : { createdWorkspaceId }), repository: await this.#readRepository(scope) };
   }
 
   async #resolveWorktree(identity: RepositoryIdentity, worktreeId: GitWorktreeId): Promise<string> {

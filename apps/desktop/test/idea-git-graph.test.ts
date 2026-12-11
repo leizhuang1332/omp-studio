@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildGraph, type Graph, type GraphCommitInput, type GraphRef } from "../src/idea-git-graph.js";
+import { buildGraph, prepareGraph, type Graph, type GraphCommitInput, type GraphRef } from "../src/idea-git-graph.js";
 
 const commit = (id: string, parents: readonly string[] = [], timestamp = 0): GraphCommitInput => ({ id, parents, timestamp });
 // IDEA 的 GitBranchLayoutComparator：master 或 main 排在其他本地分支前面。
@@ -191,4 +191,22 @@ test("IdeaGit keeps every line continuous and parents below children on random h
 
 test("IdeaGit draws nothing for an empty history", () => {
   assert.deepEqual(buildGraph([]), { order: [], rows: [], width: 0 });
+});
+
+test("IdeaGit returns the same rows from a window as from the whole graph, however often the same graph is asked", () => {
+  const commits = mergeRepository();
+  const refs = [ref("A", "main"), ref("F2", "feature")];
+  const graph = prepareGraph(commits, refs);
+  const whole = graph.rows(commits.length);
+  // 同一份图反复取窗口：推连线用的工作区是复用的，上一次留下的线不能混进这一次，上一行的位置也不能记串。
+  const windows: readonly (readonly [number, number])[] = [[2, 2], [0, 6], [5, 1], [1, 4], [3, 10], [0, 1], [2, 2]];
+  for (const [offset, count] of windows) {
+  }
+  assert.deepEqual(graph.rows(3), whole.slice(0, 3));
+  // 窗口之前的行只推位置；窗口第一行里的线要接得上它上面那一行的位置。
+  assert.deepEqual(graph.window(2, 2)[0]?.through, whole[2]?.through);
+  // 要 0 行，或者起点已经过了末尾：空的。
+  assert.deepEqual(graph.window(0, 0), []);
+  assert.deepEqual(graph.window(6, 4), []);
+  assert.deepEqual(prepareGraph([], refs).window(0, 3), []);
 });

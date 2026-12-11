@@ -183,7 +183,7 @@ test("IdeaGit keeps commit metadata and path results in its index, and drops wha
     await reopened.flush();
     assert.deepEqual(rewritten?.commits.map(commit => commit.subject), ["a rewritten"]);
     assert.equal(count("--no-walk=unsorted"), 4);
-    const file = JSON.parse(await readFile(join(stateRoot, "idea-git", `${indexKey(`${repository.root}/.git`, repository.root)}.json`), "utf8")) as { commits: Record<string, { subject: string }>; paths: Record<string, unknown> };
+    const file = JSON.parse(await readFile(join(stateRoot, "idea-git", `${indexKey(`${repository.root}/.git`)}.json`), "utf8")) as { commits: Record<string, { subject: string }>; paths: Record<string, unknown> };
     assert.equal(file.commits[repository.oids.a ?? ""], undefined);
     assert.equal(file.commits[rewritten?.commits[0]?.oid ?? ""]?.subject, "a rewritten");
     assert.deepEqual(file.paths, {});
@@ -194,12 +194,33 @@ test("IdeaGit keeps commit metadata and path results in its index, and drops wha
 });
 
 test("IdeaGit index keys do not depend on case or slash direction, and pruning keeps only live commits", () => {
-  assert.equal(indexKey("C:\\Repos\\App\\.git", "C:\\Repos\\App"), indexKey("c:/repos/app/.git/", "C:/Repos/App/"));
+  assert.equal(indexKey("C:\\Repos\\App\\.git"), indexKey("c:/repos/app/.git/"));
   const b = { subject: "b", author: "", authoredAt: "" };
   const pruned = pruneIndex({ version: 1, fingerprint: "old", commits: { a: { subject: "a", author: "", authoredAt: "" }, b }, paths: { src: ["a"] } }, new Set(["b"]), "new");
   assert.deepEqual(pruned, { version: 1, fingerprint: "new", commits: { b }, paths: {} });
   // 指纹没变时路径结果保留。
   assert.deepEqual(pruneIndex({ version: 1, fingerprint: "same", commits: {}, paths: { src: ["b"] } }, new Set(["b"]), "same").paths, { src: ["b"] });
+});
+
+test("IdeaGit keeps only a few parsed indexes in memory and reads an evicted one back from disk", async () => {
+  const stateRoot = await mkdtemp(join(tmpdir(), "omp-idea-git-index-"));
+  const index = new IdeaGitIndex(stateRoot);
+  try {
+    const key = indexKey("/repos/one/.git");
+    const file = (fingerprint: string) => ({ version: 1 as const, fingerprint, commits: {}, paths: {} });
+    index.save(key, file("first"));
+    await index.flush();
+    // 磁盘上的内容换了：内存里那一份还是读进来时的。
+    await writeFile(join(stateRoot, "idea-git", `${key}.json`), JSON.stringify(file("on disk")), "utf8");
+    assert.equal(index.load(key).fingerprint, "first");
+    // 另外四个仓库的索引进来，最早的那份让出位置；再读它就是磁盘上的了。
+    for (const name of ["two", "three", "four", "five"]) index.save(indexKey(`/repos/${name}/.git`), file(name));
+    assert.equal(index.load(key).fingerprint, "on disk");
+  } finally {
+    // 还有索引在往磁盘上写：等它写完再删。
+    await index.flush();
+    await rm(stateRoot, { recursive: true, force: true });
+  }
 });
 
 test("IdeaGit treats a missing or broken index file as empty", async (context) => {
@@ -208,7 +229,7 @@ test("IdeaGit treats a missing or broken index file as empty", async (context) =
   const git = new IdeaGitProcess();
   const stateRoot = await mkdtemp(join(tmpdir(), "omp-idea-git-index-"));
   try {
-    const key = indexKey(`${repository.root}/.git`, repository.root);
+    const key = indexKey(`${repository.root}/.git`);
     const index = new IdeaGitIndex(stateRoot);
     assert.deepEqual(index.load(key), { version: 1, fingerprint: "", commits: {}, paths: {} });
     await mkdir(join(stateRoot, "idea-git"), { recursive: true });

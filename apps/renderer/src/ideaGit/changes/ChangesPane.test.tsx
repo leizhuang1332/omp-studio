@@ -22,7 +22,7 @@ const ok = (operation: GitOperation) => Promise.resolve({ operation: operation.k
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const view = (client: ClientStateSource, repository: GitRepositoryReadModel, enabled = true, onChanged = vi.fn()) => render(
   <I18nProvider forcedLanguage="zh">
-    <ChangesPane client={client} workspaceId={workspaceId} repository={repository} failed={undefined} enabled={enabled} onChanged={onChanged} />
+    <ChangesPane client={client} workspaceId={workspaceId} repositoryPath="C:/ws" repository={repository} failed={undefined} enabled={enabled} onChanged={onChanged} />
   </I18nProvider>,
 );
 
@@ -41,9 +41,13 @@ it("groups the working tree into staged, unstaged and untracked, each with the b
   expect(row("notes.md").getAllByRole("button").map(control => control.textContent)).toEqual(["归属", "暂存", "丢弃"]);
 
   fireEvent.click(row("package.json").getByRole("button", { name: "暂存" }));
-  await waitFor(() => expect(setup.commands).toEqual([{ workspaceId, operation: { kind: "stage", paths: ["package.json"] } }]));
-  expect(onChanged).toHaveBeenCalledTimes(1);
-  fireEvent.click(row("src/a.ts").getByRole("button", { name: "取消暂存" }));
+  // 暂存、取消暂存、丢弃、提交都带着这个仓库的目录（adrs/008）。
+  await waitFor(() => expect(setup.commands).toEqual([{ workspaceId, repositoryPath: "C:/ws", operation: { kind: "stage", paths: ["package.json"] } }]));
+  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  // 上一次操作收尾、面板重新能点之后再点下一个。
+  const unstage = () => row("src/a.ts").getByRole("button", { name: "取消暂存" }) as HTMLButtonElement;
+  await waitFor(() => expect(unstage().disabled).toBe(false));
+  fireEvent.click(unstage());
   await waitFor(() => expect(setup.commands.at(-1)?.operation).toEqual({ kind: "unstage", paths: ["src/a.ts"] }));
 });
 
@@ -54,7 +58,7 @@ it("discarding takes a second click and carries the working tree revision", asyn
   expect(button(/丢弃/).textContent).toBe("确认丢弃");
   expect(setup.commands).toEqual([]);
   fireEvent.click(button(/丢弃/));
-  await waitFor(() => expect(setup.commands).toEqual([{ workspaceId, operation: { kind: "discard", paths: ["package.json"], expectedRevision: "rev1" } }]));
+  await waitFor(() => expect(setup.commands).toEqual([{ workspaceId, repositoryPath: "C:/ws", operation: { kind: "discard", paths: ["package.json"], expectedRevision: "rev1" } }]));
 });
 
 it("cannot discard while the working tree revision is unknown, and says why", () => {
@@ -127,7 +131,7 @@ it("hands a file to blame when its row asks for it", () => {
   const onBlame = vi.fn();
   render(
     <I18nProvider forcedLanguage="zh">
-      <ChangesPane client={setup.client} workspaceId={workspaceId} repository={workTree([unstaged])} failed={undefined} enabled={false} onChanged={vi.fn()} onBlame={onBlame} />
+      <ChangesPane client={setup.client} workspaceId={workspaceId} repositoryPath="C:/ws" repository={workTree([unstaged])} failed={undefined} enabled={false} onChanged={vi.fn()} onBlame={onBlame} />
     </I18nProvider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "归属" }));
