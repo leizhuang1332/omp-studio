@@ -192,15 +192,18 @@ export interface ActionTarget {
   readonly oid?: string | undefined;
 }
 
-/** 操作的候选仓库：`root` 是这个单元当前的操作目标 worktree（切换、检出、暂存、贮藏落在它上面）。 */
+/** 操作的候选仓库。切换、检出、暂存、贮藏落在它的操作目标 worktree 上：`root`，或者对话框里从 `worktrees` 里选中的那一个。 */
 export interface ActionRepository {
   readonly key: string;
+  /** 默认的操作目标：单元自己的 `root`。 */
   readonly root: string;
   readonly label: string;
   /** 默认勾它；都没有就勾第一个。 */
   readonly preferred: boolean;
   /** 目标是提交号而这个仓库里它是另一个提交：这个仓库自己的提交号。 */
   readonly target?: string | undefined;
+  /** 这个单元里能写的 worktree（adrs/008），第一个就是 `root`。多于一个时对话框里选操作落在哪一个。 */
+  readonly worktrees?: readonly string[] | undefined;
 }
 
 export interface ActionRequest {
@@ -208,6 +211,8 @@ export interface ActionRequest {
   readonly target: string;
   /** 这项操作可能落在哪些仓库，按顺序逐个执行；只有一个时对话框里不出现选择。 */
   readonly repositories: readonly ActionRepository[];
+  /** 打开对话框时输入框里先填好的值，盖过 `defaults`（比如从一个分支上推送时，它的远程和分支）。 */
+  readonly values?: ActionValues | undefined;
 }
 
 /** 一个仓库上一轮的结果：成功了，或者失败的原因。 */

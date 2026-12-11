@@ -27,7 +27,7 @@ export interface GraphPath {
 }
 
 export interface LogAnchor {
-  /** 那一行的键：提交行是「单元:提交号」，组行是「group:组的 id」。 */
+  /** 那一行的键：「单元:提交号」。 */
   readonly key: string;
   /** 那一行顶端离可视区顶部的距离。 */
   readonly offset: number;
@@ -87,7 +87,7 @@ export function rowPaths(row: IdeaGitGraphRow, hollow = false): readonly GraphPa
   ];
 }
 
-/** 列表被替换（取到更早的提交、刷新、折叠）之后的滚动位置。`order` 是替换后每一行的键；没有要恢复的位置时返回 undefined。 */
+/** 列表被替换（取到更早的提交、刷新）之后的滚动位置。`order` 是替换后每一行的键；没有要恢复的位置时返回 undefined。 */
 export function restoredScrollTop(order: readonly string[], anchor: LogAnchor | undefined): number | undefined {
   if (anchor === undefined) return undefined;
   if (anchor.atTop) return 0;

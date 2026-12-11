@@ -203,28 +203,29 @@
 | `apps/desktop/src/idea-git-shared.ts` | 桥契约：通道名、请求与响应类型。preload 只 import 这个文件 |
 | `apps/desktop/src/idea-git-process.ts` | 唯一执行 git 的地方：只读子命令白名单、固定参数 |
 | `apps/desktop/src/idea-git-refs.ts` | 引擎：HEAD、分支、标签、远程 |
-| `apps/desktop/src/idea-git-log.ts`、`idea-git-graph.ts`、`idea-git-filter.ts` | 引擎：提交日志、五类过滤器的求值、提交图的排版 |
+| `apps/desktop/src/idea-git-log.ts`、`idea-git-graph.ts`、`idea-git-filter.ts` | 引擎：提交日志、四类过滤器的求值、提交图的排版 |
 | `apps/desktop/src/idea-git-index.ts` | 引擎：磁盘索引，位置 `stateRoot/idea-git/` |
 | `apps/desktop/src/idea-git-details.ts` | 引擎：提交详情和 Diff。差异从仓库顶层跑，路径相对顶层 |
 | `apps/desktop/src/idea-git-blame.ts` | 引擎：逐行归属。从仓库顶层跑，路径相对顶层 |
 | `apps/desktop/src/idea-git-toplevel.ts` | 引擎：一个目录所在仓库的顶层目录，按目录记住最近问过的几个。工作区根目录是仓库的子目录时，取差异、取归属靠它找对地方 |
 | `apps/desktop/src/idea-git-repositories.ts` | 引擎：发现工作区里的仓库和 worktree（根目录自己不是仓库的根、却在某个仓库里面时让 git 往上找），按公共目录合并成日志单元，标出哪些 worktree 能写。IdeaGit 里唯一读目录的文件 |
 | `apps/desktop/src/idea-git-watch.ts` | 引擎：每个日志单元一套磁盘监视，防抖后通知。IdeaGit 里唯一做磁盘监视的文件，句柄一律 `unref()` |
-| `apps/desktop/src/idea-git-log-view.ts` | 引擎：合并时间线（各单元的历史拼起来排一次）和分段视图（每个单元各排各的），按窗口出行 |
+| `apps/desktop/src/idea-git-log-view.ts` | 引擎：合并时间线（各单元的历史拼起来排一次），按窗口出行。日志只有这一种看法，不分段 |
 | `apps/desktop/test/idea-git-repository-path.test.ts` | 上游接缝的测试：哪些仓库目录能写、不能写；带仓库目录的破坏性操作用该仓库的版本号 |
 | `apps/desktop/src/idea-git-worker.ts` | worker 入口 |
 | `apps/desktop/src/idea-git-ipc.ts` | Main 侧私有 IPC：输入校验、启动 worker、转发。不依赖 Electron |
 | `apps/desktop/test/idea-git-*.test.ts` | Host 测试 |
 | `apps/renderer/src/ideaGit/IdeaGitMount.tsx` | 面板内容注册，内容懒加载 |
-| `apps/renderer/src/ideaGit/IdeaGitPanel.tsx`、`ideaGit.css` | 面板外壳：工具栏、操作菜单、进行中的提示、三栏 |
+| `apps/renderer/src/ideaGit/IdeaGitPanel.tsx`、`ideaGit.css` | 面板外壳：头一行（操作菜单、「详情」「刷新」，没有标题行）、过滤栏、进行中的提示、三栏和它们之间的拖动手柄 |
+| `apps/renderer/src/ideaGit/SplitHandle.tsx`、`layout.ts` | 两栏之间的拖动手柄：拖动、方向键、Enter 或双击回默认；上下排时同一根手柄改的是高度。各栏拖过之后的大小记在本机（`omp.ideaGit.layout`） |
 | `apps/renderer/src/ideaGit/useIdeaGitRepositories.ts`、`units.ts` | 发现：预览读演示数据，真实经桥找出日志单元；上游的仓库变化通知、手动刷新、面板可见时重做发现（面板自己的写操作做完时上游也会通知，面板不再自己重扫一遍），`changed` 通道只重读变了的单元的引用、并通知面板重读未提交的更改；发现之后让引擎盯住这些单元。`units.ts` 给当前仓库和显示用的名字 |
 | `apps/renderer/src/ideaGit/useIdeaGitWorkTrees.ts` | 各个仓库的上游读模型（`git.repository.get` 带 `repositoryPath`），给未提交的更改和写操作的对话框用 |
-| `apps/renderer/src/ideaGit/branches/{BranchesPane.tsx,branchTree.ts}` | 分支树；点一行给出针对它的操作 |
-| `apps/renderer/src/ideaGit/log/*` | 提交日志：按窗口累加（`useIdeaGitLog.ts`，分段视图一个窗口一个请求，先回来的先显示），摊平成标题行和提交行（`logRows.ts`，合并时间线、按仓库、按目录三种看法），虚拟列表和提交图 |
-| `apps/renderer/src/ideaGit/details/*` | 提交说明、变更文件树、Diff；没有选中提交时放未提交的更改 |
+| `apps/renderer/src/ideaGit/branches/{BranchesPane.tsx,branchTree.ts}` | 分支树；右键一行给出针对它的操作（本地分支可以推送到它的上游所在的远程），双击一行让提交日志只看它能到达的提交，并把这一行标出来 |
+| `apps/renderer/src/ideaGit/log/*` | 提交日志：按窗口累加（`useIdeaGitLog.ts`，合并时间线一个窗口），摊成提交行（`logRows.ts`），虚拟列表和提交图 |
+| `apps/renderer/src/ideaGit/details/*` | 提交说明、变更文件树、Diff，列表和文件视图之间能拖动；没有选中提交时放未提交的更改，一个单元里能写的不止一个 worktree 时在上面换操作目标 |
 | `apps/renderer/src/ideaGit/blame/BlameView.tsx` | 逐行归属视图。入口：提交里选中文件后的「归属」页签，未提交的更改每一行的「归属」 |
 | `apps/renderer/src/ideaGit/filters/*` | 过滤栏和过滤状态 |
-| `apps/renderer/src/ideaGit/actions/*` | 写操作：操作定义（`operations.ts`）、对话框（可能落在几个仓库上时先选仓库）、流程（`useGitAction.ts`，逐个仓库执行、逐个汇报）。`gitExecute.ts` 是唯一调用上游写入口的文件 |
+| `apps/renderer/src/ideaGit/actions/*` | 写操作：操作定义（`operations.ts`）、对话框（可能落在几个仓库上时先选仓库；一个单元里能写的不止一个 worktree 时选操作目标）、流程（`useGitAction.ts`，逐个仓库执行、逐个汇报）。`gitExecute.ts` 是唯一调用上游写入口的文件 |
 | `apps/renderer/src/ideaGit/changes/*` | 未提交的更改：暂存、取消暂存、丢弃、提交（可 amend） |
 | `apps/renderer/src/ideaGit/testing/{gitClientFixture,ideaGitBridge,ideaGitUnits}.ts` | 测试用的上游客户端替身、桥替身和日志单元，只有测试在用 |
 | `apps/renderer/src/ideaGit/**/*.test.ts(x)` | 界面测试 |
@@ -250,7 +251,7 @@
 
 ### 磁盘索引（缓存）
 
-IdeaGit 给每个用过的仓库建一份索引（`apps/desktop/src/idea-git-index.ts`），用来快速回答过滤器和分页。一个日志单元一个 JSON 文件，文件名是仓库公共目录的哈希（同一个仓库的几个 worktree 共用一份）；里面是每个提交的说明、作者、时间，和路径过滤器的结果。不含源码，也不含凭据。多仓库之前按「公共目录 + 工作树」取名，那些旧文件不会再被读到。
+IdeaGit 给每个用过的仓库建一份索引（`apps/desktop/src/idea-git-index.ts`），用来快速回答过滤器和分页。一个日志单元一个 JSON 文件，文件名是仓库公共目录的哈希（同一个仓库的几个 worktree 共用一份）；里面是每个提交的说明、作者、时间。不含源码，也不含凭据。多仓库之前按「公共目录 + 工作树」取名，那些旧文件不会再被读到；早先的版本还给路径过滤器存过一份结果，读到时忽略，下一次写入就没有了。
 
 | 系统 | 位置 |
 |---|---|
@@ -258,7 +259,7 @@ IdeaGit 给每个用过的仓库建一份索引（`apps/desktop/src/idea-git-ind
 | macOS | `~/Library/Application Support/omp-studio/idea-git/` |
 | Linux | `$XDG_CONFIG_HOME/omp-studio/idea-git/`，没设这个变量时是 `~/.config/omp-studio/idea-git/` |
 
-- 读取：首屏不读它（大仓库的索引有十几 MB，读一遍比问 git 要几十行说明还慢）。第一次按说明、作者、时间或路径过滤时才读，之后留在内存里。
-- 失效：HEAD 或引用变了，就删掉已经不在历史里的提交、清空路径结果。文件读不出来或写坏了当空的，下一次写入覆盖它。删掉仓库不会自动删它的索引。
+- 读取：首屏不读它（大仓库的索引有十几 MB，读一遍比问 git 要几十行说明还慢）。第一次按说明、作者、时间过滤时才读，之后留在内存里。
+- 失效：HEAD 或引用变了，就删掉已经不在历史里的提交。文件读不出来或写坏了当空的，下一次写入覆盖它。删掉仓库不会自动删它的索引。
 - 清理：关掉 OMP Studio，删掉整个 `idea-git` 目录。下次打开面板自动重建，提交多的仓库第一次会慢一些。
 - 位置来自 `platform/desktop-paths.ts` 的 `desktopPaths().stateRoot`，由 `main.ts` 的接缝交给 `idea-git-ipc.ts`。

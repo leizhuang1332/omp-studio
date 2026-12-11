@@ -62,6 +62,51 @@ it("prefills from the branch that was clicked and waits for a required name", ()
   expect(onConfirm).toHaveBeenCalledWith({ name: "zoom" }, [app]);
 });
 
+it("prefills the fields with the values it was opened with", () => {
+  const onConfirm = vi.fn();
+  render(
+    <I18nProvider forcedLanguage="zh">
+      <ActionDialog
+        request={{ spec: ACTIONS.push, target: "feat/zoom", repositories: [app], values: { remote: "origin", branch: "feat/zoom", setUpstream: true } }}
+        running={false}
+        results={[]}
+        states={undefined}
+        onConfirm={onConfirm}
+        onCancel={vi.fn()}
+      />
+    </I18nProvider>,
+  );
+  expect((screen.getByRole("textbox", { name: "远程" }) as HTMLInputElement).value).toBe("origin");
+  expect((screen.getByRole("textbox", { name: "分支" }) as HTMLInputElement).value).toBe("feat/zoom");
+  expect((screen.getByRole("checkbox", { name: "设为上游" }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(button("推送"));
+  expect(onConfirm).toHaveBeenCalledWith({ remote: "origin", branch: "feat/zoom", setUpstream: true, forceWithLease: false }, [app]);
+});
+
+it("offers the worktrees a repository can be written to as the target, and confirms with the one that was chosen", () => {
+  const several: ActionRepository = { ...app, worktrees: ["C:/ws", "C:/wt/ui"] };
+  const { onConfirm } = view("branchSwitch", "feat/zoom", [], false, [several]);
+  // 只有一个候选仓库，不用选仓库；它能写的 worktree 有两个，选操作落在哪一个。
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  const target = screen.getByRole("combobox", { name: "操作目标" });
+  expect(target.textContent).toContain("ws");
+  fireEvent.click(target);
+  expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["ws", "ui"]);
+  fireEvent.click(screen.getByRole("option", { name: "ui" }));
+  fireEvent.click(button("切换到这个分支"));
+  expect(onConfirm).toHaveBeenCalledWith({}, [{ ...several, root: "C:/wt/ui" }]);
+});
+
+it("names the repository next to the worktree choice when the operation could land on several, and keeps its own root unless another worktree is picked", () => {
+  const several: ActionRepository = { ...app, worktrees: ["C:/ws", "C:/wt/ui"] };
+  const { onConfirm } = view("branchRename", "main", [], false, [several, lib]);
+  expect(screen.getByRole("combobox", { name: "app · 操作目标" })).toBeTruthy();
+  expect(screen.queryByRole("combobox", { name: "lib · 操作目标" })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "dev" } });
+  fireEvent.click(button("重命名分支"));
+  expect(onConfirm).toHaveBeenCalledWith({ newName: "dev" }, [several]);
+});
+
 it("makes the user pick the repositories first when the operation could land on several, and needs at least one", () => {
   const { onConfirm } = view("branchRename", "main", [], false, [app, lib]);
   const home = screen.getByRole("checkbox", { name: "app" }) as HTMLInputElement;

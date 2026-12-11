@@ -43,10 +43,13 @@ const props = (overrides: Partial<Omit<DetailsPaneProps, "onSelectCommit">> = {}
   client: gitClientFixture(ok).client,
   workspaceId: "workspace" as WorkspaceId,
   units: [unit],
-  targets: new Map(),
   selection: pick(oidOf("main")),
   changesUnit: undefined,
   onChangesUnit: vi.fn(),
+  target: undefined,
+  onTarget: vi.fn(),
+  changesHeight: 220,
+  onChangesHeight: vi.fn(),
   visible: true,
   workTrees,
   actionsEnabled: false,
@@ -182,4 +185,53 @@ it("goes back to the uncommitted changes when asked", async () => {
   render(pane({ ...props(), onShowChanges }));
   fireEvent.click(await screen.findByRole("button", { name: "未提交的更改" }));
   expect(onShowChanges).toHaveBeenCalledTimes(1);
+});
+
+it("resizes the changed-files list from the handle between it and the file view", async () => {
+  sizedViewport();
+  stubBridge();
+  const onChangesHeight = vi.fn();
+  const { container } = render(pane(props({ onChangesHeight })));
+  await waitFor(() => expect(names(), names()).toContain("packages1"));
+  const handle = screen.getByRole("separator", { name: "调整变更文件列表的高度" });
+  // 手柄夹在变更文件列表和文件视图中间：拖它改的是列表的高。
+  expect(handle.previousElementSibling).toBe(container.querySelector(".idea-git-changes"));
+  expect(handle.nextElementSibling).toBe(container.querySelector(".idea-git-file"));
+  // 列表的高、它和文件视图各自的最小值都写在各自的样式上，手柄从这里读。
+  expect(container.querySelector<HTMLElement>(".idea-git-changes")?.style.flexBasis).toBe("220px");
+  expect(container.querySelector<HTMLElement>(".idea-git-changes")?.style.minHeight).toBe("72px");
+  expect(container.querySelector<HTMLElement>(".idea-git-file")?.style.minHeight).toBe("96px");
+  // Enter 回到默认高度。
+  fireEvent.keyDown(handle, { key: "Enter" });
+  expect(onChangesHeight).toHaveBeenCalledWith(220, "y");
+});
+
+it("lets the uncommitted changes move to another worktree of the repository that can be written", async () => {
+  sizedViewport();
+  const request = stubBridge();
+  // 读模型按仓库目录给：两个 worktree 各有各的。
+  const models: IdeaGitWorkTrees = { get: repositoryPath => ({ state: "ready", repository: getPreviewIdeaGitWorkTree(repositoryPath), error: undefined }), invalidate: () => undefined };
+  const onTarget = vi.fn();
+  const view = render(pane({ ...props({ selection: undefined, workTrees: models }), onTarget }));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "归属" })).toHaveLength(3));
+
+  // 只列能写的 worktree（adrs/008）；没选过就是单元自己的那一个。
+  const target = screen.getByRole("combobox", { name: "操作目标" });
+  expect(target.textContent).toContain("omp-studio");
+  fireEvent.click(target);
+  expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["omp-studio", "omp-studio-ui"]);
+  fireEvent.click(screen.getByRole("option", { name: "omp-studio-ui" }));
+  expect(onTarget).toHaveBeenCalledWith("/preview/omp-studio-ui");
+  // 换了操作目标：读模型、归属都落在选中的那个 worktree 上。
+  view.rerender(pane({ ...props({ selection: undefined, workTrees: models, target: "/preview/omp-studio-ui" }), onTarget }));
+  fireEvent.click(changeButton("package.json", "归属"));
+  await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toEqual({ kind: "blame", requestId: expect.any(String), repositoryRoot: "/preview/omp-studio-ui", path: "package.json" }));
+});
+
+it("offers no worktree to pick when the repository has only one that can be written", async () => {
+  stubBridge();
+  const only = unit.worktrees[0]!;
+  render(pane({ ...props({ selection: undefined }), units: [{ ...unit, worktrees: [only] }] }));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "归属" })).toHaveLength(3));
+  expect(screen.queryByRole("combobox")).toBeNull();
 });

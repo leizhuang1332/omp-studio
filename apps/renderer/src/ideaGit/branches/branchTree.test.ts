@@ -47,6 +47,17 @@ it("shows the distance to upstream first and the other worktree otherwise", () =
   expect(tree.local.map(node => node.kind === "leaf" && node.detail)).toEqual(["ahead 2", "other"]);
 });
 
+it("keeps each local branch's upstream on its node, so Push can go to that remote", () => {
+  const a = unitOf({ key: "a", root: "C:/ws/a", local: ["main"], upstreams: { main: "upstream/main" } });
+  const b = unitOf({ key: "b", root: "C:/ws/b", local: ["main", "feat"], upstreams: { feat: "origin/feat" } });
+  const tree = buildBranchTree([a, b], "none");
+  const main = tree.local.find(node => node.kind === "leaf" && node.name === "main");
+  const feat = tree.local.find(node => node.kind === "leaf" && node.name === "feat");
+  // 同名的 main 合成一个节点，带着它在两个仓库里各自的上游（b 的没有）。
+  expect(main?.kind === "leaf" && main.repositories).toEqual([{ unit: "a", oid: "a:main", current: true, upstream: "upstream/main" }, { unit: "b", oid: "b:main", current: true }]);
+  expect(feat?.kind === "leaf" && feat.repositories).toEqual([{ unit: "b", oid: "b:feat", current: false, upstream: "origin/feat" }]);
+});
+
 it("merges same-named refs across repositories, keeping where each of them lives", () => {
   const a = unitOf({ key: "a", root: "C:/ws/a", local: ["main", "dev"], tags: ["v1"] });
   const b = unitOf({ key: "b", root: "C:/ws/b", local: ["main", "topic"], tags: ["v1", "v2"] });

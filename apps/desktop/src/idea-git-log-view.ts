@@ -1,17 +1,16 @@
 /**
- * [fork] IdeaGit 引擎：多个日志单元的日志视图（adrs/007）。
+ * [fork] IdeaGit 引擎：多个日志单元的合并时间线（adrs/007）。
  *
- * `merged`   各单元的提交交错成一条时间线：每个单元内部保持 `git log --date-order`，按单元拼接后交给 prepareGraph
- *            （IDEA 的 Bek 移植）按时间块交错，排一次。不按提交时间给跨单元的提交排全序：时间戳倒置的历史会把父提交排到子提交前面。
- * `sections` 每个单元自成一段，各排各的；窗口按单元给。
+ * 各单元的提交交错成一条时间线：每个单元内部保持 `git log --date-order`，按单元拼接后交给 prepareGraph
+ * （IDEA 的 Bek 移植）按时间块交错，排一次。不按提交时间给跨单元的提交排全序：时间戳倒置的历史会把父提交排到子提交前面。
+ * 日志只有这一种看法，不按仓库、目录分段（IDEA 2025.2 的日志树也没有分组）。
  * IDEA 2025.2 的对应物（plugins/vcs-git/lib/vcs-git.jar 的反编译）：GitLogProvider.readAllHashes、readMetadata 按仓库根各读一份提交，
- * 提交装进同一个日志模型，身份是「仓库 + 提交号」。IDEA 2025.2 的日志树没有分组（按目录分组只剩分支面板的
- * BranchesDashboardActions），分段视图是这里自己的设计。
+ * 提交装进同一个日志模型，身份是「仓库 + 提交号」。
  *
  * 翻页只传窗口（硬性要求 19）：合并时间线连同它用到的单元只留当前这一份，键是各单元的指纹加过滤器。
  * 翻下一页时键不变：不读单元、不重排，只补读窗口里缺的提交说明。
  */
-import { basename, relative } from "node:path";
+import { basename } from "node:path";
 
 import { comparesMetadata } from "./idea-git-filter.js";
 import { prepareGraph, type GraphCommitInput, type GraphRef, type PreparedGraph } from "./idea-git-graph.js";
@@ -22,11 +21,9 @@ import {
   headRefsOf,
   loadUnit,
   readMeta,
-  readUnitWindow,
   scopeOf,
   settleIndex,
   type IdeaGitUnitHistory,
-  type IdeaGitUnitPage,
   type UnitOptions,
   type UnitScope,
 } from "./idea-git-log.js";
@@ -35,10 +32,7 @@ import type { IdeaGitProcess } from "./idea-git-process.js";
 import type {
   IdeaGitCommit,
   IdeaGitFilters,
-  IdeaGitLogPage,
   IdeaGitLogResult,
-  IdeaGitLogSection,
-  IdeaGitLogView,
   IdeaGitLogWindow,
   IdeaGitRefs,
   IdeaGitRepositorySummary,
@@ -51,10 +45,9 @@ const LOAD_CONCURRENCY = 4;
 
 export interface LogViewRequest {
   readonly workspaceRoot: string;
-  readonly view: IdeaGitLogView;
   readonly units: readonly IdeaGitUnitRef[];
   readonly fingerprints: Readonly<Record<string, string>>;
-  readonly windows: readonly IdeaGitLogWindow[];
+  readonly window: IdeaGitLogWindow;
   readonly filters?: IdeaGitFilters | undefined;
 }
 
@@ -106,7 +99,7 @@ const isStale = (unit: IdeaGitUnitHistory, expected: string | undefined): boolea
 function mergedKey(request: LogViewRequest, filters: IdeaGitFilters): string {
   return JSON.stringify([
     request.units.map(ref => [pathKey(ref.root), request.fingerprints[ref.key] ?? null]),
-    words(filters.branch), words(filters.user), words(filters.from), words(filters.to), words(filters.text), words(filters.path),
+    words(filters.branch), words(filters.user), words(filters.from), words(filters.to), words(filters.text),
   ]);
 }
 
@@ -114,40 +107,6 @@ function mergedKey(request: LogViewRequest, filters: IdeaGitFilters): string {
 function discoveredFor(request: LogViewRequest, options: LogViewOptions, ref: IdeaGitUnitRef): IdeaGitRefs | undefined {
   const expected = request.fingerprints[ref.key];
   return options.discovered?.find(unit => unit.key === ref.key && unit.refs.fingerprint === expected)?.refs;
-}
-
-/** 这个单元相对工作区根目录的路径，一律用正斜杠；在工作区外时是绝对路径。 */
-function unitPath(request: LogViewRequest, ref: IdeaGitUnitRef): string {
-  const path = relative(request.workspaceRoot, ref.root).replaceAll("\\", "/");
-  if (path === "") return ".";
-  // `..` 开头的路径指到工作区外面去了。
-  return path === ".." || path.startsWith("../") ? ref.root.replaceAll("\\", "/") : path;
-}
-
-/**
- * 路径过滤器相对工作区根目录，换成这个单元自己的相对路径（adrs/007：最里层的单元和上层的都查）。
- * 路径不落在这个单元里时返回 undefined：这个单元里没有它。
- */
-export function unitPathOf(path: string, unit: string): string | undefined {
-  const target = words(path).replace(/^\.\//u, "").replace(/\/+$/u, "");
-  if (target === "") return undefined;
-  if (unit === ".") return target;
-  if (target === unit) return ".";
-  if (target.startsWith(`${unit}/`)) return target.slice(unit.length + 1);
-  // 过滤的路径是单元的上层目录：单元里的任何改动都算。
-  return unit.startsWith(`${target}/`) ? "." : undefined;
-}
-
-/** 这个单元自己的过滤器：路径换成单元的相对路径。路径不落在这个单元里时返回 undefined：这个单元一段都不留。 */
-function filtersFor(filters: IdeaGitFilters, request: LogViewRequest, ref: IdeaGitUnitRef): IdeaGitFilters | undefined {
-  if (words(filters.path) === "") return filters;
-  const mapped = unitPathOf(filters.path ?? "", unitPath(request, ref));
-  return mapped === undefined ? undefined : { ...filters, path: mapped };
-}
-
-/** 给一页里的提交标上它属于第几个仓库。 */
-function withRepository(repository: number, page: IdeaGitUnitPage): IdeaGitLogPage {
-  return { ...page, commits: page.commits.map(commit => ({ repository, ...commit })) };
 }
 
 /** 仓库列表里的一项。单元没读出来时只有调用方给的根目录。 */
@@ -160,10 +119,8 @@ async function loadMember(git: IdeaGitProcess, request: LogViewRequest, filters:
     ? reusable
     : await loadUnit(git, ref, { ...options, fingerprint: expected, refs: discoveredFor(request, options, ref) });
   if (unit === undefined || isStale(unit, expected)) return undefined;
-  const own = filtersFor(filters, request, ref);
-  // 路径过滤器不落在这个单元里：它一行都不出，不用求值。
-  const scope: UnitScope = own === undefined ? { reduced: [], comparing: comparesMetadata(filters) } : await scopeOf(git, unit, own, options);
-  return { seat, ref, unit, scope };
+  // 分支按名字在这个单元里求值（硬性要求 14）：它没有这个名字，就一个提交也不留。
+  return { seat, ref, unit, scope: await scopeOf(git, unit, filters, options) };
 }
 
 /**
@@ -216,32 +173,6 @@ function merge(key: string, members: readonly Member[]): MergedView {
   return { key, members, graph: prepareGraph(input, heads), owners, locals };
 }
 
-/** 分段视图里一段是空的：路径过滤器不落在这个单元里，它一行都不出。 */
-const nothing = (window: IdeaGitLogWindow): IdeaGitLogPage => ({ offset: window.offset, commits: [], rows: [], width: 0, hasMore: false });
-
-/**
- * 分段视图：每个窗口是一个单元的一段，按请求的顺序逐个取。
- * 仓库列表按请求的顺序给全，没读出来的也占一个位置：提交说自己是第几个仓库，下标就是请求里单元的顺序。
- */
-async function sections(git: IdeaGitProcess, request: LogViewRequest, filters: IdeaGitFilters, options: LogViewOptions, stale: string[]): Promise<IdeaGitLogResult> {
-  const seats = new Map(request.units.map((ref, seat) => [ref.key, seat] as const));
-  const loaded = new Map<string, IdeaGitUnitHistory>();
-  const result: IdeaGitLogSection[] = [];
-  for (const window of request.windows) {
-    const seat = window.unit === undefined ? undefined : seats.get(window.unit);
-    const ref = seat === undefined ? undefined : request.units[seat];
-    const unit = ref === undefined ? undefined : await loadUnit(git, ref, { ...options, fingerprint: request.fingerprints[ref.key], refs: discoveredFor(request, options, ref) });
-    if (ref === undefined || seat === undefined || unit === undefined || isStale(unit, request.fingerprints[ref.key])) {
-      stale.push(window.unit ?? "");
-      continue;
-    }
-    const own = filtersFor(filters, request, ref);
-    result.push({ unit: ref.key, page: withRepository(seat, own === undefined ? nothing(window) : await readUnitWindow(git, unit, own, window.offset, window.count, options)) });
-    loaded.set(ref.key, unit);
-  }
-  return { repositories: request.units.map(ref => summaryOf(ref, loaded.get(ref.key))), sections: result, stale };
-}
-
 /** 合并视图：一个窗口。合并时间线按缓存里的键复用，键变了才重读单元、重排。 */
 async function merged(git: IdeaGitProcess, request: LogViewRequest, filters: IdeaGitFilters, options: LogViewOptions, stale: string[]): Promise<IdeaGitLogResult> {
   const key = mergedKey(request, filters);
@@ -262,9 +193,8 @@ async function merged(git: IdeaGitProcess, request: LogViewRequest, filters: Ide
   }
 
   const timeline: MergedView = view;
-  const window = request.windows[0];
-  const first = Math.min(timeline.graph.count, Math.max(0, window?.offset ?? 0));
-  const end = Math.min(timeline.graph.count, first + Math.max(0, window?.count ?? 0));
+  const first = Math.min(timeline.graph.count, Math.max(0, request.window.offset));
+  const end = Math.min(timeline.graph.count, first + Math.max(0, request.window.count));
   const rows = timeline.graph.window(first, end - first);
   // 窗口里缺的提交说明按单元补读。按说明、作者、时间过滤时，求过滤器那一步已经读齐了。
   if (!comparesMetadata(filters)) {
@@ -294,21 +224,18 @@ async function merged(git: IdeaGitProcess, request: LogViewRequest, filters: Ide
       : { repository: member.seat, oid: entry.id, parents: entry.parents, subject: commit?.subject ?? "", author: commit?.author ?? "", authoredAt: commit?.authoredAt ?? "", decorations: decorationsOf(entry.id, member.unit.refs) });
   }
   const kept = fitPage(rows, commits.map(commitWeight));
+  const shown = rows.slice(0, kept);
   // 仓库列表按请求的顺序给全，没读出来的也占一个位置：提交说自己是第几个仓库，下标就是请求里单元的顺序。
   const seated = new Map(timeline.members.map(member => [member.seat, member]));
   return {
     repositories: request.units.map((ref, seat) => summaryOf(ref, seated.get(seat)?.unit)),
-    sections: [{
-      unit: undefined,
-      page: { offset: first, commits: commits.slice(0, kept), rows: rows.slice(0, kept), width: rows.slice(0, kept).reduce((widest, row) => Math.max(widest, row.through.length + 1), 0), hasMore: timeline.graph.count > first + kept },
-    }],
+    page: { offset: first, commits: commits.slice(0, kept), rows: shown, width: shown.reduce((widest, row) => Math.max(widest, row.through.length + 1), 0), hasMore: timeline.graph.count > first + kept },
     stale,
   };
 }
 
-/** 取日志的若干个窗口，交给面板（adrs/007）。指纹变了的单元、读不出来的单元列在 `stale` 里，调用方重读它们的引用再来。 */
+/** 取合并时间线的一个窗口，交给面板（adrs/007）。指纹变了的单元、读不出来的单元列在 `stale` 里，调用方重读它们的引用再来。 */
 export async function readLogView(git: IdeaGitProcess, request: LogViewRequest, options: LogViewOptions = {}): Promise<IdeaGitLogResult> {
-  const filters = request.filters ?? {};
   const stale: string[] = [];
-  return request.view === "sections" ? sections(git, request, filters, options, stale) : merged(git, request, filters, options, stale);
+  return merged(git, request, request.filters ?? {}, options, stale);
 }

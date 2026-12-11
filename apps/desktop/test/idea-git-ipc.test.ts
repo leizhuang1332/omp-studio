@@ -63,17 +63,20 @@ test("IdeaGit IPC answers through the engine thread and rejects malformed input"
     assert.ok(unit);
     let sequence = 0;
     const log = (request: Record<string, unknown> = {}) => call({
-      kind: "log", requestId: `log-${++sequence}`, workspaceRoot: root, view: "merged",
+      kind: "log", requestId: `log-${++sequence}`, workspaceRoot: root,
       units: [{ key: unit.key, root: unit.root, commonDir: unit.commonDir }],
       fingerprints: { [unit.key]: unit.refs.fingerprint },
-      windows: [{ unit: undefined, offset: 0, count: 1 }],
+      window: { offset: 0, count: 1 },
       ...request,
     });
     const page = await log() as IdeaGitLogResult;
     assert.equal(page.repositories[0]?.key, unit.key);
-    assert.deepEqual(page.sections[0]?.page.commits.map(commit => commit.subject), ["second"]);
-    assert.equal(page.sections[0]?.page.hasMore, true);
-    assert.equal(page.sections[0]?.page.rows.length, 1);
+    assert.deepEqual(page.page.commits.map(commit => commit.subject), ["second"]);
+    assert.equal(page.page.hasMore, true);
+    assert.equal(page.page.rows.length, 1);
+    // 往后翻一页：从第 1 行起取，应答里写明这一页的起点。
+    const rest = await log({ window: { offset: 1, count: 5 } }) as IdeaGitLogResult;
+    assert.deepEqual([rest.page.offset, rest.page.hasMore, rest.page.commits.map(commit => commit.subject)], [1, false, ["first"]]);
 
     const head = await git("rev-parse", "HEAD");
     const details = await call({ kind: "details", requestId: "details-1", repositoryRoot: root, oid: head }) as IdeaGitCommitDetails;
@@ -87,9 +90,8 @@ test("IdeaGit IPC answers through the engine thread and rejects malformed input"
     await assert.rejects(call({ kind: "blame", requestId: "blame-2", repositoryRoot: root, path: "" }), /file path/);
     await assert.rejects(call({ kind: "blame", requestId: "blame-3", repositoryRoot: root, path: "a.txt", oid: "abc" }), /full commit hash/);
 
-    const all = { windows: [{ unit: undefined, offset: 0, count: 5 }] };
-    const filtered = await log({ ...all, filters: { text: "  second  " } }) as IdeaGitLogResult;
-    assert.deepEqual(filtered.sections[0]?.page.commits.map(commit => commit.subject), ["second"]);
+    const filtered = await log({ window: { offset: 0, count: 5 }, filters: { text: "  second  " } }) as IdeaGitLogResult;
+    assert.deepEqual(filtered.page.commits.map(commit => commit.subject), ["second"]);
     await assert.rejects(log({ filters: "second" }), /filters must be an object/);
     await assert.rejects(log({ filters: { text: 5 } }), /filter text must be a string/);
     await assert.rejects(log({ fingerprints: 5 }), /fingerprints must be an object/);
@@ -99,16 +101,10 @@ test("IdeaGit IPC answers through the engine thread and rejects malformed input"
     await assert.rejects(log({ units: [{ key: "abc", root: unit.root, commonDir: unit.commonDir }] }), /unit key must be a unit key/);
     await assert.rejects(log({ units: [{ key: unit.key, root: "relative", commonDir: unit.commonDir }] }), /absolute paths/);
     await assert.rejects(log({ units: [{ key: unit.key, root: unit.root, commonDir: unit.commonDir }, { key: unit.key, root: unit.root, commonDir: unit.commonDir }] }), /must not repeat a unit/);
-    await assert.rejects(log({ view: "tree" }), /view must be merged or sections/);
-    await assert.rejects(log({ windows: [] }), /windows must be a non-empty array/);
-    await assert.rejects(log({ windows: [{ unit: undefined, offset: 0, count: 0 }] }), /count must be an integer/);
-    await assert.rejects(log({ windows: [{ unit: undefined, offset: -1, count: 1 }] }), /offset must be an integer/);
-    await assert.rejects(log({ windows: [{ unit: undefined, offset: 1.5, count: 1 }] }), /offset must be an integer/);
-    // 合并视图的窗口不带单元，分段视图的窗口必须带。
-    await assert.rejects(log({ windows: [{ unit: unit.key, offset: 0, count: 1 }] }), /merged view windows must not name a unit/);
-    await assert.rejects(log({ view: "sections", windows: [{ unit: undefined, offset: 0, count: 1 }] }), /sections view windows must name a unit/);
-    const section = await log({ view: "sections", windows: [{ unit: unit.key, offset: 1, count: 5 }] }) as IdeaGitLogResult;
-    assert.deepEqual(section.sections.map(entry => [entry.unit, entry.page.offset, entry.page.commits.map(commit => commit.subject)]), [[unit.key, 1, ["first"]]]);
+    await assert.rejects(log({ window: "all" }), /window must be an object/);
+    await assert.rejects(log({ window: { offset: 0, count: 0 } }), /count must be an integer/);
+    await assert.rejects(log({ window: { offset: -1, count: 1 } }), /offset must be an integer/);
+    await assert.rejects(log({ window: { offset: 1.5, count: 1 } }), /offset must be an integer/);
 
     // 取消一个已经结束的读取是无害的；输入不合法时在到达引擎之前就拒绝。
     await handleIdeaGitMessage(sender, { type: "cancel", requestId: "refs-1" });
@@ -123,9 +119,9 @@ test("IdeaGit IPC answers through the engine thread and rejects malformed input"
     const stateRoot = await mkdtemp(join(tmpdir(), "omp-idea-git-ipc-state-"));
     try {
       await handleIdeaGitMessage(sender, { type: "call", request: {
-        kind: "log", requestId: "log-state", workspaceRoot: root, view: "merged",
+        kind: "log", requestId: "log-state", workspaceRoot: root,
         units: [{ key: unit.key, root: unit.root, commonDir: unit.commonDir }], fingerprints: { [unit.key]: unit.refs.fingerprint },
-        windows: [{ unit: undefined, offset: 0, count: 5 }], filters: { text: "second" },
+        window: { offset: 0, count: 5 }, filters: { text: "second" },
       } }, stateRoot);
       // 引擎等索引落盘之后才应答。
       assert.equal((await readdir(join(stateRoot, "idea-git"))).length, 1);

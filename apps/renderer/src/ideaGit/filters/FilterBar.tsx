@@ -38,8 +38,8 @@ const onRepositoryKeys = (event: KeyboardEvent<HTMLDivElement>) => {
 const labelOf = (field: IdeaGitFilterField): string => `forkExt.ideaGit.filter${field[0]?.toUpperCase() ?? ""}${field.slice(1)}`;
 
 /**
- * [fork] 过滤栏：仓库、分支、用户、日期、关键字、路径，可以组合。输入停下来之后才交给引擎。
- * 仓库过滤只对日志和分支面板生效：参与的单元就是勾中的那些。路径相对工作区根目录，引擎把它换成每个单元自己的相对路径。
+ * [fork] 过滤栏：仓库、分支、用户、日期、关键字，可以组合。输入停下来之后才交给引擎。
+ * 仓库过滤只对日志和分支面板生效：参与的单元就是勾中的那些。
  */
 export function FilterBar({ discovered, names, excluded, units, values, active, count, hasMore, onSet, onExclude, onClear }: FilterBarProps) {
   const { t } = useI18n();
@@ -88,11 +88,11 @@ export function FilterBar({ discovered, names, excluded, units, values, active, 
         ) : null}
       </AppSelect>
       {([
-        ["user", "text"], ["from", "date"], ["to", "date"], ["text", "text"], ["path", "text"],
+        ["user", "text"], ["from", "date"], ["to", "date"], ["text", "text"],
       ] as const).map(([field, kind]) => (
         <input
           key={field}
-          className={field === "path" ? "input mono" : "input"}
+          className={field === "text" ? "input idea-git-filter-text" : "input"}
           type={kind === "date" ? "date" : "text"}
           aria-label={t(labelOf(field))}
           placeholder={t(labelOf(field))}

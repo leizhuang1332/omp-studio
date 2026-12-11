@@ -213,16 +213,6 @@ test("IdeaGit keeps what it read in memory while the refs stay the same, and rer
     assert.deepEqual(calls, []);
     assert.deepEqual(keyword?.commits.map(entry => entry.subject), ["f1"]);
 
-    // 路径过滤器的结果也留在内存里：同一个路径第二次不用再问 git（这个仓库的提交都是空的，所以结果是空的）。
-    const byPath = { cache, fingerprint: refs.fingerprint, filters: { path: "nothing.txt" } };
-    const empty = { offset: 0, commits: [], rows: [], width: 0, hasMore: false };
-    calls = [];
-    assert.deepEqual(await readLog(counted, repository.root, 10, byPath), empty);
-    assert.deepEqual(calls, ["log"]);
-    calls = [];
-    assert.deepEqual(await readLog(counted, repository.root, 10, byPath), empty);
-    assert.deepEqual(calls, []);
-
     // 不带指纹，或者指纹变了（新提交让 HEAD 挪了）：重新读。
     calls = [];
     await readLog(counted, repository.root, 2, { cache });

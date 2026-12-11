@@ -2,29 +2,48 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import type { IdeaGitRepositoryUnit } from "../../../../desktop/src/idea-git-shared";
 
 import { I18nProvider } from "../../i18n";
-import { ActionsProvider } from "../actions/ActionsContext";
+import { ActionsProvider, type ActionsApi } from "../actions/ActionsContext";
 import { unitOf } from "../testing/ideaGitUnits";
 import { BranchesPane } from "./BranchesPane";
 
 const unit = unitOf({ key: "app", root: "C:/repos/app", head: "main", local: ["main", "feat/zoom"], remote: ["origin/main", "origin/feat/zoom"], tags: ["v1"] });
 const grouping = { grouping: "none" as const, onGrouping: () => undefined };
+/** 每一行上的提示：双击看提交，右键看操作。 */
+const HINT = "双击：提交日志里只看这个引用能到达的提交；右键：针对它的操作";
 
 const zh = (pane: ReactNode) => <I18nProvider forcedLanguage="zh">{pane}</I18nProvider>;
 const item = (name: string) => screen.getByRole("menuitem", { name }) as HTMLButtonElement;
 const menu = () => (screen.getAllByRole("menuitem") as HTMLButtonElement[]).map(entry => `${entry.textContent}${entry.disabled ? "（不可用）" : ""}`).join("|");
+/** 某一组里的一个分支、远程分支或标签：从它的名字找到它所在的行。 */
+const row = (section: HTMLElement, name: string) => within(section).getByText(name).closest<HTMLElement>(".idea-git-row")!;
+const sections = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>(".idea-git-section")] as [HTMLElement, HTMLElement, HTMLElement];
+
+/** 画出左栏；给了 `api` 就能做写操作（右键有菜单）。`show` 换一个「日志正按谁在筛」。 */
+function view(units: readonly IdeaGitRepositoryUnit[], api?: ActionsApi, shown = "") {
+  const onShow = vi.fn();
+  const page = (current: string) => {
+    const pane = <BranchesPane units={units} {...grouping} shown={current} onShow={onShow} />;
+    return zh(api === undefined ? pane : <ActionsProvider api={api}>{pane}</ActionsProvider>);
+  };
+  const rendered = render(page(shown));
+  return { ...rendered, onShow, show: (current: string) => rendered.rerender(page(current)) };
+}
+
+const writable = (open: ActionsApi["open"]): ActionsApi => ({ open, enabled: true });
 
 afterEach(cleanup);
 
-it("offers the actions that fit the row that was clicked, and turns off the ones that make no sense on the current branch", () => {
+it("opens the actions for the row that was right-clicked, and turns off the ones that make no sense on the current branch", () => {
   const open = vi.fn();
-  const { container } = render(zh(<ActionsProvider api={{ open, enabled: true }}><BranchesPane units={[unit]} {...grouping} /></ActionsProvider>));
-  const [local, remote, tags] = container.querySelectorAll<HTMLElement>(".idea-git-section");
-  const row = (section: HTMLElement, name: string) => within(section).getByRole("button", { name });
+  const { container } = view([unit], writable(open));
+  const [local, remote, tags] = sections(container);
 
-  fireEvent.click(row(local!, "main"));
-  expect(menu()).toBe("切换到这个分支（不可用）|新建分支|合并到当前分支（不可用）|把当前分支变基到这里（不可用）|重命名分支|删除分支（不可用）");
+  // 右键代替了原来的左键：原生菜单不让它出来。
+  expect(fireEvent.contextMenu(row(local, "main"))).toBe(false);
+  expect(menu()).toBe("切换到这个分支（不可用）|新建分支|合并到当前分支（不可用）|把当前分支变基到这里（不可用）|推送|重命名分支|删除分支（不可用）");
   expect(item("删除分支").getAttribute("data-tip")).toBe("这是当前所在的分支");
   // 不可用的点了没有反应，菜单也还开着。
   fireEvent.click(item("删除分支"));
@@ -36,24 +55,101 @@ it("offers the actions that fit the row that was clicked, and turns off the ones
   expect(screen.queryByRole("menu")).toBeNull();
 
   // 折叠进文件夹的分支，操作针对的是完整的名字；从它点出来的新分支以它为起点。
-  fireEvent.click(row(local!, "zoom"));
+  fireEvent.contextMenu(row(local, "zoom"));
   fireEvent.click(item("新建分支"));
   expect(open).toHaveBeenLastCalledWith("branchCreate", "feat/zoom", [{ unit: "app", current: false }]);
 
-  fireEvent.click(row(remote!, "zoom"));
+  // 远程分支没有推送：要推的是它对应的本地分支。
+  fireEvent.contextMenu(row(remote, "zoom"));
   expect(menu()).toBe("检出为本地分支|合并到当前分支|把当前分支变基到这里");
   fireEvent.click(item("检出为本地分支"));
   expect(open).toHaveBeenLastCalledWith("branchCheckoutRemote", "origin/feat/zoom", [{ unit: "app", current: false }]);
 
   // 在标签上新建标签，落在它指向的提交上；删除针对的是标签名，只说落在哪个仓库，不带提交号。
-  fireEvent.click(row(tags!, "v1"));
+  fireEvent.contextMenu(row(tags, "v1"));
   expect(menu()).toBe("新建标签|删除标签");
   fireEvent.click(item("新建标签"));
   expect(open).toHaveBeenLastCalledWith("tagCreate", "app:v1", [{ unit: "app", oid: "app:v1" }]);
-  fireEvent.click(row(tags!, "v1"));
+  fireEvent.contextMenu(row(tags, "v1"));
   fireEvent.click(item("删除标签"));
   expect(open).toHaveBeenLastCalledWith("tagDelete", "v1", [{ unit: "app" }]);
   expect(open).toHaveBeenCalledTimes(5);
+});
+
+it("pushes the branch that was right-clicked, filling in its upstream's remote, or the first remote when it has none", () => {
+  const open = vi.fn();
+  const tracked = unitOf({
+    key: "app", root: "C:/repos/app", head: "main", local: ["main", "feat/zoom", "release"], remote: ["origin/main", "origin/feat/zoom"],
+    upstreams: { main: "upstream/main", "feat/zoom": "origin/feat/zoom" },
+  });
+  const first = view([tracked], writable(open));
+  const [local] = sections(first.container);
+  // 有上游：推到上游所在的远程，不用再设上游。
+  fireEvent.contextMenu(row(local, "zoom"));
+  fireEvent.click(item("推送"));
+  expect(open).toHaveBeenLastCalledWith("push", "feat/zoom", [{ unit: "app", current: false }], { remote: "origin", branch: "feat/zoom", setUpstream: false });
+  // 上游在别的远程上：推到那个远程。
+  fireEvent.contextMenu(row(local, "main"));
+  fireEvent.click(item("推送"));
+  expect(open).toHaveBeenLastCalledWith("push", "main", [{ unit: "app", current: true }], { remote: "upstream", branch: "main", setUpstream: false });
+  // 没有上游：推给 origin（没有 origin 就是第一个远程），并把它设为上游。
+  fireEvent.contextMenu(row(local, "release"));
+  fireEvent.click(item("推送"));
+  expect(open).toHaveBeenLastCalledWith("push", "release", [{ unit: "app", current: false }], { remote: "origin", branch: "release", setUpstream: true });
+  first.unmount();
+
+  // 一个远程都没有：远程留给对话框里的人去填。
+  const bare = unitOf({ key: "bare", root: "C:/repos/bare", local: ["main"] });
+  const second = view([bare], writable(open));
+  fireEvent.contextMenu(row(sections(second.container)[0], "main"));
+  fireEvent.click(item("推送"));
+  expect(open).toHaveBeenLastCalledWith("push", "main", [{ unit: "bare", current: true }], { remote: "", branch: "main", setUpstream: true });
+});
+
+it("shows the log of the ref that was double-clicked and marks its row, while a single click does nothing", () => {
+  const open = vi.fn();
+  const { container, onShow, show } = view([unit], writable(open));
+  const [local, remote, tags] = sections(container);
+  expect(row(local, "main").title).toBe(HINT);
+  // 左键点一下：既不开菜单，也不换日志。
+  fireEvent.click(row(local, "zoom"));
+  expect(onShow).not.toHaveBeenCalled();
+  expect(screen.queryByRole("menu")).toBeNull();
+
+  // 双击分支名：中间的提交日志换成它能到达的提交。远程分支、标签也一样。
+  fireEvent.doubleClick(row(local, "zoom"));
+  expect(onShow).toHaveBeenLastCalledWith("feat/zoom");
+  fireEvent.doubleClick(row(remote, "zoom"));
+  expect(onShow).toHaveBeenLastCalledWith("origin/feat/zoom");
+  fireEvent.doubleClick(row(tags, "v1"));
+  expect(onShow).toHaveBeenLastCalledWith("v1");
+  // 正在按它筛的那一行标出来；别的行不标。
+  show("feat/zoom");
+  expect([...container.querySelectorAll("[data-selected]")]).toEqual([row(local, "zoom")]);
+  show("");
+  expect(container.querySelector("[data-selected]")).toBeNull();
+});
+
+it("opens the menu from the keyboard, gives the focus back, and shows the log with Space", () => {
+  const open = vi.fn();
+  const { container, onShow } = view([unit], writable(open));
+  const zoom = row(sections(container)[0], "zoom");
+  expect(zoom.tabIndex).toBe(0);
+  zoom.focus();
+  fireEvent.keyDown(zoom, { key: "ContextMenu" });
+  expect(screen.getByRole("menu")).toBeDefined();
+  // 菜单贴着这一行：关掉之后焦点回到它。
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(document.activeElement).toBe(zoom);
+  fireEvent.keyDown(zoom, { key: "Enter" });
+  expect(screen.getByRole("menu")).toBeDefined();
+  fireEvent.click(item("新建分支"));
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("menu")).toBeNull();
+  // 空格和双击一样：提交日志里看它。
+  fireEvent.keyDown(zoom, { key: " " });
+  expect(onShow).toHaveBeenCalledWith("feat/zoom");
 });
 
 it("hands a branch that exists in several repositories to the action with all of them, and offers the grouping only then", () => {
@@ -61,10 +157,10 @@ it("hands a branch that exists in several repositories to the action with all of
   const a = unitOf({ key: "a", root: "C:/ws/a", local: ["main"] });
   const b = unitOf({ key: "b", root: "C:/ws/b", local: ["main", "dev"] });
   const onGrouping = vi.fn();
-  render(zh(<ActionsProvider api={{ open, enabled: true }}><BranchesPane units={[a, b]} grouping="none" onGrouping={onGrouping} /></ActionsProvider>));
+  render(zh(<ActionsProvider api={writable(open)}><BranchesPane units={[a, b]} grouping="none" onGrouping={onGrouping} shown="" onShow={vi.fn()} /></ActionsProvider>));
   // 不分组时同名的 main 是一个节点。
-  expect(screen.getAllByRole("button", { name: "main" })).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "main" }));
+  expect(screen.getAllByText("main")).toHaveLength(1);
+  fireEvent.contextMenu(screen.getByText("main").closest<HTMLElement>(".idea-git-row")!);
   fireEvent.click(item("重命名分支"));
   // 两个仓库里它都是当前分支：对话框先让用户选落在哪个仓库。
   expect(open).toHaveBeenLastCalledWith("branchRename", "main", [{ unit: "a", current: true }, { unit: "b", current: true }]);
@@ -73,14 +169,20 @@ it("hands a branch that exists in several repositories to the action with all of
   expect(onGrouping).toHaveBeenCalledWith("repository");
 });
 
-it("keeps branches and tags as plain rows when actions are not available", () => {
-  for (const page of [zh(<BranchesPane units={[unit]} {...grouping} />), zh(<ActionsProvider api={{ open: vi.fn(), enabled: false }}><BranchesPane units={[unit]} {...grouping} /></ActionsProvider>)]) {
-    const { container, unmount } = render(page);
-    // 只有折叠文件夹的按钮，没有针对分支的按钮；只有一个仓库时也没有分组的选择。
+it("keeps branches and tags as plain rows when actions are not available, and still shows their log on a double-click", () => {
+  for (const api of [undefined, { open: vi.fn(), enabled: false }] as const) {
+    const { container, onShow, unmount } = view([unit], api);
+    const [local] = sections(container);
+    // 只有折叠文件夹的按钮，没有针对分支的按钮；行也不能聚焦。只有一个仓库时没有分组的选择。
     expect([...container.querySelectorAll("button")].every(button => button.hasAttribute("aria-expanded"))).toBe(true);
+    expect([...container.querySelectorAll<HTMLElement>(".idea-git-row:not(button)")].every(leaf => leaf.tabIndex === -1)).toBe(true);
     expect(screen.queryByRole("combobox")).toBeNull();
-    fireEvent.click(screen.getAllByText("main")[0]!);
+    fireEvent.contextMenu(row(local, "main"));
+    fireEvent.click(row(local, "main"));
     expect(screen.queryByRole("menu")).toBeNull();
+    // 双击照样看它的提交。
+    fireEvent.doubleClick(row(local, "zoom"));
+    expect(onShow).toHaveBeenCalledWith("feat/zoom");
     unmount();
   }
 });

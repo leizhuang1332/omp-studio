@@ -1,22 +1,21 @@
 import type { IdeaGitFilters } from "../../../../desktop/src/idea-git-shared";
 
-/** 过滤栏里五类过滤器的原始输入；空串表示这一类不过滤。 */
+/** 过滤栏里四类过滤器的原始输入；空串表示这一类不过滤。 */
 export interface IdeaGitFilterValues {
   readonly branch: string;
   readonly user: string;
   readonly from: string;
   readonly to: string;
   readonly text: string;
-  readonly path: string;
 }
 
 export type IdeaGitFilterField = keyof IdeaGitFilterValues;
 
-export const EMPTY_FILTER_VALUES: IdeaGitFilterValues = { branch: "", user: "", from: "", to: "", text: "", path: "" };
+export const EMPTY_FILTER_VALUES: IdeaGitFilterValues = { branch: "", user: "", from: "", to: "", text: "" };
 
-const FIELDS: readonly IdeaGitFilterField[] = ["branch", "user", "from", "to", "text", "path"];
+const FIELDS: readonly IdeaGitFilterField[] = ["branch", "user", "from", "to", "text"];
 
-/** 发给引擎的过滤器：去掉两头的空格，没有内容的类别不带；五类都空就是不过滤。 */
+/** 发给引擎的过滤器：去掉两头的空格，没有内容的类别不带；四类都空就是不过滤。 */
 export function cleanFilters(values: IdeaGitFilterValues): IdeaGitFilters | undefined {
   const entries = FIELDS.flatMap(field => {
     const value = values[field].trim();

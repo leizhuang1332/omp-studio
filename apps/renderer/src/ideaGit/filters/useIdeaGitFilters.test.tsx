@@ -21,7 +21,7 @@ it("waits for the typing to settle before a filter takes effect, and clears at o
 
   // 只有带内容的类别生效，两头的空格去掉。
   act(() => { result.current.set("user", "  lei  "); });
-  act(() => { result.current.set("path", "   "); });
+  act(() => { result.current.set("to", "   "); });
   act(() => { vi.advanceTimersByTime(FILTER_DEBOUNCE_MS); });
   expect(result.current.filters).toEqual({ text: "mermaid", user: "lei" });
 

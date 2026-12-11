@@ -41,8 +41,6 @@ it("reports what is typed into the text, user and date filters", () => {
   expect(onSet).toHaveBeenLastCalledWith("user", "Lei");
   fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-12-10" } });
   expect(onSet).toHaveBeenLastCalledWith("from", "2026-12-10");
-  // 路径相对工作区根目录。
-  expect(screen.getByRole("textbox", { name: "路径（相对工作区）" })).toBeTruthy();
   // 后面还有没取的提交时带加号。
   expect(screen.getByText("3+ 个提交")).toBeTruthy();
 });

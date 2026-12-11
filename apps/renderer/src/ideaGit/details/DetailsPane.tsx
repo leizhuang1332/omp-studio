@@ -14,7 +14,9 @@ import { BlameView } from "../blame/BlameView";
 import { ChangesPane } from "../changes/ChangesPane";
 import { commitDateLabel } from "../log/commitDate";
 import type { LogSelection } from "../log/logRows";
-import { currentUnit, unitNames } from "../units";
+import { CHANGES_DEFAULT, CHANGES_MIN, FILE_MIN } from "../layout";
+import { SplitHandle } from "../SplitHandle";
+import { currentUnit, unitNames, worktreeName, writableWorktrees } from "../units";
 import type { IdeaGitWorkTrees } from "../useIdeaGitWorkTrees";
 import { ChangesTree } from "./ChangesTree";
 import { DiffView } from "./DiffView";
@@ -31,13 +33,17 @@ export interface DetailsPaneProps {
   readonly workspaceId: WorkspaceId | undefined;
   /** 参与的单元，保持发现顺序：选中提交所属的单元从这里找；没有选中提交时在这里选一个看它的未提交更改。 */
   readonly units: readonly IdeaGitRepositoryUnit[];
-  /** 各单元当前的操作目标 worktree。 */
-  readonly targets: ReadonlyMap<string, string>;
   /** 选中的提交（单元加提交号）；没有时显示未提交的更改。 */
   readonly selection: LogSelection | undefined;
   /** 右栏「未提交的更改」看的是哪个单元；缺省是当前仓库。 */
   readonly changesUnit: string | undefined;
   readonly onChangesUnit: (key: string) => void;
+  /** 未提交的更改落在哪个 worktree 上（单元当前的操作目标，adrs/008）；缺省是单元自己的 `root`。 */
+  readonly target: string | undefined;
+  readonly onTarget: (root: string) => void;
+  /** 变更文件列表的高（px）；下面的文件视图占剩下的。 */
+  readonly changesHeight: number;
+  readonly onChangesHeight: (px: number) => void;
   readonly visible: boolean;
   /** 各个仓库的上游读模型。 */
   readonly workTrees: IdeaGitWorkTrees;
@@ -66,8 +72,10 @@ interface UncommittedProps {
   readonly unit: IdeaGitRepositoryUnit | undefined;
   /** 参与的单元，保持发现顺序：多于一个时出现仓库选择。 */
   readonly units: readonly IdeaGitRepositoryUnit[];
-  readonly repositoryPath: string | undefined;
   readonly onChangesUnit: (key: string) => void;
+  /** 同上：选中的操作目标 worktree，和换一个。 */
+  readonly target: string | undefined;
+  readonly onTarget: (root: string) => void;
   readonly visible: boolean;
   readonly workTrees: IdeaGitWorkTrees;
   readonly actionsEnabled: boolean;
@@ -76,22 +84,36 @@ interface UncommittedProps {
 }
 
 /**
- * 没有选中提交时的右栏：某个仓库的未提交更改（adrs/007）。读写都针对这个单元当前的操作目标 worktree：
- * 读模型是 `git.repository.get` 带仓库目录，暂存、取消暂存、丢弃、提交和归属也都带着它。换了仓库，看了一半的归属作废。
+ * 没有选中提交时的右栏：某个仓库的未提交更改（adrs/007）。读写都针对选中的操作目标 worktree：
+ * 读模型是 `git.repository.get` 带仓库目录，暂存、取消暂存、丢弃、提交和归属也都带着它。
+ * 一个单元里能写的 worktree 不止一个时，在上面选（adrs/008）。换了仓库，看了一半的归属作废。
  */
-function UncommittedChanges({ client, workspaceId, unit, units, repositoryPath, onChangesUnit, visible, workTrees, actionsEnabled, onChanged, onSelectCommit }: UncommittedProps) {
+function UncommittedChanges({ client, workspaceId, unit, units, onChangesUnit, target, onTarget, visible, workTrees, actionsEnabled, onChanged, onSelectCommit }: UncommittedProps) {
   const { t } = useI18n();
   const names = useMemo(() => unitNames(units), [units]);
+  const worktrees = useMemo(() => (unit === undefined ? [] : writableWorktrees(unit)), [unit]);
   const [blamed, setBlamed] = useState<string | undefined>(undefined);
-  const workTree = repositoryPath === undefined ? undefined : workTrees.get(repositoryPath);
-  const blame = useIdeaGitBlame(repositoryPath, blamed, undefined, visible && blamed !== undefined);
+  // 选中的操作目标；没选过就是单元自己的 `root`。
+  const root = target ?? unit?.root;
+  const workTree = root === undefined ? undefined : workTrees.get(root);
+  const blame = useIdeaGitBlame(root, blamed, undefined, visible && blamed !== undefined);
   return (
     <div className="idea-git-details idea-git-uncommitted">
-      {units.length > 1 ? (
+      {units.length > 1 || worktrees.length > 1 ? (
         <div className="idea-git-uncommitted-head">
-          <AppSelect className="select" aria-label={t("forkExt.ideaGit.repository")} value={unit?.key ?? ""} onChange={event => onChangesUnit(event.target.value)}>
-            {units.map(candidate => <option key={candidate.key} value={candidate.key}>{names.get(candidate.key) ?? candidate.label}</option>)}
-          </AppSelect>
+          {units.length > 1 ? (
+            <AppSelect className="select" aria-label={t("forkExt.ideaGit.repository")} value={unit?.key ?? ""} onChange={event => onChangesUnit(event.target.value)}>
+              {units.map(candidate => <option key={candidate.key} value={candidate.key}>{names.get(candidate.key) ?? candidate.label}</option>)}
+            </AppSelect>
+          ) : null}
+          {worktrees.length > 1 ? (
+            <>
+              <span className="idea-git-detail idea-git-target-label">{t("forkExt.ideaGit.targetWorktree")}</span>
+              <AppSelect className="select" aria-label={t("forkExt.ideaGit.targetWorktree")} value={root} onChange={event => onTarget(event.target.value)}>
+                {worktrees.map(worktree => <option key={worktree.root} value={worktree.root}>{worktreeName(worktree.root)}</option>)}
+              </AppSelect>
+            </>
+          ) : null}
         </div>
       ) : null}
       {unit === undefined ? (
@@ -103,7 +125,7 @@ function UncommittedChanges({ client, workspaceId, unit, units, repositoryPath, 
           <ChangesPane
             client={client}
             workspaceId={workspaceId}
-            repositoryPath={repositoryPath ?? unit.root}
+            repositoryPath={target ?? unit.root}
             repository={workTree?.repository}
             failed={workTree?.state === "failed" ? workTree.error : undefined}
             enabled={actionsEnabled}
@@ -120,12 +142,12 @@ function UncommittedChanges({ client, workspaceId, unit, units, repositoryPath, 
 }
 
 /**
- * [fork] 右栏：选中提交的说明、变更文件和针对它的操作；点文件在下面看差异或逐行归属。
+ * [fork] 右栏：选中提交的说明、变更文件和针对它的操作；点文件在下面看差异或逐行归属，列表和文件视图之间能拖动。
  * 选中的提交是「单元 + 提交号」：详情、差异、归属都用那个单元的根目录去读（从哪个 worktree 读都一样），操作也只落在那个单元上。
  * 没有选中提交时是未提交的更改，每一行可以点「归属」。
  * 选中的文件记着是哪个提交的：换了提交就不再选中。
  */
-export function DetailsPane({ client, workspaceId, units, targets, selection, changesUnit, onChangesUnit, visible, workTrees, actionsEnabled, onChanged, onSelectCommit, onShowChanges }: DetailsPaneProps) {
+export function DetailsPane({ client, workspaceId, units, selection, changesUnit, onChangesUnit, target, onTarget, changesHeight, onChangesHeight, visible, workTrees, actionsEnabled, onChanged, onSelectCommit, onShowChanges }: DetailsPaneProps) {
   const { t, resolvedLanguage } = useI18n();
   const actions = useActions();
   const names = useMemo(() => unitNames(units), [units]);
@@ -139,7 +161,7 @@ export function DetailsPane({ client, workspaceId, units, targets, selection, ch
   const change = picked !== undefined && picked.oid === oid ? picked : undefined;
   const diff = useIdeaGitDiff(repositoryRoot, oid, change?.view === "diff" ? change.path : undefined, change?.oldPath, visible);
   const blame = useIdeaGitBlame(repositoryRoot, change?.view === "blame" ? change.path : undefined, oid, visible && change?.view === "blame");
-  // 未提交的更改看哪个仓库：选了的那个，没有就当前仓库。读写都落在它当前的操作目标 worktree 上。
+  // 未提交的更改看哪个仓库：选了的那个，没有就当前仓库。
   const changes = (changesUnit === undefined ? undefined : units.find(unit => unit.key === changesUnit)) ?? currentUnit(units);
 
   if (selected === undefined) {
@@ -150,8 +172,9 @@ export function DetailsPane({ client, workspaceId, units, targets, selection, ch
         workspaceId={workspaceId}
         unit={changes}
         units={units}
-        repositoryPath={changes === undefined ? undefined : targets.get(changes.key) ?? changes.root}
         onChangesUnit={onChangesUnit}
+        target={target}
+        onTarget={onTarget}
         visible={visible}
         workTrees={workTrees}
         actionsEnabled={actionsEnabled}
@@ -186,7 +209,7 @@ export function DetailsPane({ client, workspaceId, units, targets, selection, ch
           <pre className="idea-git-details-message" title={data.message}>{data.message}</pre>
         </header>
       )}
-      <section className="idea-git-changes" aria-label={t("forkExt.ideaGit.changes")}>
+      <section className="idea-git-changes" aria-label={t("forkExt.ideaGit.changes")} style={{ flexBasis: `${changesHeight}px`, minHeight: CHANGES_MIN }}>
         <h3 className="idea-git-section-title">
           {t("forkExt.ideaGit.changes")}
           {data === undefined ? null : <span className="idea-git-detail">{data.changes.length}</span>}
@@ -199,7 +222,8 @@ export function DetailsPane({ client, workspaceId, units, targets, selection, ch
           />
         )}
       </section>
-      <div className="idea-git-file">
+      <SplitHandle axis="y" side="before" reset={{ y: CHANGES_DEFAULT }} label={t("forkExt.ideaGit.resizeChanges")} onResize={onChangesHeight} />
+      <div className="idea-git-file" style={{ minHeight: FILE_MIN }}>
         {change === undefined ? null : (
           <div className="idea-git-file-tabs" role="tablist" aria-label={t("forkExt.ideaGit.fileView")}>
             <button type="button" role="tab" className="idea-git-file-tab" aria-selected={change.view === "diff"} onClick={viewAs("diff")}>{t("forkExt.ideaGit.diffTab")}</button>

@@ -3,7 +3,7 @@
  * 不分组时同名的引用合成一个节点，节点带着它在哪些单元里；按仓库、按目录分组时每个单元一个仓库节点，里面是它自己的树。
  */
 import type { IdeaGitBranch, IdeaGitRepositoryUnit } from "../../../../desktop/src/idea-git-shared";
-import { unitNames } from "../units";
+import { unitNames, worktreeName } from "../units";
 
 export type BranchGrouping = "none" | "repository" | "directory";
 
@@ -12,6 +12,8 @@ export interface BranchOrigin {
   readonly unit: string;
   readonly oid: string;
   readonly current: boolean;
+  /** 本地分支的上游，例如 `origin/main`；没有上游时缺省。 */
+  readonly upstream?: string | undefined;
 }
 
 export type BranchTreeNode =
@@ -52,6 +54,8 @@ interface Item {
   readonly oid: string;
   readonly current: boolean;
   readonly detail: string | undefined;
+  /** 本地分支的上游；远程分支、标签没有。 */
+  readonly upstream?: string | undefined;
 }
 
 /** 节点显示的名字：远程节点是远程名，其余是它自己的 label。 */
@@ -64,7 +68,6 @@ const byLabel = (left: BranchTreeNode, right: BranchTreeNode): number => {
   const rightLabel = branchLabel(right);
   return leftLabel < rightLabel ? -1 : leftLabel > rightLabel ? 1 : 0;
 };
-const basename = (path: string): string => path.split(/[\\/]/u).filter(segment => segment !== "").pop() ?? path;
 
 /** 把一项加进「名字 → 这几项」的表，保持第一次出现的顺序。 */
 function addTo(groups: Map<string, Item[]>, key: string, item: Item): void {
@@ -74,10 +77,10 @@ function addTo(groups: Map<string, Item[]>, key: string, item: Item): void {
 }
 
 /** 与上游的差距优先；在别的工作树里检出时显示那个工作树的目录名。 */
-const detailOf = (branch: IdeaGitBranch): string | undefined => branch.track ?? (branch.worktreePath ? basename(branch.worktreePath) : undefined);
+const detailOf = (branch: IdeaGitBranch): string | undefined => branch.track ?? (branch.worktreePath ? worktreeName(branch.worktreePath) : undefined);
 
 const localItems = (unit: IdeaGitRepositoryUnit): Item[] => unit.refs.local
-  .map(branch => ({ unit, prefix: [], parts: branch.name.split("/"), oid: branch.oid, current: branch.current, detail: detailOf(branch) }));
+  .map(branch => ({ unit, prefix: [], parts: branch.name.split("/"), oid: branch.oid, current: branch.current, detail: detailOf(branch), upstream: branch.upstream }));
 
 const remoteItems = (unit: IdeaGitRepositoryUnit, remote: string): Item[] => unit.refs.remote
   .filter(branch => branch.name.startsWith(`${remote}/`))
@@ -110,7 +113,7 @@ function fold(items: readonly Item[], path: readonly string[], names: ReadonlyMa
       kind: "leaf",
       label,
       name: [...leafItems[0]!.prefix, ...path, label].join("/"),
-      repositories: leafItems.map(item => ({ unit: item.unit.key, oid: item.oid, current: item.current })),
+      repositories: leafItems.map(item => ({ unit: item.unit.key, oid: item.oid, current: item.current, ...(item.upstream === undefined ? {} : { upstream: item.upstream }) })),
       current: leafItems.some(item => item.current),
       ...(details.length > 0 ? { detail: details.join(", ") } : {}),
     };

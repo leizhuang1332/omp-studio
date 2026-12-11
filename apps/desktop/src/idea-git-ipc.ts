@@ -11,7 +11,6 @@ import {
   IDEA_GIT_CHANNELS,
   type IdeaGitChanged,
   type IdeaGitFilters,
-  type IdeaGitLogView,
   type IdeaGitLogWindow,
   type IdeaGitProgress,
   type IdeaGitRequest,
@@ -42,15 +41,14 @@ interface Pending {
 const MAX_LOG_COUNT = 20_000;
 /** 窗口从哪一行开始的上界。 */
 const MAX_LOG_OFFSET = 5_000_000;
-/** 一次日志请求最多带几个单元、几个窗口；监视请求最多带几个单元。 */
+/** 一次日志请求最多带几个单元；监视请求最多带几个单元。 */
 const MAX_UNITS = 200;
-const MAX_WINDOWS = 200;
 const MAX_PATH_LENGTH = 4096;
 const COMMIT_OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 /** 发现给每个单元的键是公共目录的 SHA-256。 */
 const UNIT_KEY = /^[0-9a-f]{64}$/u;
 /** 过滤器每一类最长多少个字符。 */
-const FILTER_LIMITS = { branch: 512, user: 256, from: 10, to: 10, text: 256, path: MAX_PATH_LENGTH } as const;
+const FILTER_LIMITS = { branch: 512, user: 256, from: 10, to: 10, text: 256 } as const;
 
 const field = (value: object, name: string): unknown => Reflect.get(value, name);
 const isText = (value: unknown, limit: number): value is string => typeof value === "string" && value.length <= limit;
@@ -145,25 +143,18 @@ function parseWatchUnit(value: unknown): IdeaGitWatchUnit {
   return { key, commonDir, gitDirs };
 }
 
-function parseWindow(value: unknown, view: IdeaGitLogView): IdeaGitLogWindow {
+function parseWindow(value: unknown): IdeaGitLogWindow {
   if (typeof value !== "object" || value === null) throw new Error("IdeaGit window must be an object");
-  const unit = field(value, "unit");
-  // 合并视图只有一个窗口、不带单元；分段视图的窗口必须说清是哪个单元的。
-  if (view === "merged" ? unit !== undefined : typeof unit !== "string" || !UNIT_KEY.test(unit)) {
-    throw new Error(view === "merged" ? "IdeaGit merged view windows must not name a unit" : "IdeaGit sections view windows must name a unit");
-  }
   const offset = field(value, "offset") ?? 0;
   const count = field(value, "count");
   if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > MAX_LOG_OFFSET) throw new Error("IdeaGit offset must be an integer between 0 and " + MAX_LOG_OFFSET);
   if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > MAX_LOG_COUNT) throw new Error("IdeaGit count must be an integer between 1 and " + MAX_LOG_COUNT);
-  return { unit: typeof unit === "string" ? unit : undefined, offset, count };
+  return { offset, count };
 }
 
 function parseLog(value: object, requestId: string): IdeaGitRequest {
   const workspaceRoot = field(value, "workspaceRoot");
-  const view = field(value, "view");
   if (!isDirectory(workspaceRoot)) throw new Error("IdeaGit workspaceRoot must be an absolute path");
-  if (view !== "merged" && view !== "sections") throw new Error("IdeaGit view must be merged or sections");
   const units = field(value, "units");
   if (!Array.isArray(units) || units.length === 0 || units.length > MAX_UNITS) throw new Error(`IdeaGit units must be a non-empty array of at most ${MAX_UNITS} units`);
   const parsed = units.map(parseUnitRef);
@@ -175,11 +166,9 @@ function parseLog(value: object, requestId: string): IdeaGitRequest {
     if (!UNIT_KEY.test(key) || !isText(fingerprint, 512)) throw new Error("IdeaGit fingerprints must map a unit key to a string of at most 512 characters");
     fingerprints[key] = fingerprint;
   }
-  const windows = field(value, "windows");
-  if (!Array.isArray(windows) || windows.length === 0 || windows.length > MAX_WINDOWS) throw new Error(`IdeaGit windows must be a non-empty array of at most ${MAX_WINDOWS} windows`);
   const raw = field(value, "filters");
   const filters = raw === undefined ? undefined : parseFilters(raw);
-  return { kind: "log", requestId, workspaceRoot, view, units: parsed, fingerprints, windows: windows.map(window => parseWindow(window, view)), ...(filters === undefined ? {} : { filters }) };
+  return { kind: "log", requestId, workspaceRoot, units: parsed, fingerprints, window: parseWindow(field(value, "window")), ...(filters === undefined ? {} : { filters }) };
 }
 
 /** IPC 不带类型：在这里确认用到的字段，之后只流通 IdeaGitRequest。 */

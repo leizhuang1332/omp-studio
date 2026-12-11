@@ -1,7 +1,7 @@
 /**
  * [fork] IdeaGit 的磁盘索引（adrs/006）：每个仓库一份 JSON，放在 `stateRoot/idea-git/`，以仓库的公共目录为键。
- * 里面是每个提交的说明、作者、时间，和路径过滤器的结果。
- * 提交内容不会变，所以按提交号存的说明一直有效；HEAD 和引用变了，就删掉已经不在历史里的提交、清空路径结果。
+ * 里面是每个提交的说明、作者、时间。
+ * 提交内容不会变，所以按提交号存的说明一直有效；HEAD 和引用变了，就删掉已经不在历史里的提交。
  * 索引坏了或者写不进去都不影响读取：大不了再问一次 git。
  */
 import { createHash } from "node:crypto";
@@ -21,11 +21,9 @@ export interface IdeaGitIndexFile {
   /** 上次写入时 HEAD 和引用的摘要（IdeaGitRefs.fingerprint）。 */
   readonly fingerprint: string;
   readonly commits: Readonly<Record<string, IndexedCommit>>;
-  /** 路径 → 改过这个路径的提交号。只对写下它时的那份历史有效。 */
-  readonly paths: Readonly<Record<string, readonly string[]>>;
 }
 
-const EMPTY: IdeaGitIndexFile = { version: 1, fingerprint: "", commits: {}, paths: {} };
+const EMPTY: IdeaGitIndexFile = { version: 1, fingerprint: "", commits: {} };
 
 /** 同一个仓库永远得到同一个文件名：不分大小写，斜杠方向也算同一个。 */
 export function indexKey(commonDir: string): string {
@@ -36,10 +34,10 @@ export function indexKey(commonDir: string): string {
 /** 内存里最多留几份解析好的索引：大仓库的索引有十几 MB，单元多时不该都攥在手里。淘汰了的下次从磁盘读回来，写回磁盘总是先做。 */
 const KEPT_FILES = 4;
 
-/** 丢掉已经不在历史里的提交。HEAD 和引用变了（指纹不同），路径过滤器的结果也一起清掉。 */
-export function pruneIndex(index: IdeaGitIndexFile, live: ReadonlySet<string>, fingerprint: string): IdeaGitIndexFile {
+/** 丢掉已经不在历史里的提交。 */
+export function pruneIndex(index: IdeaGitIndexFile, live: ReadonlySet<string>): IdeaGitIndexFile {
   const commits = Object.fromEntries(Object.entries(index.commits).filter(([oid]) => live.has(oid)));
-  return { version: 1, fingerprint, commits, paths: index.fingerprint === fingerprint ? index.paths : {} };
+  return { version: 1, fingerprint: index.fingerprint, commits };
 }
 
 function isIndexedCommit(value: unknown): value is IndexedCommit {
@@ -52,9 +50,7 @@ function isIndexFile(value: unknown): value is IdeaGitIndexFile {
   if (typeof value !== "object" || value === null) return false;
   if (Reflect.get(value, "version") !== 1 || typeof Reflect.get(value, "fingerprint") !== "string") return false;
   const commits: unknown = Reflect.get(value, "commits");
-  const paths: unknown = Reflect.get(value, "paths");
-  return typeof commits === "object" && commits !== null && Object.values(commits).every(isIndexedCommit)
-    && typeof paths === "object" && paths !== null;
+  return typeof commits === "object" && commits !== null && Object.values(commits).every(isIndexedCommit);
 }
 
 export class IdeaGitIndex {
@@ -78,7 +74,8 @@ export class IdeaGitIndex {
     let loaded: IdeaGitIndexFile = EMPTY;
     try {
       const parsed: unknown = JSON.parse(readFileSync(join(this.#directory, `${key}.json`), "utf8"));
-      if (isIndexFile(parsed)) loaded = parsed;
+      // 只取认得的字段：早先的版本还存过路径过滤器的结果。
+      if (isIndexFile(parsed)) loaded = { version: 1, fingerprint: parsed.fingerprint, commits: parsed.commits };
     } catch {
       // 还没有索引，或者文件坏了：当空的，下一次写入会把它覆盖掉。
     }

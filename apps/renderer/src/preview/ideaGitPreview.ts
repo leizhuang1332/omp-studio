@@ -1,7 +1,7 @@
 import type { GitFileChange, GitRepositoryReadModel } from "@omp-studio/client-contract";
 import type {
   IdeaGitBlame, IdeaGitBlameLine, IdeaGitChange, IdeaGitChangeStatus, IdeaGitCommit, IdeaGitCommitDetails, IdeaGitDiff, IdeaGitFilters, IdeaGitGraphRow,
-  IdeaGitLogPage, IdeaGitLogResult, IdeaGitLogSection, IdeaGitLogView, IdeaGitLogWindow, IdeaGitRefs, IdeaGitRepositories, IdeaGitRepositoryUnit, IdeaGitUnitRef, IdeaGitWorktree,
+  IdeaGitLogPage, IdeaGitLogResult, IdeaGitLogWindow, IdeaGitRefs, IdeaGitRepositories, IdeaGitRepositoryUnit, IdeaGitUnitRef, IdeaGitWorktree,
 } from "../../../desktop/src/idea-git-shared";
 
 /** 演示用的工作区号；WorkspaceId 是带标记的字符串，所以断言一次。 */
@@ -141,31 +141,6 @@ export const previewLogGraph = {
 const EMPTY_ROW: IdeaGitGraphRow = { lane: 0, color: 0, above: [], through: [], below: [] };
 
 /**
- * submodule omp-patch/vendor/oh-my-pi 自己的提交图：主线，加上并进来的特性分支。
- * 和下面两个图一样，由引擎的 buildGraph 算出来（各单元的历史按单元拼接后交给它排一次），previewGraph.test.ts 会核对。
- */
-const VENDOR_GRAPH = {
-  width: 2,
-  rows: [
-    { lane: 0, color: 3343801, above: [], through: [], below: [{ position: 0, color: 3343801, edge: 0 }, { position: 1, color: -221349995, edge: 1 }] },
-    { lane: 1, color: -221349995, above: [{ position: 0, color: -221349995, edge: 1 }], through: [{ from: 0, at: 0, to: 0, color: 3343801, edge: 0 }], below: [{ position: 1, color: -221349995, edge: 2 }] },
-    { lane: 0, color: 3343801, above: [{ position: 0, color: 3343801, edge: 0 }], through: [{ from: 1, at: 1, to: 0, color: -221349995, edge: 2 }], below: [{ position: 0, color: 3343801, edge: 3 }] },
-    { lane: 0, color: 3343801, above: [{ position: 1, color: -221349995, edge: 2 }, { position: 0, color: 3343801, edge: 3 }], through: [], below: [{ position: 0, color: 3343801, edge: 4 }] },
-    { lane: 0, color: 3343801, above: [{ position: 0, color: 3343801, edge: 4 }], through: [], below: [] },
-  ] satisfies readonly IdeaGitGraphRow[],
-};
-
-/** 嵌套仓库 tools/devkit 自己的提交图：一条直线。 */
-const DEVKIT_GRAPH = {
-  width: 1,
-  rows: [
-    { lane: 0, color: 3343801, above: [], through: [], below: [{ position: 0, color: 3343801, edge: 0 }] },
-    { lane: 0, color: 3343801, above: [{ position: 0, color: 3343801, edge: 0 }], through: [], below: [{ position: 0, color: 3343801, edge: 1 }] },
-    { lane: 0, color: 3343801, above: [{ position: 0, color: 3343801, edge: 1 }], through: [], below: [] },
-  ] satisfies readonly IdeaGitGraphRow[],
-};
-
-/**
  * 三个单元的提交交错成一条时间线之后的图，行按显示顺序（作者时间从新到旧，同秒保持单元顺序）。
  * 演示提交的时间是特意排的：引擎按时间块交错，这样排出来的顺序正好就是按时间的顺序。
  */
@@ -206,8 +181,6 @@ interface DemoUnit {
   readonly refs: IdeaGitRefs;
   /** 演示提交，日期从新到旧，和 `git log --date-order` 一个顺序。 */
   readonly commits: readonly number[];
-  /** 这个单元自己的提交图，和 `commits` 一一对应。 */
-  readonly graph: { readonly rows: readonly IdeaGitGraphRow[] };
   /** 演示的未提交更改。 */
   readonly uncommitted: readonly GitFileChange[];
 }
@@ -243,7 +216,6 @@ const DEMO_UNITS: readonly DemoUnit[] = [
       fingerprint: "preview",
     },
     commits: [10, 12, 9, 6, 5, 4, 11, 2, 3, 8, 1],
-    graph: previewLogGraph,
     // 一个已经暂存、一个改了没暂存、一个还没跟踪。
     uncommitted: [
       { path: "apps/renderer/src/diagram/DiagramView.tsx", index: "modified", worktree: "unmodified", conflicted: false },
@@ -269,7 +241,6 @@ const DEMO_UNITS: readonly DemoUnit[] = [
       fingerprint: "preview-vendor",
     },
     commits: [105, 103, 104, 102, 101],
-    graph: VENDOR_GRAPH,
     uncommitted: [{ path: "packages/coding-agent/src/tools/mcp.ts", index: "modified", worktree: "unmodified", conflicted: false }],
   },
   {
@@ -289,7 +260,6 @@ const DEMO_UNITS: readonly DemoUnit[] = [
       fingerprint: "preview-devkit",
     },
     commits: [203, 202, 201],
-    graph: DEVKIT_GRAPH,
     uncommitted: [
       { path: "src/check.ts", index: "unmodified", worktree: "modified", conflicted: false },
       { path: "notes/seams.md", index: "unmodified", worktree: "untracked", conflicted: false },
@@ -339,17 +309,6 @@ const words = (value: string | undefined): string => (value ?? "").trim().toLowe
 const straight = (count: number): IdeaGitGraphRow[] => Array.from({ length: count }, () => EMPTY_ROW);
 const widest = (rows: readonly IdeaGitGraphRow[]): number => rows.reduce((width, row) => Math.max(width, row.through.length + 1), 0);
 
-/**
- * 路径过滤器换成这个单元自己的相对路径，规则和引擎一样（idea-git-log-view.ts 的 unitPathOf）：
- * 路径正好是这个单元时整个单元都算；落不到这个单元里就没有。
- */
-function unitPathOf(path: string, unit: string): string | undefined {
-  const target = path.trim().replace(/^\.\//u, "").replace(/\/+$/u, "");
-  if (target === "") return ".";
-  if (unit === ".") return target;
-  return target === unit ? "." : `${target}/`.startsWith(`${unit}/`) ? target.slice(unit.length + 1) : undefined;
-}
-
 /** 这个单元里，这个引用能到达的提交。分支按名字在每个单元里各自求值。 */
 function reachableIn(demo: DemoUnit, branch: string): ReadonlySet<string> {
   const tip = [...demo.refs.local, ...demo.refs.remote].find(ref => ref.name === branch)?.oid ?? demo.refs.tags.find(tag => tag.name === branch)?.oid;
@@ -365,13 +324,10 @@ function reachableIn(demo: DemoUnit, branch: string): ReadonlySet<string> {
   return within;
 }
 
-/** 五类过滤器取交集，和引擎一样。 */
+/** 四类过滤器取交集，和引擎一样。 */
 function keeps(commit: IdeaGitCommit, filters: IdeaGitFilters, within: ReadonlySet<string>): boolean {
-  const found = demoOf(commit);
-  const target = unitPathOf(filters.path ?? "", found.unit.path);
   const date = commit.authoredAt.slice(0, 10);
-  return (target !== undefined && (target === "." || (DEMO[found.number]?.changes ?? []).some(change => change.path === target || change.path.startsWith(`${target}/`))))
-    && (words(filters.branch) === "" || within.has(commit.oid))
+  return (words(filters.branch) === "" || within.has(commit.oid))
     && (words(filters.user) === "" || commit.author.toLowerCase().includes(words(filters.user)))
     && (words(filters.text) === "" || commit.subject.toLowerCase().includes(words(filters.text)))
     && (words(filters.from) === "" || date >= (filters.from ?? "").trim())
@@ -384,7 +340,7 @@ function demoOf(commit: IdeaGitCommit): { readonly number: number; readonly unit
   return { number, unit: demoOfNumber(number) };
 }
 
-/** 取窗口里的那一页：`commits[k]` 是这一段的第 `offset + k` 行，连线在 `rows[k]`。 */
+/** 取窗口里的那一页：`commits[k]` 是时间线的第 `offset + k` 行，连线在 `rows[k]`。 */
 function pageOf(all: readonly IdeaGitCommit[], window: IdeaGitLogWindow, rows: readonly IdeaGitGraphRow[]): IdeaGitLogPage {
   const first = Math.min(all.length, Math.max(0, window.offset));
   const count = Math.max(0, window.count);
@@ -395,39 +351,26 @@ function pageOf(all: readonly IdeaGitCommit[], window: IdeaGitLogWindow, rows: r
 
 /** 按作者时间从新到旧。sort 是稳定的：同一秒的保持原来的顺序，也就是单元顺序。 */
 const newestFirst = (commits: readonly IdeaGitCommit[]): IdeaGitCommit[] => [...commits].sort((left, right) => Date.parse(right.authoredAt) - Date.parse(left.authoredAt));
-/** 五类过滤器里有没有带内容的。 */
+/** 四类过滤器里有没有带内容的。 */
 const filtering = (filters: IdeaGitFilters | undefined): filters is IdeaGitFilters => filters !== undefined && Object.values(filters).some(value => (value ?? "").trim() !== "");
 
 /**
  * [fork] 预览模式下的提交日志，按窗口返回，形状和引擎的应答一样（翻页只传窗口，见 adrs/007）。
- * 合并视图把各单元的提交按作者时间从新到旧交错，图是一份写死的行（previewMergedGraph）；
- * 只参加一部分单元或者带过滤器时没有引擎来排，画成一条直线。分段视图里每段用自己的泳道。
+ * 各单元的提交按作者时间从新到旧交错成一条时间线，图是一份写死的行（previewMergedGraph）；
+ * 只参加一部分单元或者带过滤器时没有引擎来排，画成一条直线。
  */
-export function getPreviewIdeaGitLog(view: IdeaGitLogView, units: readonly IdeaGitUnitRef[], windows: readonly IdeaGitLogWindow[], filters?: IdeaGitFilters | undefined): IdeaGitLogResult {
+export function getPreviewIdeaGitLog(units: readonly IdeaGitUnitRef[], window: IdeaGitLogWindow, filters?: IdeaGitFilters | undefined): IdeaGitLogResult {
   const members = units.flatMap(ref => unitByKey(ref.key) ?? []);
-  const kept = (commits: readonly IdeaGitCommit[]): IdeaGitCommit[] => {
-    if (!filtering(filters)) return [...commits];
+  // 三个单元都参加、又没有过滤器，才是写好的那份合并图。
+  const whole = members.length === DEMO_UNITS.length && !filtering(filters);
+  const shown = newestFirst(members.flatMap((demo, index) => demo.commits.map(number => commitOf(number, index))));
+  const kept = filtering(filters)
     // 分支按名字在每个单元里各自求值：先给每个单元算出这个引用能到达的提交。
-    const within = new Map(members.map(demo => [demo.key, reachableIn(demo, filters.branch ?? "")] as const));
-    return commits.filter(commit => keeps(commit, filters, within.get(demoOf(commit).unit.key) ?? new Set()));
-  };
+    ? shown.filter(commit => keeps(commit, filters, reachableIn(demoOf(commit).unit, filters.branch ?? "")))
+    : shown;
   return {
     repositories: members.map(demo => ({ key: demo.key, label: demo.label, path: demo.path })),
-    sections: windows.flatMap(window => {
-      // 合并视图只有一个窗口，不带单元；分段视图里不认识的单元没有段。
-      if (view === "merged") {
-        if (window.unit !== undefined) return [];
-        const shown = kept(newestFirst(members.flatMap((demo, index) => demo.commits.map(number => commitOf(number, index)))));
-        // 三个单元都参加、又没有过滤器，才是写好的那份合并图。
-        const whole = members.length === DEMO_UNITS.length && !filtering(filters);
-        return [{ unit: undefined, page: pageOf(shown, window, whole ? previewMergedGraph.rows : straight(shown.length)) }];
-      }
-      const index = members.findIndex(demo => demo.key === window.unit);
-      const demo = members[index];
-      if (demo === undefined) return [];
-      const shown = kept(demo.commits.map(number => commitOf(number, index)));
-      return [{ unit: window.unit, page: pageOf(shown, window, filtering(filters) ? straight(shown.length) : demo.graph.rows) }];
-    }),
+    page: pageOf(kept, window, whole ? previewMergedGraph.rows : straight(kept.length)),
     stale: [],
   };
 }

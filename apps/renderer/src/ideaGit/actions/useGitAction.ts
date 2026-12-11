@@ -15,7 +15,7 @@ export interface GitActionState {
   readonly results: readonly ActionResult[];
   /** 上一项操作全部成功之后的那句话，例如「完成：重命名分支」。 */
   readonly notice: string | undefined;
-  readonly open: (id: ActionId, target: string, repositories: readonly ActionRepository[]) => void;
+  readonly open: (id: ActionId, target: string, repositories: readonly ActionRepository[], values?: ActionValues) => void;
   readonly close: () => void;
   /**
    * 按顺序对每个仓库各发一次，逐个收集结果。`contextOf` 给出每个仓库发起操作时的样子。
@@ -45,9 +45,9 @@ export function useGitAction(client: ClientStateSource, workspaceId: WorkspaceId
     setResults([]);
   }, []);
 
-  const open = useCallback((id: ActionId, target: string, repositories: readonly ActionRepository[]) => {
+  const open = useCallback((id: ActionId, target: string, repositories: readonly ActionRepository[], values?: ActionValues) => {
     setResults([]);
-    setDialog({ spec: ACTIONS[id], target, repositories });
+    setDialog({ spec: ACTIONS[id], target, repositories, ...(values === undefined ? {} : { values }) });
   }, []);
 
   const confirm = useCallback(async (values: ActionValues, repositories: readonly ActionRepository[], contextOf: (repository: ActionRepository) => ActionContext, onDone: () => void) => {

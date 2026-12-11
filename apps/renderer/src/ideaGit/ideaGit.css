@@ -1,30 +1,48 @@
 /* [fork] IdeaGit 面板（ideaGit/）。只用现有 token，不写动效；提交图连线的颜色由引擎按 IDEA 的规则编号、在 log/graphGeometry.ts 算出来。 */
 .idea-git { display: flex; flex-direction: column; gap: var(--sp-8); height: 100%; min-height: 0; padding: var(--sp-8) var(--sp-10); overflow: hidden; container: idea-git / inline-size; }
-.idea-git-toolbar { display: flex; align-items: center; gap: var(--sp-8); flex: none; }
-.idea-git-title { font-size: var(--fs-13); font-weight: 600; color: var(--text-1); }
+
+/* 头一行：左边是操作菜单（演示模式没有，只留一个演示标记），右边是「详情」「刷新」。面板没有标题行。 */
+.idea-git-head { display: flex; align-items: center; gap: var(--sp-6); flex: none; min-height: 24px; }
+.idea-git-head-tools { display: flex; gap: var(--sp-4); margin-inline-start: auto; }
+.idea-git-head-tools .btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.idea-git-title { font-size: var(--fs-12); font-weight: 600; color: var(--text-1); }
 .idea-git-demo { padding: 0 var(--sp-6); border-radius: var(--r-6); background: var(--amber-soft); color: var(--text-2); font-size: var(--fs-11); }
-.idea-git-toolbar-tools { display: flex; gap: var(--sp-6); margin-inline-start: auto; }
+
+/* 紧凑的一档：高 24px、12px 字，和同一行的小按钮、提交行一个尺度。过滤栏、分支栏和右栏顶上的下拉、对话框里选操作目标的下拉都用它。 */
+.idea-git-filters .input, .idea-git-filters .select, .idea-git-pane-head .select, .idea-git-uncommitted-head .select, .idea-git-dialog-repository > .select {
+  height: 24px;
+  padding: 0 var(--sp-8);
+  border-color: var(--border);
+  border-radius: var(--r-4);
+  background: var(--bg-inset);
+  font-size: var(--fs-12);
+}
 
 /* 过滤栏（filters/FilterBar.tsx）。 */
 .idea-git-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); flex: none; }
-.idea-git-filters .input { width: 128px; min-width: 0; }
-.idea-git-filters .select { max-width: 220px; }
+.idea-git-filters .input { width: 120px; min-width: 0; }
+.idea-git-filters .input[type="date"] { width: 128px; }
+/* 关键字要放得下它的提示文字。 */
+.idea-git-filters .idea-git-filter-text { width: 160px; }
+.idea-git-filters .select { width: auto; max-width: 200px; }
 .idea-git-filter-count { color: var(--text-3); font-size: var(--fs-11); white-space: nowrap; }
 .idea-git-shallow { padding: 0 var(--sp-6); border-radius: var(--r-6); background: var(--amber-soft); color: var(--text-2); font-size: var(--fs-11); }
 
-.idea-git-body { display: grid; grid-template-columns: minmax(160px, 240px) minmax(0, 1fr); flex: 1 1 auto; gap: var(--sp-10); min-height: 0; }
-.idea-git-body[data-details] { grid-template-columns: minmax(150px, 220px) minmax(0, 1fr) minmax(280px, 36%); }
-
+.idea-git-body { display: flex; flex: 1 1 auto; gap: var(--sp-4); min-height: 0; min-width: 0; }
 /* 上游在侧栏里把面板内容按自然高度排（dock.css 的 data-dock-auto-height 规则）：提交日志会跟着内容无限长，
    一次画出全部的行，还不停地往后取。这里仍然占满上游给的高度。选择器写得比上游那条多一层，才盖得住。 */
 .dock-panel-content[data-dock-auto-height][data-panel="idea-git"][data-dock-region] > div.idea-git { height: 100%; }
-/* 面板不够三栏并排的宽度（比如被拖进右侧栏）时改成上下排：分支树、提交日志、详情各占一段，各自滚动。 */
-@container idea-git (max-width: 719px) {
-  .idea-git-body[data-details] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 4fr) minmax(0, 4fr); }
-}
+
+/* 两栏之间的手柄（SplitHandle.tsx）：竖着的改宽度，横着的（idea-git-split-row）改高度。
+   中间一条细线，碰到、拖动、聚焦时亮起来。各栏的大小和最小值由面板经自定义属性给（IdeaGitPanel.tsx 的 bodyStyle）。 */
+.idea-git-split { flex: none; align-self: stretch; width: 6px; margin-inline: -1px; border-radius: var(--r-4); cursor: col-resize; touch-action: none; outline: none; }
+.idea-git-split::before { content: ""; display: block; width: 2px; height: 100%; margin-inline: auto; border-radius: var(--r-4); background: var(--border); transition: background-color var(--dur-fast) var(--ease); }
+.idea-git-split:hover::before, .idea-git-split.dragging::before, .idea-git-split:focus-visible::before { background: var(--accent-border); }
+.idea-git-split-row { width: auto; height: 6px; margin-inline: 0; margin-block: -2px; cursor: row-resize; }
+.idea-git-split-row::before { width: 100%; height: 2px; margin-inline: 0; margin-block: auto; }
 
 /* 左栏：分支树（branches/BranchesPane.tsx）。 */
-.idea-git-branches { display: flex; flex-direction: column; gap: var(--sp-10); min-height: 0; overflow: auto; }
+.idea-git-branches { flex: 0 1 var(--idea-git-branches); min-width: var(--idea-git-branches-min); display: flex; flex-direction: column; gap: var(--sp-10); min-height: 0; overflow: auto; }
 .idea-git-section { display: flex; flex-direction: column; gap: var(--sp-2); }
 .idea-git-section-title { display: flex; align-items: center; gap: var(--sp-6); margin: 0; padding: var(--sp-2) 0; color: var(--text-2); font-size: var(--fs-11); font-weight: 600; }
 .idea-git-row {
@@ -43,13 +61,19 @@
 .idea-git-folder { width: 100%; border: 0; background: none; text-align: start; cursor: pointer; }
 .idea-git-folder:hover { background: var(--surface-2); }
 .idea-git-row[data-current] .idea-git-label { color: var(--accent); font-weight: 600; }
+/* 提交日志正按这个引用在筛的那一行（双击过它，或者过滤栏里选了它）。 */
+.idea-git-row[data-selected] { background: var(--selection); }
+/* 分支、远程分支、标签：双击不选中文字；能右键的行可以从键盘走到。 */
+.idea-git-leaf { user-select: none; }
+.idea-git-leaf:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .idea-git-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .idea-git-detail { margin-inline-start: var(--sp-6); color: var(--text-3); font-size: var(--fs-11); white-space: nowrap; }
 .idea-git-hint { margin: 0; padding-inline-start: var(--sp-6); color: var(--text-3); font-size: var(--fs-12); }
 
-/* 中栏：提交日志（log/LogPane.tsx）。行高 28px 就是 graphGeometry.ts 的 ROW_HEIGHT。 */
-.idea-git-log { min-height: 0; overflow: auto; outline: none; color: var(--text-1); font-size: var(--fs-12); }
+/* 中栏：提交日志（log/LogPane.tsx）。行高 28px 就是 graphGeometry.ts 的 ROW_HEIGHT；最小宽度由面板给，手柄拖到这里就停。 */
+.idea-git-log { flex: 1 1 0; min-width: var(--idea-git-log-min); min-height: 0; overflow: auto; outline: none; color: var(--text-1); font-size: var(--fs-12); }
 .idea-git-log:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.idea-git-body > .empty { flex: 1 1 0; min-width: var(--idea-git-log-min); min-height: 0; overflow: auto; }
 .idea-git-log-body { position: relative; }
 .idea-git-commit {
   position: absolute;
@@ -84,13 +108,27 @@
 .idea-git-author, .idea-git-date { overflow: hidden; color: var(--text-2); text-overflow: ellipsis; }
 .idea-git-date { text-align: end; }
 .idea-git-log-foot { display: flex; align-items: center; justify-content: center; gap: var(--sp-8); padding: var(--sp-4) 0; color: var(--text-2); font-size: var(--fs-11); }
+.idea-git-log-stalled { display: flex; align-items: center; gap: var(--sp-8); }
 
-/* 右栏：选中提交的详情（details/）。上面是说明，中间是变更文件树，下面是差异。行高 24px、20px 分别写在 ChangesTree.tsx、DiffView.tsx 里。 */
-.idea-git-details { display: grid; grid-template-rows: auto minmax(0, 3fr) minmax(0, 4fr); gap: var(--sp-6); min-height: 0; min-width: 0; font-size: var(--fs-12); }
-.idea-git-details-head { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+/* 右栏：选中提交的详情（details/）。上面是说明，中间是变更文件树，下面是差异；中间那条手柄拖动改列表的高。
+   变更文件树的最小高度写在 DetailsPane.tsx 的内联样式里，手柄从样式里读。行高 24px、20px 分别写在 ChangesTree.tsx、DiffView.tsx 里。 */
+.idea-git-body > .idea-git-details { flex: 0 1 var(--idea-git-details); min-width: var(--idea-git-details-min); }
+.idea-git-details { display: flex; flex-direction: column; gap: var(--sp-6); min-height: 0; min-width: 0; font-size: var(--fs-12); }
+
+/* 面板不够三栏并排的宽度（比如被拖进右侧栏）时改成上下排：分支树、提交日志、详情各占一段，各自滚动，手柄改成横向的。
+   容器查询不加特异度，所以这一段要放在上面各栏的规则后面才盖得住。 */
+@container idea-git (max-width: 719px) {
+  .idea-git-body { flex-direction: column; }
+  .idea-git-body > .idea-git-split { width: auto; height: 6px; margin-inline: 0; margin-block: -1px; cursor: row-resize; }
+  .idea-git-body > .idea-git-split::before { width: 100%; height: 2px; margin-inline: 0; margin-block: auto; }
+  .idea-git-branches { flex-basis: var(--idea-git-stacked-branches); min-height: var(--idea-git-stacked-min); }
+  .idea-git-log, .idea-git-body > .empty { min-height: var(--idea-git-log-stacked-min); }
+  .idea-git-body > .idea-git-details { flex-basis: var(--idea-git-stacked-details); min-height: var(--idea-git-stacked-min); }
+}
+.idea-git-details-head { display: flex; flex: none; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .idea-git-details-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); color: var(--text-2); white-space: nowrap; }
 .idea-git-details-message { margin: 0; max-height: 6.4em; overflow: auto; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-1); }
-.idea-git-changes { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 0; }
+.idea-git-changes { display: flex; flex: 0 1 auto; flex-direction: column; gap: var(--sp-2); min-height: 0; }
 .idea-git-tree { flex: 1 1 auto; min-height: 0; overflow: auto; outline: none; }
 .idea-git-tree-body { position: relative; }
 .idea-git-tree-row {
@@ -134,7 +172,6 @@
 /* 写操作（actions/、changes/）。对话框用的是上游的 modal 那套样式。 */
 .idea-git-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); flex: none; }
 .idea-git-progress { display: flex; align-items: center; gap: var(--sp-8); flex: none; padding: var(--sp-2) var(--sp-8); border-radius: var(--r-6); background: var(--amber-soft); color: var(--text-1); font-size: var(--fs-12); }
-.idea-git-progress .idea-git-toolbar-tools { gap: var(--sp-4); }
 .idea-git-notice { display: flex; align-items: center; gap: var(--sp-8); flex: none; margin: 0; padding: var(--sp-2) var(--sp-8); border-radius: var(--r-6); background: var(--green-soft); color: var(--text-1); font-size: var(--fs-12); }
 .idea-git-notice .btn { margin-inline-start: auto; }
 .idea-git-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -150,6 +187,8 @@
 
 /* 没有选中提交时，右栏是未提交的更改（changes/ChangesPane.tsx）。 */
 .idea-git-uncommitted { display: flex; flex-direction: column; gap: var(--sp-8); min-height: 0; min-width: 0; font-size: var(--fs-12); }
+.idea-git-uncommitted-head { display: flex; flex: none; align-items: center; gap: var(--sp-6); }
+.idea-git-uncommitted-head .select { width: auto; max-width: 100%; }
 .idea-git-change-list { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .idea-git-change-group { display: flex; flex-direction: column; gap: var(--sp-2); padding-bottom: var(--sp-8); }
 .idea-git-change-row { display: flex; align-items: center; gap: var(--sp-4); min-height: 24px; padding-inline-start: var(--sp-6); white-space: nowrap; }
@@ -163,7 +202,7 @@
 .idea-git-change-heading { margin: 0; padding-inline-start: var(--sp-6); color: var(--text-3); font-size: var(--fs-11); font-weight: 600; }
 
 /* 逐行归属（blame/BlameView.tsx）：行高 20px 写在 BlameView.tsx 里。标题和滚动区沿用差异的那套。 */
-.idea-git-file { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.idea-git-file { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; min-width: 0; }
 .idea-git-file-tabs { display: flex; flex: none; align-items: center; gap: var(--sp-2); }
 .idea-git-file-tab { padding: 0 var(--sp-8); border: 0; border-radius: var(--r-6); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-11); line-height: 20px; cursor: pointer; }
 .idea-git-file-tab[aria-selected="true"] { background: var(--surface-2); color: var(--text-1); font-weight: 600; }
@@ -177,49 +216,29 @@
 .idea-git-blame-text:not(button) { cursor: default; }
 .idea-git-blame-line button:hover { background: var(--surface-hover); }
 
-/* 多仓库（adrs/007）：日志视图切换、分支分组、扫描提示、仓库过滤的弹层。 */
-.idea-git-views { display: flex; gap: var(--sp-4); }
+/* 多仓库（adrs/007）：分支分组、扫描提示、仓库过滤的弹层。 */
 .idea-git-pane-head { display: flex; flex: none; align-items: center; gap: var(--sp-6); }
-.idea-git-pane-head .select { max-width: 148px; margin-inline-start: auto; }
+.idea-git-pane-head .select { width: auto; max-width: 148px; margin-inline-start: auto; }
 .idea-git-scan { margin: 0; padding: var(--sp-2) var(--sp-8); border-radius: var(--r-6); background: var(--amber-soft); color: var(--text-1); font-size: var(--fs-12); }
 .idea-git-scan[role="alert"] { background: var(--red-soft); }
 .idea-git-repository-filter > div { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 220px; padding: var(--sp-4) var(--sp-8); }
 
-/* 日志的标题行：仓库、目录（log/LogPane.tsx）。行高 28px，和提交行同高。 */
-.idea-git-group {
-  position: absolute;
-  left: 0;
-  width: 100%;
-  height: 28px;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-6);
-  padding-inline-start: calc(var(--sp-4) + var(--idea-git-depth, 0) * var(--sp-12));
-  padding-inline-end: var(--sp-8);
-  background: var(--surface-2);
-  color: var(--text-2);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.idea-git-group .icon { flex: none; width: 14px; height: 14px; color: var(--text-3); }
-.idea-git-twisty { display: grid; flex: none; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--r-4); background: none; color: var(--text-3); cursor: pointer; }
-.idea-git-twisty:hover { background: var(--surface-hover); }
-/* 加载状态、重试、操作目标靠右排。 */
-.idea-git-group > :is(.btn, .idea-git-detail, .idea-git-target) { margin-inline-start: auto; }
-.idea-git-group > :is(.btn, .idea-git-detail) + :is(.btn, .idea-git-detail, .idea-git-target) { margin-inline-start: var(--sp-6); }
-.idea-git-target { flex: none; max-width: 180px; font-weight: 400; }
-.idea-git-log-stalled { display: flex; align-items: center; gap: var(--sp-8); }
-
-/* 合并视图里的仓库列：88px，和 graphGeometry.ts 的 REPOSITORY_COLUMN 一致。 */
+/* 合并时间线里的仓库列：88px，和 graphGeometry.ts 的 REPOSITORY_COLUMN 一致。 */
 .idea-git-commit[data-repository] { grid-template-columns: calc(var(--idea-git-lanes, 1) * 20px + var(--sp-8)) 62px 88px minmax(80px, 1fr) minmax(72px, 112px) minmax(52px, 64px); }
 .idea-git-repository { overflow: hidden; color: var(--text-2); font-size: var(--fs-11); text-overflow: ellipsis; }
 
-/* 写操作先选仓库（actions/ActionDialog.tsx）；右栏选仓库看未提交的更改、详情头上的仓库（details/）。 */
+/* 写操作先选仓库（actions/ActionDialog.tsx）；一个单元里能写的不止一个 worktree 时，旁边选操作目标（adrs/008）。 */
 .idea-git-dialog-repositories { margin: 0 0 var(--sp-8); padding: var(--sp-4) var(--sp-8); border: 1px solid var(--border-subtle); border-radius: var(--r-6); }
 .idea-git-dialog-repositories legend { padding: 0 var(--sp-4); color: var(--text-2); font-size: var(--fs-12); }
 .idea-git-dialog-repositories .idea-git-check { min-height: 26px; }
+.idea-git-dialog-repository { display: flex; align-items: center; gap: var(--sp-8); }
+.idea-git-dialog-repository > .idea-git-check { flex: 1 1 auto; }
+.idea-git-dialog-repository > .select { flex: none; width: auto; max-width: 60%; }
+/* 选操作目标的下拉前面写明它是干什么的：它和旁边的仓库名都显示目录名，容易看混。 */
+.idea-git-target-label { flex: none; }
+.idea-git-dialog-repository > .idea-git-target-label { margin-inline-start: auto; }
+.idea-git-uncommitted-head > .idea-git-target-label:first-child { margin-inline-start: 0; }
 .idea-git-dialog-reason { margin-inline-start: auto; color: var(--red); font-size: var(--fs-11); }
 .idea-git-dialog-results { margin: 0; padding-inline-start: var(--sp-12); }
-.idea-git-uncommitted-head { flex: none; }
 .idea-git-details-repository { display: flex; align-items: center; gap: var(--sp-6); color: var(--text-2); font-size: var(--fs-11); }
 .idea-git-details-repository .icon { flex: none; width: 14px; height: 14px; color: var(--text-3); }

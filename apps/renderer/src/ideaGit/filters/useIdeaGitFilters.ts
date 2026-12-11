@@ -7,7 +7,7 @@ export const FILTER_DEBOUNCE_MS = 250;
 export interface IdeaGitFilterState {
   /** 过滤栏里正在输入的内容。 */
   readonly values: IdeaGitFilterValues;
-  /** 实际生效的过滤器；五类都空时是 undefined。 */
+  /** 实际生效的过滤器；四类都空时是 undefined。 */
   readonly filters: ReturnType<typeof cleanFilters>;
   readonly active: boolean;
   readonly set: (field: IdeaGitFilterField, value: string) => void;

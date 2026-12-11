@@ -1,12 +1,12 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { ActionRepository, ActionTarget, ActionId } from "./operations";
+import type { ActionId, ActionRepository, ActionTarget, ActionValues } from "./operations";
 
 export interface ActionsApi {
   /**
    * 打开一项操作的对话框；`target` 是它针对的分支、标签或提交，`targets` 是它可能落在的单元（adrs/007：合成的分支节点先选目标仓库）。
-   * 面板把单元换成候选仓库：`root` 取各单元当前的操作目标 worktree。
+   * 面板把单元换成候选仓库。`values` 是输入框里先填好的值，比如从一个分支上推送时它的远程和分支。
    */
-  readonly open: (id: ActionId, target: string, targets: readonly ActionTarget[]) => void;
+  readonly open: (id: ActionId, target: string, targets: readonly ActionTarget[], values?: ActionValues) => void;
   /** 演示模式没有桌面桥，写操作一律不开放。 */
   readonly enabled: boolean;
 }

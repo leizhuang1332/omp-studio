@@ -1,6 +1,6 @@
 /**
  * [fork] IdeaGit 过滤器：在已经读进内存的提交历史上求值，不为过滤器再起 git 进程（adrs/006）。
- * 纯函数：分支、路径两类的结果（哪些提交在范围内）由调用方算好传进来，这里只负责组合五类条件，
+ * 纯函数：分支过滤器的结果（哪些提交在范围内）由调用方算好传进来，这里只负责组合四类条件，
  * 再把留下的提交连成一张图。
  */
 import type { GraphCommitInput } from "./idea-git-graph.js";
@@ -18,10 +18,10 @@ const day = (iso: string): string => iso.slice(0, 10);
 
 /** 有没有哪一类过滤器在起作用。 */
 export function activeFilters(filters: IdeaGitFilters): boolean {
-  return [filters.branch, filters.user, filters.from, filters.to, filters.text, filters.path].some(value => words(value) !== "");
+  return [filters.branch, filters.user, filters.from, filters.to, filters.text].some(value => words(value) !== "");
 }
 
-/** 有没有哪一类过滤器要拿每一个提交的说明、作者、时间来比（分支、路径两类不用）。 */
+/** 有没有哪一类过滤器要拿每一个提交的说明、作者、时间来比（分支那类不用）。 */
 export function comparesMetadata(filters: IdeaGitFilters): boolean {
   return [filters.user, filters.text, filters.from, filters.to].some(value => words(value) !== "");
 }
@@ -40,7 +40,7 @@ export function reachableFrom(tip: string, parentsOf: ReadonlyMap<string, readon
 }
 
 /**
- * 留下同时符合五类条件的提交，再把它们连成一张图，被过滤掉的提交不会把线截断。
+ * 留下同时符合四类条件的提交，再把它们连成一张图，被过滤掉的提交不会把线截断。
  * 一个留下来的提交的父提交，从它原来的父提交往下找：沿第一父提交走，走到留下的提交为止；
  * 路上每个被过滤掉的合并，再从它其余的父提交各走一条线，同样沿第一父提交找到留下的提交为止，这些线自己不再分叉。
  * IDEA 的规则是所有路径都走：八万多个提交的仓库按关键字过滤时，一个提交会连出上千条线，画出来要二十多秒。
@@ -53,8 +53,6 @@ export function filterHistory(
   filters: IdeaGitFilters,
   /** 分支过滤器选中的范围；`undefined` 表示没有这一类。 */
   within: ReadonlySet<string> | undefined,
-  /** 路径过滤器选中的范围；`undefined` 表示没有这一类。 */
-  touching: ReadonlySet<string> | undefined,
 ): readonly GraphCommitInput[] {
   const user = words(filters.user).toLowerCase();
   const keyword = words(filters.text).toLowerCase();
@@ -62,7 +60,6 @@ export function filterHistory(
   const to = words(filters.to);
   const kept = history.filter(commit => {
     if (within !== undefined && !within.has(commit.id)) return false;
-    if (touching !== undefined && !touching.has(commit.id)) return false;
     const info = meta.get(commit.id);
     if (user !== "" && !(info?.author ?? "").toLowerCase().includes(user)) return false;
     if (keyword !== "" && !(info?.subject ?? "").toLowerCase().includes(keyword) && !commit.id.startsWith(keyword)) return false;

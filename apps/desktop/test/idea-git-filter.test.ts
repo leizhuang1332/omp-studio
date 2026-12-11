@@ -31,7 +31,7 @@ const ME = "IdeaGit Test";
 const DOCS = "Docs Bot";
 const day = (number: number): string => `2026-01-0${number}T12:00:00+08:00`;
 
-/** r0 ← r1 ← m ← a，feature 是 r1 ← f1 ← f2，m 合并了 feature。r1 和 a 是 Docs Bot 写的；f1、f2 改的都是 feature.txt。 */
+/** r0 ← r1 ← m ← a，feature 是 r1 ← f1 ← f2，m 合并了 feature。r1 和 a 是 Docs Bot 写的。 */
 async function createRepository(): Promise<Repository> {
   const root = await mkdtemp(join(tmpdir(), "omp-idea-git-filter-"));
   const git = async (...args: string[]) => (await execFileAsync("git", args, { cwd: root })).stdout.trim();
@@ -75,24 +75,22 @@ test("IdeaGit keeps the commits that match every filter and reconnects them to t
   const none = undefined;
 
   // 作者不分大小写，两头的空格不算。a 的父提交变成 r1：中间的合并提交和它带进来的分支都被过滤掉了，线不断。
-  const docs = filterHistory(history, meta, { user: " docs bot " }, none, none);
+  const docs = filterHistory(history, meta, { user: " docs bot " }, none);
   assert.deepEqual(ids(docs), ["a", "r1"]);
   assert.deepEqual(docs[0]?.parents, ["r1"]);
   assert.deepEqual(docs[1]?.parents, []);
   // 分支给出范围，日期在范围里再筛；日期含两头。
   const onFeature = reachableFrom("f2", new Map(history.map(commit => [commit.id, commit.parents] as const)));
   assert.deepEqual([...onFeature].sort(), ["f1", "f2", "r0", "r1"]);
-  assert.deepEqual(ids(filterHistory(history, meta, { from: "2026-01-03", to: "2026-01-03" }, onFeature, none)), ["f1"]);
-  assert.deepEqual(ids(filterHistory(history, meta, { to: "2026-01-02" }, none, none)), ["r1", "r0"]);
+  assert.deepEqual(ids(filterHistory(history, meta, { from: "2026-01-03", to: "2026-01-03" }, onFeature)), ["f1"]);
+  assert.deepEqual(ids(filterHistory(history, meta, { to: "2026-01-02" }, none)), ["r1", "r0"]);
   // 关键字匹配说明，也匹配提交号的开头。
-  assert.deepEqual(ids(filterHistory(history, meta, { text: "SUBJECT 1" }, none, none)), ["m"]);
-  assert.deepEqual(ids(filterHistory(history, meta, { text: "r0" }, none, none)), ["r0"]);
-  // 路径给出范围。
-  assert.deepEqual(ids(filterHistory(history, meta, { path: "feature.txt" }, none, new Set(["f1", "f2"]))), ["f2", "f1"]);
+  assert.deepEqual(ids(filterHistory(history, meta, { text: "SUBJECT 1" }, none)), ["m"]);
+  assert.deepEqual(ids(filterHistory(history, meta, { text: "r0" }, none)), ["r0"]);
   // 没有过滤器时原样返回；一个都不符合时是空的；不存在的分支什么都不留。
-  assert.equal(filterHistory(history, meta, {}, none, none), history);
-  assert.deepEqual(filterHistory(history, meta, { text: "zzz" }, none, none), []);
-  assert.deepEqual(filterHistory(history, meta, { branch: "nope" }, new Set(), none), []);
+  assert.equal(filterHistory(history, meta, {}, none), history);
+  assert.deepEqual(filterHistory(history, meta, { text: "zzz" }, none), []);
+  assert.deepEqual(filterHistory(history, meta, { branch: "nope" }, new Set()), []);
 });
 
 test("IdeaGit reconnects along first parents, forking at the hidden merges on the way, and side lines do not fork again", () => {
@@ -100,7 +98,7 @@ test("IdeaGit reconnects along first parents, forking at the hidden merges on th
   // 主线 k1 ← h2（合并了 b）← m2 ← h1（合并了 a）← m1 ← k0；b 那条线自己也是个合并（b3 合并了 c）。
   const history = [entry("k1", ["h2"]), entry("a1", ["m1"]), entry("c1", ["m1"]), entry("h2", ["m2", "b3"]), entry("m2", ["h1"]), entry("h1", ["m1", "a1"]), entry("b3", ["b1", "c1"]), entry("b1", ["m1"]), entry("m1", ["k0"]), entry("k0", [])];
   const noMeta = new Map<string, { subject: string; author: string; authoredAt: string }>();
-  const shown = filterHistory(history, noMeta, {}, new Set(["k1", "b1", "a1", "c1", "k0"]), undefined);
+  const shown = filterHistory(history, noMeta, {}, new Set(["k1", "b1", "a1", "c1", "k0"]));
   const parentsOf = (id: string): readonly string[] | undefined => shown.find(commit => commit.id === id)?.parents;
   // k1 往下沿第一父提交走到 k0；路上的两个合并各带进来一条线：出发时的 h2 连到 b1，途中的 h1 连到 a1。
   assert.deepEqual(parentsOf("k1"), ["k0", "b1", "a1"]);
@@ -108,10 +106,10 @@ test("IdeaGit reconnects along first parents, forking at the hidden merges on th
   assert.deepEqual(parentsOf("c1"), ["k0"]);
   assert.deepEqual(parentsOf("b1"), ["k0"]);
   // 中间没有被过滤掉的提交时原样返回。
-  assert.equal(filterHistory(history, noMeta, {}, undefined, new Set(history.map(commit => commit.id))), history);
+  assert.equal(filterHistory(history, noMeta, {}, new Set(history.map(commit => commit.id))), history);
 });
 
-test("IdeaGit applies the five filters to the log, combinable, and keeps the lines connected", async (context) => {
+test("IdeaGit applies the four filters to the log, combinable, and keeps the lines connected", async (context) => {
   if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
   const repository = await createRepository();
   const git = new IdeaGitProcess();
@@ -125,7 +123,6 @@ test("IdeaGit applies the five filters to the log, combinable, and keeps the lin
     assert.deepEqual((await shown({})).map(entry => entry[0]), ["a", "Merge branch 'feature'", "f2", "f1", "r1", "r0"]);
     assert.deepEqual(await shown({ user: "docs" }), [["a", "r1"], ["r1"]]);
     assert.deepEqual(await shown({ branch: "feature" }), [["f2", "f1"], ["f1", "r1"], ["r1", "r0"], ["r0"]]);
-    assert.deepEqual(await shown({ path: "feature.txt" }), [["f2", "f1"], ["f1"]]);
     assert.deepEqual(await shown({ from: "2026-01-03", to: "2026-01-03" }), [["f1"]]);
     assert.deepEqual(await shown({ text: "merge" }), [["Merge branch 'feature'"]]);
     // 组合：取交集。
@@ -138,7 +135,7 @@ test("IdeaGit applies the five filters to the log, combinable, and keeps the lin
   }
 });
 
-test("IdeaGit keeps commit metadata and path results in its index, and drops what the history no longer has", async (context) => {
+test("IdeaGit keeps commit metadata in its index and drops what the history no longer has", async (context) => {
   if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
   const repository = await createRepository();
   const git = new IdeaGitProcess();
@@ -159,9 +156,6 @@ test("IdeaGit keeps commit metadata and path results in its index, and drops wha
     // 第一次按关键字过滤才读索引。索引里还没有的，这一次把全部说明读齐。
     await readLog(git, repository.root, 10, { index, filters: { text: "merge" } });
     assert.equal(count("--no-walk=unsorted"), 2);
-    // 路径过滤器的结果问一次 git，也写进索引。
-    await readLog(git, repository.root, 10, { index, filters: { path: "feature.txt" } });
-    assert.equal(count("--"), 1);
     await index.flush();
 
     // 关掉应用再打开：新的实例只认磁盘上的文件。首屏还是不读索引。
@@ -169,26 +163,43 @@ test("IdeaGit keeps commit metadata and path results in its index, and drops wha
     const page = await readLog(git, repository.root, 4, { index: reopened });
     assert.deepEqual(page?.commits.map(commit => commit.subject), ["a", "Merge branch 'feature'", "f2", "f1"]);
     assert.equal(count("--no-walk=unsorted"), 3);
-    // 按关键字过滤时读索引：说明都在，不用再问 git；路径结果也还在。
+    // 按关键字过滤时读索引：说明都在，不用再问 git。
     const byKeyword = await readLog(git, repository.root, 10, { index: reopened, filters: { text: "merge" } });
     assert.deepEqual(byKeyword?.commits.map(commit => commit.subject), ["Merge branch 'feature'"]);
     assert.equal(count("--no-walk=unsorted"), 3);
-    const byPath = await readLog(git, repository.root, 10, { index: reopened, filters: { path: "feature.txt" } });
-    assert.equal(count("--"), 1);
-    assert.deepEqual(byPath?.commits.map(commit => commit.subject), ["f2", "f1"]);
+    // 只按分支过滤不比说明：不读索引，只读显示出来的行。
+    await readLog(git, repository.root, 10, { index: reopened, filters: { branch: "feature" } });
+    assert.equal(count("--no-walk=unsorted"), 4);
 
-    // 最后一个提交被改写：下一次按关键字过滤读索引时，旧的提交号从索引里消失，路径结果清掉，新提交重新读。
+    // 最后一个提交被改写：下一次按关键字过滤读索引时，旧的提交号从索引里消失，新提交重新读。
     await repository.git("commit", "-q", "--amend", "-m", "a rewritten");
     const rewritten = await readLog(git, repository.root, 10, { index: reopened, filters: { text: "rewritten" } });
     await reopened.flush();
     assert.deepEqual(rewritten?.commits.map(commit => commit.subject), ["a rewritten"]);
-    assert.equal(count("--no-walk=unsorted"), 4);
-    const file = JSON.parse(await readFile(join(stateRoot, "idea-git", `${indexKey(`${repository.root}/.git`)}.json`), "utf8")) as { commits: Record<string, { subject: string }>; paths: Record<string, unknown> };
+    assert.equal(count("--no-walk=unsorted"), 5);
+    const file = JSON.parse(await readFile(join(stateRoot, "idea-git", `${indexKey(`${repository.root}/.git`)}.json`), "utf8")) as { commits: Record<string, { subject: string }> };
     assert.equal(file.commits[repository.oids.a ?? ""], undefined);
     assert.equal(file.commits[rewritten?.commits[0]?.oid ?? ""]?.subject, "a rewritten");
-    assert.deepEqual(file.paths, {});
   } finally {
     await repository.cleanup();
+    await rm(stateRoot, { recursive: true, force: true });
+  }
+});
+
+test("IdeaGit reads an index an earlier version wrote, leaving out what it no longer keeps", async () => {
+  const stateRoot = await mkdtemp(join(tmpdir(), "omp-idea-git-index-"));
+  const key = indexKey("/repos/one/.git");
+  try {
+    await mkdir(join(stateRoot, "idea-git"), { recursive: true });
+    // 早先的版本还给路径过滤器存过一份结果。
+    await writeFile(join(stateRoot, "idea-git", `${key}.json`), JSON.stringify({ version: 1, fingerprint: "abc", commits: { a: { subject: "a", author: "", authoredAt: "" } }, paths: { src: ["a"] } }), "utf8");
+    const index = new IdeaGitIndex(stateRoot);
+    assert.deepEqual(index.load(key), { version: 1, fingerprint: "abc", commits: { a: { subject: "a", author: "", authoredAt: "" } } });
+    // 写回去就不带它了。
+    index.save(key, { ...index.load(key), fingerprint: "def" });
+    await index.flush();
+    assert.deepEqual(JSON.parse(await readFile(join(stateRoot, "idea-git", `${key}.json`), "utf8")), { version: 1, fingerprint: "def", commits: { a: { subject: "a", author: "", authoredAt: "" } } });
+  } finally {
     await rm(stateRoot, { recursive: true, force: true });
   }
 });
@@ -196,10 +207,7 @@ test("IdeaGit keeps commit metadata and path results in its index, and drops wha
 test("IdeaGit index keys do not depend on case or slash direction, and pruning keeps only live commits", () => {
   assert.equal(indexKey("C:\\Repos\\App\\.git"), indexKey("c:/repos/app/.git/"));
   const b = { subject: "b", author: "", authoredAt: "" };
-  const pruned = pruneIndex({ version: 1, fingerprint: "old", commits: { a: { subject: "a", author: "", authoredAt: "" }, b }, paths: { src: ["a"] } }, new Set(["b"]), "new");
-  assert.deepEqual(pruned, { version: 1, fingerprint: "new", commits: { b }, paths: {} });
-  // 指纹没变时路径结果保留。
-  assert.deepEqual(pruneIndex({ version: 1, fingerprint: "same", commits: {}, paths: { src: ["b"] } }, new Set(["b"]), "same").paths, { src: ["b"] });
+  assert.deepEqual(pruneIndex({ version: 1, fingerprint: "old", commits: { a: { subject: "a", author: "", authoredAt: "" }, b } }, new Set(["b"])), { version: 1, fingerprint: "old", commits: { b } });
 });
 
 test("IdeaGit keeps only a few parsed indexes in memory and reads an evicted one back from disk", async () => {
@@ -207,7 +215,7 @@ test("IdeaGit keeps only a few parsed indexes in memory and reads an evicted one
   const index = new IdeaGitIndex(stateRoot);
   try {
     const key = indexKey("/repos/one/.git");
-    const file = (fingerprint: string) => ({ version: 1 as const, fingerprint, commits: {}, paths: {} });
+    const file = (fingerprint: string) => ({ version: 1 as const, fingerprint, commits: {} });
     index.save(key, file("first"));
     await index.flush();
     // 磁盘上的内容换了：内存里那一份还是读进来时的。
@@ -231,10 +239,10 @@ test("IdeaGit treats a missing or broken index file as empty", async (context) =
   try {
     const key = indexKey(`${repository.root}/.git`);
     const index = new IdeaGitIndex(stateRoot);
-    assert.deepEqual(index.load(key), { version: 1, fingerprint: "", commits: {}, paths: {} });
+    assert.deepEqual(index.load(key), { version: 1, fingerprint: "", commits: {} });
     await mkdir(join(stateRoot, "idea-git"), { recursive: true });
     await writeFile(join(stateRoot, "idea-git", `${key}.json`), "{not json", "utf8");
-    assert.deepEqual(new IdeaGitIndex(stateRoot).load(key), { version: 1, fingerprint: "", commits: {}, paths: {} });
+    assert.deepEqual(new IdeaGitIndex(stateRoot).load(key), { version: 1, fingerprint: "", commits: {} });
     // 坏文件不影响读取；索引是第一次用过滤器时才读的，那一次写入把它覆盖成好的。
     assert.ok(await readLog(git, repository.root, 2, { index, filters: { text: "a" } }));
     await index.flush();

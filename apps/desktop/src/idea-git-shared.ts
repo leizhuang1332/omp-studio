@@ -147,17 +147,16 @@ export interface IdeaGitGraphRow {
 }
 
 /**
- * 一段日志。合并视图里是合并时间线的一个窗口；分段视图里是某个单元自己那段的一个窗口。
- * 翻页只传窗口（adrs/007）：`commits[k]` 是这一段的第 `offset + k` 行，连线在 `rows[k]`。
+ * 合并时间线的一段。翻页只传窗口（adrs/007）：`commits[k]` 是时间线的第 `offset + k` 行，连线在 `rows[k]`。
  */
 export interface IdeaGitLogPage {
-  /** 这一页从这一段的第几行开始。 */
+  /** 这一页从时间线的第几行开始。 */
   readonly offset: number;
   readonly commits: readonly IdeaGitCommit[];
   readonly rows: readonly IdeaGitGraphRow[];
   /** 这一页所有行里最大的位置数。 */
   readonly width: number;
-  /** 这一段还有更早的提交没取。 */
+  /** 时间线还有更早的提交没取。 */
   readonly hasMore: boolean;
 }
 
@@ -167,39 +166,29 @@ export interface IdeaGitRepositorySummary {
   readonly path: string;
 }
 
-export interface IdeaGitLogSection {
-  /** 分段视图里这一段属于哪个单元；合并视图里没有。 */
-  readonly unit: string | undefined;
-  readonly page: IdeaGitLogPage;
-}
-
 export interface IdeaGitLogResult {
   /**
    * 请求里的仓库，按请求里的顺序；没读出来的单元（列在 `stale` 里的）也占一个位置，只有键、名字和路径。
    * `IdeaGitCommit.repository` 是它在里的下标。
    */
   readonly repositories: readonly IdeaGitRepositorySummary[];
-  /** 合并视图只有一个；分段视图每个要了行的单元一个。 */
-  readonly sections: readonly IdeaGitLogSection[];
+  /** 合并时间线里要的那个窗口。 */
+  readonly page: IdeaGitLogPage;
   /** 读的过程中指纹变了的单元，或者已经读不出来的单元。调用方重读它们的引用再来。 */
   readonly stale: readonly string[];
 }
 
-/** `merged`：各单元的提交交错成一条时间线。`sections`：每个单元自成一段。 */
-export type IdeaGitLogView = "merged" | "sections";
-
+/** 要合并时间线的哪一段：各单元的提交交错成的一条时间线，不分段。 */
 export interface IdeaGitLogWindow {
-  /** 分段视图里要哪个单元的那一段；合并视图不用。 */
-  readonly unit: string | undefined;
-  /** 从这一段的第几行开始。 */
+  /** 从时间线的第几行开始。 */
   readonly offset: number;
-  /** 最多取多少行；这一页太重时引擎可以少给几行，`hasMore` 说明这一段还有。 */
+  /** 最多取多少行；这一页太重时引擎可以少给几行，`hasMore` 说明还有更早的。 */
   readonly count: number;
 }
 
 /**
- * 五类过滤器，每一类都可以留空；留空的那一类不过滤。
- * 分支按名字在每个单元里各自求值；路径是相对工作区根目录的，引擎把它换成每个单元自己的相对路径。
+ * 四类过滤器，每一类都可以留空；留空的那一类不过滤。
+ * 分支按名字在每个单元里各自求值。
  */
 export interface IdeaGitFilters {
   /** 只看这个引用能到达的提交：分支或标签的名字，例如 main、origin/main、v1.0。 */
@@ -212,8 +201,6 @@ export interface IdeaGitFilters {
   readonly to?: string | undefined;
   /** 提交说明或提交号包含这段文字，不分大小写。 */
   readonly text?: string | undefined;
-  /** 改过这个路径或它下面的文件的提交。相对工作区根目录；落在哪个单元里，就按那个单元的相对路径去查。 */
-  readonly path?: string | undefined;
 }
 
 /** 变更文件的状态，对应 `git diff-tree --name-status` 的首字母。 */
@@ -288,19 +275,17 @@ export type IdeaGitRequest =
    */
   | { readonly kind: "repositories"; readonly requestId: string; readonly workspaceRoot: string }
   /**
-   * 取日志的若干个窗口。合并视图只有一个窗口（不带 `unit`）；分段视图每个要了行的单元一个窗口。
-   * `fingerprints` 是调用方手里每个单元的指纹（`IdeaGitRepositoryUnit.refs.fingerprint`）：和引擎上次见到的一样，
+   * 取合并时间线的一个窗口。`fingerprints` 是调用方手里每个单元的指纹（`IdeaGitRepositoryUnit.refs.fingerprint`）：和引擎上次见到的一样，
    * 引擎就不用再读分支和提交号；不一样或者读不出来，单元会出现在应答的 `stale` 里。
    */
   | {
       readonly kind: "log";
       readonly requestId: string;
       readonly workspaceRoot: string;
-      readonly view: IdeaGitLogView;
-      /** 参与的单元。合并视图按这个顺序拼接；`repositories` 也按这个顺序。 */
+      /** 参与的单元。合并时间线按这个顺序拼接；`repositories` 也按这个顺序。 */
       readonly units: readonly IdeaGitUnitRef[];
       readonly fingerprints: Readonly<Record<string, string>>;
-      readonly windows: readonly IdeaGitLogWindow[];
+      readonly window: IdeaGitLogWindow;
       readonly filters?: IdeaGitFilters | undefined;
     }
   /** 盯住这些单元的 `.git`；变了经 `changed` 通道通知。给空数组就全部松开。 */
