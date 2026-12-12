@@ -69,15 +69,13 @@ const branchRow = (name: string) => screen.getByText(name, { selector: ".idea-gi
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it("offers the action menus, runs an operation end to end, then redoes the discovery and rereads the working tree", async () => {
+it("runs an operation from a branch row's menu end to end, then redoes the discovery and rereads the working tree", async () => {
   sizedViewport();
   const request = stubBridge();
   const read = vi.fn(async (_name: string, _input: { readonly repositoryPath?: string | undefined }) => workTree([modified, untracked]));
   const setup = gitClientFixture(ok, read);
   render(zh(panel(setup.client)));
 
-  const toolbar = await screen.findByRole("toolbar", { name: "Git 操作" });
-  expect(within(toolbar).getAllByRole("button").map(button => button.textContent)).toEqual(["分支", "标签", "远程", "贮藏"]);
   // 没有选中提交时，右栏是未提交的更改，内容来自上游的仓库读模型，读的是当前仓库的操作目标。
   await waitFor(() => expect(groups()).toEqual(["未暂存", "未跟踪"]));
   expect(read).toHaveBeenCalledTimes(1);
@@ -86,8 +84,35 @@ it("offers the action menus, runs an operation end to end, then redoes the disco
   // 发现之后让引擎盯住这个单元。
   expect(request.mock.calls.some(call => call[0].kind === "watch")).toBe(true);
 
-  fireEvent.click(within(toolbar).getByRole("button", { name: "贮藏" }));
-  expect(menuItems()).toEqual(["贮藏更改", "应用最近一条贮藏", "丢弃最近一条贮藏"]);
+  fireEvent.contextMenu(await screen.findByText("mermaid-theme", { selector: ".idea-git-label" }).then(element => element.closest<HTMLElement>(".idea-git-row")!));
+  fireEvent.click(screen.getByRole("menuitem", { name: "删除分支" }));
+  const dialog = await screen.findByRole("dialog");
+  // 对话框打开后：这个单元里能写的另一个 worktree 也读出来，对话框里可以换操作目标（adrs/008）。
+  await waitFor(() => expect(read.mock.calls.map(call => call[1])).toEqual([
+    { workspaceId, repositoryPath: unit.root }, { workspaceId, repositoryPath: "/preview/omp-studio-ui" },
+  ]));
+  fireEvent.click(within(dialog).getByRole("combobox", { name: "操作目标" }));
+  fireEvent.click(screen.getByRole("option", { name: "omp-studio-ui" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "我知道这个操作会丢东西，继续" }));
+  fireEvent.click(confirmIn(dialog, "删除分支"));
+  await waitFor(() => expect(setup.commands).toEqual([{ workspaceId, repositoryPath: "/preview/omp-studio-ui", operation: { kind: "branch.delete", name: "fix/mermaid-theme", force: false, expectedRevision: "rev1" } }]));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByText("完成：删除分支")).toBeDefined();
+  // 成功之后重做一次发现；对话框关了，工作区只重读当前仓库的操作目标。
+  await waitFor(() => expect(discoveries(request)).toBe(2));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  expect(read.mock.calls.at(-1)?.[1]).toEqual({ workspaceId, repositoryPath: unit.root });
+}, 10_000);
+
+it("stashes from the Local branches title, then redoes the discovery and rereads the working tree", async () => {
+  sizedViewport();
+  const request = stubBridge();
+  const read = vi.fn(async (_name: string, _input: { readonly repositoryPath?: string | undefined }) => workTree([modified, untracked]));
+  const setup = gitClientFixture(ok, read);
+  render(zh(panel(setup.client)));
+  await waitFor(() => expect(groups()).toEqual(["未暂存", "未跟踪"]));
+  fireEvent.contextMenu(document.querySelector<HTMLElement>(".idea-git-section-title")!);
+  expect(menuItems()).toEqual(["新建分支", "贮藏更改", "应用最近一条贮藏", "丢弃最近一条贮藏"]);
   fireEvent.click(screen.getByRole("menuitem", { name: "贮藏更改" }));
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain("贮藏更改");
@@ -106,29 +131,45 @@ it("offers the action menus, runs an operation end to end, then redoes the disco
   expect(read.mock.calls.at(-1)?.[1]).toEqual({ workspaceId, repositoryPath: unit.root });
 }, 10_000);
 
-it("has no title row: the action menus, Details and Refresh share the first row", async () => {
+it("has no head row: Refresh sits at the end of the filter row, and the details pane cannot be closed", async () => {
   sizedViewport();
   const request = stubBridge();
   render(zh(panel(gitClientFixture(ok, async () => workTree([modified])).client)));
-  await screen.findByRole("toolbar", { name: "Git 操作" });
-  expect(document.querySelector(".idea-git-head")?.textContent).toBe("分支标签远程贮藏详情刷新");
+  await waitFor(() => expect(logRows().length).toBeGreaterThan(0));
+  expect(document.querySelector(".idea-git-head")).toBeNull();
   expect(screen.queryByText("IdeaGit")).toBeNull();
-
-  // 「详情」收起右栏，提交日志跟着占满；再点一次恢复。
-  const details = screen.getByRole("button", { name: "详情" });
-  expect(details.getAttribute("aria-pressed")).toBe("true");
-  fireEvent.click(details);
-  expect(document.querySelector(".idea-git-details")).toBeNull();
-  expect(screen.getAllByRole("separator")).toHaveLength(1);
-  fireEvent.click(details);
+  // 针对分支、标签、远程、贮藏的四个菜单和「详情」开关都没有了。
+  expect(screen.queryByRole("toolbar", { name: "Git 操作" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "详情" })).toBeNull();
+  // 「刷新」在过滤栏的行尾。
+  const refreshButton = screen.getByRole("button", { name: "刷新" });
+  expect(refreshButton.closest(".idea-git-filter-tools")).not.toBeNull();
+  expect(refreshButton.closest(".idea-git-filters")).not.toBeNull();
+  // 右栏一直在：没有选中提交时是未提交的更改，两根手柄都在。
   expect(document.querySelector(".idea-git-details")).not.toBeNull();
   expect(screen.getAllByRole("separator")).toHaveLength(2);
 
   // 「刷新」重做发现、重读提交日志。
   const logs = request.mock.calls.filter(call => call[0].kind === "log").length;
-  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+  fireEvent.click(refreshButton);
   await waitFor(() => expect(discoveries(request)).toBe(2));
   await waitFor(() => expect(request.mock.calls.filter(call => call[0].kind === "log").length).toBeGreaterThan(logs));
+}, 10_000);
+
+it("keeps Refresh on its own row when the discovery failed, so it can be retried", async () => {
+  sizedViewport();
+  const request = stubBridge();
+  request.mockImplementationOnce(() => Promise.reject<never>(new Error("git not found")));
+  render(zh(panel(gitClientFixture(ok).client)));
+  await screen.findByText(/git not found/u);
+  // 没有仓库可列：过滤栏里只有行尾的「刷新」，发现失败了还能重试。
+  const refreshButton = screen.getByRole("button", { name: "刷新" });
+  expect((refreshButton as HTMLButtonElement).disabled).toBe(false);
+  expect(refreshButton.closest(".idea-git-filters")).not.toBeNull();
+  expect(discoveries(request)).toBe(1);
+  fireEvent.click(refreshButton);
+  await waitFor(() => expect(discoveries(request)).toBe(2));
+  await waitFor(() => expect(screen.queryByText(/git not found/u)).toBeNull());
 }, 10_000);
 
 it("pushes the branch that was right-clicked to its remote, on the worktree chosen in the dialog", async () => {
@@ -202,7 +243,7 @@ it("follows upstream's repository-changed event and offers to continue or abort 
   const read = vi.fn(async () => workTree([], rebasing ? "rebase" : undefined));
   const setup = gitClientFixture(ok, read);
   render(zh(panel(setup.client)));
-  await screen.findByRole("toolbar", { name: "Git 操作" });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
   expect(screen.queryByText("有一个变基还没有做完")).toBeNull();
 
   rebasing = true;
@@ -249,7 +290,6 @@ it("resizes the panes from the handles between them, and remembers the sizes", a
   // 上次拖成的大小记在本机，这次打开还是这样。
   localStorage.setItem("omp.ideaGit.layout", JSON.stringify({ branches: 300, details: 500, stackedBranches: 120, stackedDetails: 260, changes: 160 }));
   render(zh(panel(gitClientFixture(ok, async () => workTree([modified])).client)));
-  await screen.findByRole("toolbar", { name: "Git 操作" });
   await waitFor(() => expect(logRows()).toHaveLength(11));
   const body = document.querySelector<HTMLElement>(".idea-git-body")!;
   expect(body.style.getPropertyValue("--idea-git-branches")).toBe("300px");
@@ -284,12 +324,12 @@ it("resizes the panes from the handles between them, and remembers the sizes", a
   expect(JSON.parse(localStorage.getItem("omp.ideaGit.layout") ?? "{}")).toMatchObject({ changes: 220 });
 }, 10_000);
 
-it("hides the action menus and draws the buttons disabled in preview, with all three demo repositories", async () => {
+it("marks the filter row as a demo and draws the buttons disabled in preview, with all three demo repositories", async () => {
   sizedViewport();
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
   render(previewPanel(gitClientFixture(ok).client));
   await screen.findByText("演示");
-  expect(screen.queryByRole("toolbar", { name: "Git 操作" })).toBeNull();
+  expect(screen.getByText("演示").closest(".idea-git-filters")).not.toBeNull();
   // 右栏默认是当前仓库（根仓库）的未提交更改。
   await waitFor(() => expect(groups()).toEqual(["已暂存", "未暂存", "未跟踪"]));
   await waitFor(() => expect(logRows()).toHaveLength(19));

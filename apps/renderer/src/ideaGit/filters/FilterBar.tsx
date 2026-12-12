@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { IdeaGitRepositoryUnit } from "../../../../desktop/src/idea-git-shared";
 import { AppSelect } from "../../AppSelect";
 import { Popover } from "../../fileBrowser/FileBrowserChrome";
@@ -22,6 +22,8 @@ interface FilterBarProps {
   readonly onSet: (field: IdeaGitFilterField, value: string) => void;
   readonly onExclude: (key: string, excluded: boolean) => void;
   readonly onClear: () => void;
+  /** 行尾的内容：「刷新」，演示模式下前面还有演示标记。 */
+  readonly tools?: ReactNode;
 }
 
 /** 上下方向键在仓库之间移动焦点（弹层自己只认菜单项）。 */
@@ -41,7 +43,7 @@ const labelOf = (field: IdeaGitFilterField): string => `forkExt.ideaGit.filter${
  * [fork] 过滤栏：仓库、分支、用户、日期、关键字，可以组合。输入停下来之后才交给引擎。
  * 仓库过滤只对日志和分支面板生效：参与的单元就是勾中的那些。
  */
-export function FilterBar({ discovered, names, excluded, units, values, active, count, hasMore, onSet, onExclude, onClear }: FilterBarProps) {
+export function FilterBar({ discovered, names, excluded, units, values, active, count, hasMore, onSet, onExclude, onClear, tools }: FilterBarProps) {
   const { t } = useI18n();
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
@@ -103,6 +105,7 @@ export function FilterBar({ discovered, names, excluded, units, values, active, 
       {active ? <button type="button" className="btn small outline" onClick={onClear}>{t("forkExt.ideaGit.filterClear")}</button> : null}
       {units.some(unit => unit.refs.shallow) ? <span className="idea-git-shallow" role="status">{t("forkExt.ideaGit.shallowClone")}</span> : null}
       {count === undefined ? null : <span className="idea-git-filter-count">{t("forkExt.ideaGit.matchCount", { count: hasMore ? `${count}+` : String(count) })}</span>}
+      {tools}
     </div>
   );
 }

@@ -13,6 +13,8 @@ const unit = unitOf({ key: "app", root: "C:/repos/app", head: "main", local: ["m
 const grouping = { grouping: "none" as const, onGrouping: () => undefined };
 /** 每一行上的提示：双击看提交，右键看操作。 */
 const HINT = "双击：提交日志里只看这个引用能到达的提交；右键：针对它的操作";
+/** 分组标题上的提示：右键是不针对某个具体分支的操作。 */
+const TITLE_HINT = "右键：不针对某个具体分支的操作";
 
 const zh = (pane: ReactNode) => <I18nProvider forcedLanguage="zh">{pane}</I18nProvider>;
 const item = (name: string) => screen.getByRole("menuitem", { name }) as HTMLButtonElement;
@@ -20,6 +22,8 @@ const menu = () => (screen.getAllByRole("menuitem") as HTMLButtonElement[]).map(
 /** 某一组里的一个分支、远程分支或标签：从它的名字找到它所在的行。 */
 const row = (section: HTMLElement, name: string) => within(section).getByText(name).closest<HTMLElement>(".idea-git-row")!;
 const sections = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>(".idea-git-section")] as [HTMLElement, HTMLElement, HTMLElement];
+/** 某一组的标题。 */
+const title = (section: HTMLElement) => section.querySelector<HTMLElement>(".idea-git-section-title")!;
 
 /** 画出左栏；给了 `api` 就能做写操作（右键有菜单）。`show` 换一个「日志正按谁在筛」。 */
 function view(units: readonly IdeaGitRepositoryUnit[], api?: ActionsApi, shown = "") {
@@ -152,6 +156,73 @@ it("opens the menu from the keyboard, gives the focus back, and shows the log wi
   expect(onShow).toHaveBeenCalledWith("feat/zoom");
 });
 
+it("offers the actions that are not tied to one ref on the group titles, and the ones for one remote on its row", () => {
+  const open = vi.fn();
+  const { container } = view([unit], writable(open));
+  const [local, remote, tags] = sections(container);
+  expect(title(local).title).toBe(TITLE_HINT);
+  expect(title(local).tabIndex).toBe(0);
+  // 键盘：菜单键打开，菜单贴着标题；关掉之后焦点回到它。
+  title(local).focus();
+  fireEvent.keyDown(title(local), { key: "ContextMenu" });
+  expect(screen.getByRole("menu")).toBeDefined();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(document.activeElement).toBe(title(local));
+
+  // 本地分支：新建分支，和贮藏的三项。候选是参与的单元，当前仓库标出来。
+  expect(fireEvent.contextMenu(title(local))).toBe(false);
+  expect(menu()).toBe("新建分支|贮藏更改|应用最近一条贮藏|丢弃最近一条贮藏");
+  fireEvent.click(item("贮藏更改"));
+  expect(open).toHaveBeenLastCalledWith("stashPush", "", [{ unit: "app", current: true }]);
+  // 远程分支：抓取、拉取、添加远程。
+  fireEvent.contextMenu(title(remote));
+  expect(menu()).toBe("抓取|拉取|添加远程");
+  fireEvent.click(item("拉取"));
+  expect(open).toHaveBeenLastCalledWith("pull", "", [{ unit: "app", current: true }]);
+  // 标签：新建标签。
+  fireEvent.contextMenu(title(tags));
+  expect(menu()).toBe("新建标签");
+  fireEvent.click(item("新建标签"));
+  expect(open).toHaveBeenLastCalledWith("tagCreate", "", [{ unit: "app", current: true }]);
+  // 某个远程那一行：抓取它（对话框里远程已经填好）、改它的地址、删掉它。
+  fireEvent.contextMenu(row(remote, "origin"));
+  expect(menu()).toBe("抓取 origin|修改远程地址|删除远程");
+  fireEvent.click(item("抓取 origin"));
+  expect(open).toHaveBeenLastCalledWith("fetch", "origin", [{ unit: "app", current: true }], { remote: "origin" });
+  fireEvent.contextMenu(row(remote, "origin"));
+  fireEvent.click(item("删除远程"));
+  expect(open).toHaveBeenLastCalledWith("remoteRemove", "origin", [{ unit: "app", current: true }]);
+  expect(open).toHaveBeenCalledTimes(5);
+});
+
+it("lists every participating repository for the actions on a title, and only the ones that have the remote on its row", () => {
+  const open = vi.fn();
+  const a = unitOf({ key: "a", root: "C:/ws/a", local: ["main"], remote: ["origin/main"] });
+  const b = unitOf({ key: "b", root: "C:/ws/b", local: ["main"], remote: ["upstream/main"] });
+  const first = view([a, b], writable(open));
+  const [, remote] = sections(first.container);
+  fireEvent.contextMenu(title(first.container.querySelector<HTMLElement>(".idea-git-section")!));
+  fireEvent.click(item("贮藏更改"));
+  // 标题上的操作落在所有参与的仓库上，当前仓库默认勾上。
+  expect(open).toHaveBeenLastCalledWith("stashPush", "", [{ unit: "a", current: true }, { unit: "b", current: false }]);
+  // 远程那一行上的操作只列有这个远程的仓库。
+  fireEvent.contextMenu(row(remote, "upstream"));
+  fireEvent.click(item("抓取 upstream"));
+  expect(open).toHaveBeenLastCalledWith("fetch", "upstream", [{ unit: "b", current: false }], { remote: "upstream" });
+  first.unmount();
+
+  // 一个远程都没有的仓库：「远程分支」这一组还在，从它的标题上加远程。
+  const bare = unitOf({ key: "bare", root: "C:/repos/bare", local: ["main"] });
+  const second = view([bare], writable(open));
+  const [, bareRemote] = sections(second.container);
+  expect(within(bareRemote).getByText("还没有远程")).toBeDefined();
+  fireEvent.contextMenu(title(bareRemote));
+  expect(menu()).toBe("抓取|拉取|添加远程");
+  fireEvent.click(item("添加远程"));
+  expect(open).toHaveBeenLastCalledWith("remoteAdd", "", [{ unit: "bare", current: true }]);
+});
+
 it("hands a branch that exists in several repositories to the action with all of them, and offers the grouping only then", () => {
   const open = vi.fn();
   const a = unitOf({ key: "a", root: "C:/ws/a", local: ["main"] });
@@ -176,6 +247,10 @@ it("keeps branches and tags as plain rows when actions are not available, and st
     // 只有折叠文件夹的按钮，没有针对分支的按钮；行也不能聚焦。只有一个仓库时没有分组的选择。
     expect([...container.querySelectorAll("button")].every(button => button.hasAttribute("aria-expanded"))).toBe(true);
     expect([...container.querySelectorAll<HTMLElement>(".idea-git-row:not(button)")].every(leaf => leaf.tabIndex === -1)).toBe(true);
+    // 分组的标题也只是标题：不能聚焦，右键没有菜单。
+    expect([...container.querySelectorAll<HTMLElement>(".idea-git-section-title")].every(heading => heading.tabIndex === -1)).toBe(true);
+    fireEvent.contextMenu(title(local));
+    expect(screen.queryByRole("menu")).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
     fireEvent.contextMenu(row(local, "main"));
     fireEvent.click(row(local, "main"));

@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { WorkspaceId } from "@omp-studio/client-contract";
 
-import type { MenuEntry } from "../fileBrowser/FileBrowserChrome";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import type { ClientStateSource } from "../workbench/types";
 import { ActionDialog } from "./actions/ActionDialog";
-import { ActionMenu } from "./actions/ActionMenu";
 import { ActionsProvider, type ActionsApi } from "./actions/ActionsContext";
-import { actionContext, ACTIONS, type ActionContext, type ActionId, type ActionRepository, type ActionTarget, type ActionValues } from "./actions/operations";
+import { actionContext, type ActionContext, type ActionId, type ActionRepository, type ActionTarget, type ActionValues } from "./actions/operations";
 import { useGitAction } from "./actions/useGitAction";
 import { BranchesPane } from "./branches/BranchesPane";
 import type { BranchGrouping } from "./branches/branchTree";
@@ -50,14 +48,6 @@ interface WorkspaceView {
   readonly targets: ReadonlyMap<string, string>;
 }
 
-/** 头一行左边的操作菜单：不针对某个具体分支的操作。针对某个分支、标签、提交的操作在它们各自的行上。 */
-const TOOLBAR_MENUS: readonly (readonly [menu: string, actions: readonly ActionId[]])[] = [
-  ["branch", ["branchCreate"]],
-  ["tag", ["tagCreate"]],
-  ["remote", ["fetch", "pull", "push", "remoteAdd", "remoteSetUrl", "remoteRemove"]],
-  ["stash", ["stashPush", "stashApply", "stashDrop"]],
-];
-
 const PROGRESS_LABEL: Record<NonNullable<ActionContext["inProgress"]>, string> = { merge: "inProgressMerge", rebase: "inProgressRebase", "cherry-pick": "inProgressCherry", revert: "inProgressRevert" };
 
 const NOTHING: ReadonlySet<string> = new Set();
@@ -66,8 +56,8 @@ const NO_TARGETS: ReadonlyMap<string, string> = new Map();
 const freshView = (root: string | undefined): WorkspaceView => ({ root, selection: undefined, excluded: NOTHING, changesUnit: undefined, targets: NO_TARGETS });
 
 /**
- * [fork] IdeaGit 面板：头一行（操作菜单、「详情」「刷新」）和过滤栏，下面左边分支树、中间提交日志、右边选中提交的详情（可以收起来给日志让地方）。
- * 栏和栏之间能拖动，拖过的大小记在本机。没有标题行。
+ * [fork] IdeaGit 面板：最上面是过滤栏（行尾是「刷新」），下面左边分支树、中间提交日志、右边选中提交的详情（没有选中时是未提交的更改）。
+ * 没有头一行，也没有标题行：针对分支、标签、提交的操作在它们各自的行上。栏和栏之间能拖动，拖过的大小记在本机。
  * 一个工作区是若干个日志单元（adrs/007）：三个栏都认单元，提交日志是它们交错成的一条时间线；
  * 写操作全部交给上游的写入口（actions/gitExecute.ts），先选目标仓库，成功后分支树、工作区、提交日志一起刷新。
  */
@@ -80,7 +70,6 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
   const repositories = useIdeaGitRepositories(client, workspaceId, repositoryRoot, visible, changed);
   const action = useGitAction(client, workspaceId);
   const filter = useIdeaGitFilters();
-  const [detailsOpen, setDetailsOpen] = useState(true);
   // 分支怎么分组、各栏拖成多宽是使用者的偏好，换工作区也留着。
   const [branchGrouping, setBranchGrouping] = useState<BranchGrouping>("none");
   const [layout, setLayout] = useState<IdeaGitLayout>(readIdeaGitLayout);
@@ -133,10 +122,6 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
     }), values);
   }, [openAction, byKey, names]);
   const api = useMemo<ActionsApi>(() => ({ open, enabled: !preview }), [open, preview]);
-  // 头一行的菜单里不针对具体分支的操作，候选是所有参与的单元，默认勾当前仓库。
-  const toolbarTargets = useMemo(() => participating.map(unit => ({ unit: unit.key, current: unit.key === current?.key })), [participating, current]);
-  const entriesOf = (ids: readonly ActionId[]): readonly MenuEntry[] => ids.map(id => ({ label: t(`forkExt.ideaGit.actions.${id}`), danger: ACTIONS[id].danger, run: () => open(id, "", toolbarTargets) }));
-
   // 对话框打开时给所有候选仓库读上游的读模型：版本号和进行中的操作从它来；它里面能写的不止一个 worktree 时（adrs/008）
   // 每个都读，对话框里可以换操作目标。右栏看未提交更改的那个 worktree 也一样。
   const repositoryPaths = useMemo(() => [...new Set([
@@ -191,26 +176,18 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
     "--idea-git-stacked-details": `${layout.stackedDetails}px`,
     "--idea-git-stacked-min": `${STACKED_MIN}px`,
   } as CSSProperties;
+  // 过滤栏的末尾：演示标记（演示模式下）和「刷新」。没有仓库可列时这一段自己占一行，发现失败了还能重试。
+  const tools = (
+    <span className="idea-git-filter-tools">
+      {preview && marks ? <span className="idea-git-demo">{t("common.demo")}</span> : null}
+      <button type="button" className="btn small ghost" onClick={refresh} disabled={repositories.state === "loading" || repositories.state === "unavailable"}>
+        {t("forkExt.ideaGit.refresh")}
+      </button>
+    </span>
+  );
   return (
     <ActionsProvider api={api}>
       <div className="idea-git">
-        <div className="idea-git-head">
-          {preview
-            ? (marks ? <span className="idea-git-demo">{t("common.demo")}</span> : null)
-            : (
-              <div className="idea-git-actions" role="toolbar" aria-label={t("forkExt.ideaGit.actionsTitle")}>
-                {TOOLBAR_MENUS.map(([name, ids]) => <ActionMenu key={name} label={t(`forkExt.ideaGit.menu.${name}`)} entries={entriesOf(ids)} />)}
-              </div>
-            )}
-          <span className="idea-git-head-tools">
-            <button type="button" className="btn small ghost" aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}>
-              {t("forkExt.ideaGit.details")}
-            </button>
-            <button type="button" className="btn small ghost" onClick={refresh} disabled={repositories.state === "loading" || repositories.state === "unavailable"}>
-              {t("forkExt.ideaGit.refresh")}
-            </button>
-          </span>
-        </div>
         {units.length > 0 ? (
           <>
             <FilterBar
@@ -225,6 +202,7 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
               onSet={filter.set}
               onExclude={(key, excluded) => update({ excluded: excluded ? new Set(ui.excluded).add(key) : new Set([...ui.excluded].filter(value => value !== key)) })}
               onClear={() => { filter.clear(); update({ excluded: NOTHING }); }}
+              tools={tools}
             />
             {/* 发现没有找全时说一声。 */}
             {repositories.truncated ? <p className="idea-git-scan" role="status">{t("forkExt.ideaGit.scanTruncated")}</p> : null}
@@ -234,7 +212,7 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
               <div className="idea-git-progress" role="status">
                 <span>{t(`forkExt.ideaGit.${PROGRESS_LABEL[progress]}`)}</span>
                 {preview || changesUnit === undefined ? null : (
-                  <span className="idea-git-head-tools">
+                  <span className="idea-git-progress-tools">
                     <button type="button" className="btn small outline" onClick={() => open("continueOp", "", [{ unit: changesUnit.key }])}>{t("forkExt.ideaGit.actions.continueOp")}</button>
                     <button type="button" className="btn small outline" onClick={() => open("abortOp", "", [{ unit: changesUnit.key }])}>{t("forkExt.ideaGit.actions.abortOp")}</button>
                   </span>
@@ -248,7 +226,7 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
               </p>
             )}
             {/* 换了工作区：三栏里的滚动位置、选中的文件、看了一半的差异都作废。 */}
-            <div key={repositoryRoot ?? ""} className="idea-git-body" data-details={detailsOpen ? "" : undefined} style={bodyStyle}>
+            <div key={repositoryRoot ?? ""} className="idea-git-body" style={bodyStyle}>
               <BranchesPane
                 units={participating}
                 grouping={branchGrouping}
@@ -276,38 +254,39 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
                   onSelect={selection => update({ selection })}
                 />
                 : <div className="empty" role="status"><p>{logMessage}</p></div>}
-              {detailsOpen ? (
-                <>
-                  <SplitHandle
-                    axis="auto"
-                    side="after"
-                    reset={{ x: DETAILS_DEFAULT, y: STACKED_DETAILS_DEFAULT }}
-                    label={t("forkExt.ideaGit.resizeDetails")}
-                    onResize={(px, along) => resize(along === "x" ? { details: px } : { stackedDetails: px })}
-                  />
-                  <DetailsPane
-                    client={client}
-                    workspaceId={workspaceId}
-                    units={participating}
-                    selection={selected}
-                    changesUnit={changesUnit?.key}
-                    onChangesUnit={key => update({ changesUnit: key })}
-                    target={changesTarget}
-                    onTarget={root => { if (changesUnit !== undefined) update({ targets: new Map(ui.targets).set(changesUnit.key, root) }); }}
-                    changesHeight={layout.changes}
-                    onChangesHeight={px => resize({ changes: px })}
-                    visible={visible}
-                    workTrees={workTrees}
-                    actionsEnabled={!preview}
-                    onChanged={afterWrite}
-                    onSelectCommit={jumpTo}
-                    onShowChanges={() => update({ selection: undefined })}
-                  />
-                </>
-              ) : null}
+              <SplitHandle
+                axis="auto"
+                side="after"
+                reset={{ x: DETAILS_DEFAULT, y: STACKED_DETAILS_DEFAULT }}
+                label={t("forkExt.ideaGit.resizeDetails")}
+                onResize={(px, along) => resize(along === "x" ? { details: px } : { stackedDetails: px })}
+              />
+              <DetailsPane
+                client={client}
+                workspaceId={workspaceId}
+                units={participating}
+                selection={selected}
+                changesUnit={changesUnit?.key}
+                onChangesUnit={key => update({ changesUnit: key })}
+                target={changesTarget}
+                onTarget={root => { if (changesUnit !== undefined) update({ targets: new Map(ui.targets).set(changesUnit.key, root) }); }}
+                changesHeight={layout.changes}
+                onChangesHeight={px => resize({ changes: px })}
+                visible={visible}
+                workTrees={workTrees}
+                actionsEnabled={!preview}
+                onChanged={afterWrite}
+                onSelectCommit={jumpTo}
+                onShowChanges={() => update({ selection: undefined })}
+              />
             </div>
           </>
-        ) : <div className="empty" role="status"><p>{message[repositories.state]}</p></div>}
+        ) : (
+          <>
+            <div className="idea-git-filters">{tools}</div>
+            <div className="empty" role="status"><p>{message[repositories.state]}</p></div>
+          </>
+        )}
         {action.dialog === undefined ? null : (
           <ActionDialog
             key={`${action.dialog.spec.id}:${action.dialog.target}:${action.dialog.repositories.map(repository => repository.key).join(",")}`}
