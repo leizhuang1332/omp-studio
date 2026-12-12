@@ -117,7 +117,7 @@ function UncommittedChanges({ client, workspaceId, unit, units, onChangesUnit, t
         </div>
       ) : null}
       {unit === undefined ? (
-        <p className="idea-git-hint" role="status">{t("forkExt.ideaGit.noRepositories")}</p>
+        <p className="idea-git-hint" role="status">{t("forkExt.ideaGit.noRepositoryTicked")}</p>
       ) : (
         <>
           {/* 还没读到读模型时先说一声，不显示「工作区是干净的」。 */}

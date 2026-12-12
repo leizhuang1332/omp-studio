@@ -158,9 +158,10 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
     failed: t("forkExt.ideaGit.loadFailed", { message: repositories.error ?? "" }),
     unavailable: t("forkExt.ideaGit.unavailable"),
   };
-  const emptyLog = filter.active || participating.length === 0 ? t("forkExt.ideaGit.noMatches") : t("forkExt.ideaGit.noCommits");
-  const logMessage = log.state === "failed"
-    ? t("forkExt.ideaGit.logFailed", { message: log.error ?? "" })
+  const emptyLog = filter.active ? t("forkExt.ideaGit.noMatches") : t("forkExt.ideaGit.noCommits");
+  // 一个仓库都没勾：日志不读，直接说没勾仓库。
+  const logMessage = participating.length === 0 ? t("forkExt.ideaGit.noRepositoryTicked")
+    : log.state === "failed" ? t("forkExt.ideaGit.logFailed", { message: log.error ?? "" })
     : log.state === "ready" ? emptyLog : t("forkExt.ideaGit.loading");
   // 进行中的操作（合并、变基……）和「继续」「中止」都按右栏当前选中的仓库。
   const progress = changesTarget === undefined ? undefined : workTrees.get(changesTarget).repository?.operation;
@@ -200,7 +201,7 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
               count={commitCount}
               hasMore={hasMore}
               onSet={filter.set}
-              onExclude={(key, excluded) => update({ excluded: excluded ? new Set(ui.excluded).add(key) : new Set([...ui.excluded].filter(value => value !== key)) })}
+              onParticipating={checkedKeys => update({ excluded: new Set(units.filter(unit => !checkedKeys.includes(unit.key)).map(unit => unit.key)) })}
               onClear={() => { filter.clear(); update({ excluded: NOTHING }); }}
               tools={tools}
             />

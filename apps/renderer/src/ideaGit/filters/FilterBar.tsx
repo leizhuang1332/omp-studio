@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { IdeaGitRepositoryUnit } from "../../../../desktop/src/idea-git-shared";
 import { AppSelect } from "../../AppSelect";
 import { Popover } from "../../fileBrowser/FileBrowserChrome";
@@ -20,7 +20,8 @@ interface FilterBarProps {
   readonly count: number | undefined;
   readonly hasMore: boolean;
   readonly onSet: (field: IdeaGitFilterField, value: string) => void;
-  readonly onExclude: (key: string, excluded: boolean) => void;
+  /** 勾中的单元换成这一份：单个勾掉或勾上、全选、全不选、Ctrl + 单击只留一个，都报换完之后的那些。 */
+  readonly onParticipating: (keys: readonly string[]) => void;
   readonly onClear: () => void;
   /** 行尾的内容：「刷新」，演示模式下前面还有演示标记。 */
   readonly tools?: ReactNode;
@@ -39,11 +40,14 @@ const onRepositoryKeys = (event: KeyboardEvent<HTMLDivElement>) => {
 
 const labelOf = (field: IdeaGitFilterField): string => `forkExt.ideaGit.filter${field[0]?.toUpperCase() ?? ""}${field.slice(1)}`;
 
+/** Ctrl + 单击（macOS 上是 Cmd + 单击）一个仓库：只留它一个。复选框的 change 用的就是那一下单击。 */
+const soloClick = (event: ChangeEvent<HTMLInputElement>): boolean => (event.nativeEvent as MouseEvent).ctrlKey || (event.nativeEvent as MouseEvent).metaKey;
+
 /**
  * [fork] 过滤栏：仓库、分支、用户、日期、关键字，可以组合。输入停下来之后才交给引擎。
  * 仓库过滤只对日志和分支面板生效：参与的单元就是勾中的那些。
  */
-export function FilterBar({ discovered, names, excluded, units, values, active, count, hasMore, onSet, onExclude, onClear, tools }: FilterBarProps) {
+export function FilterBar({ discovered, names, excluded, units, values, active, count, hasMore, onSet, onParticipating, onClear, tools }: FilterBarProps) {
   const { t } = useI18n();
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
@@ -51,18 +55,36 @@ export function FilterBar({ discovered, names, excluded, units, values, active, 
   const local = [...new Set(units.flatMap(unit => unit.refs.local.map(branch => branch.name)))];
   const remote = [...new Set(units.flatMap(unit => unit.refs.remote.map(branch => branch.name)))];
   const tags = [...new Set(units.flatMap(unit => unit.refs.tags.map(tag => tag.name)))];
-  const participating = discovered.filter(unit => !excluded.has(unit.key)).length;
+  // 勾中的单元；仓库那一栏里的每个复选框都报换完之后的这一份。
+  const keys = discovered.map(unit => unit.key);
+  const checkedKeys = keys.filter(key => !excluded.has(key));
   return (
     <div className="idea-git-filters" role="search" aria-label={t("forkExt.ideaGit.filterTitle")}>
       <button ref={button} type="button" className="btn small outline" aria-haspopup="dialog" aria-expanded={anchor !== null} onClick={() => setAnchor(button.current)}>
-        {participating === discovered.length ? t("forkExt.ideaGit.allRepositories") : t("forkExt.ideaGit.someRepositories", { count: participating })}
+        {checkedKeys.length === discovered.length ? t("forkExt.ideaGit.allRepositories") : t("forkExt.ideaGit.someRepositories", { count: checkedKeys.length })}
       </button>
       {anchor === null ? null : (
         <Popover anchor={anchor} onClose={() => setAnchor(null)} label={t("forkExt.ideaGit.repositoryFilter")} className="idea-git-repository-filter">
           <div onKeyDown={onRepositoryKeys}>
+            <label className="idea-git-check idea-git-check-all" htmlFor="idea-git-repository-all">
+              <input
+                id="idea-git-repository-all"
+                type="checkbox"
+                checked={checkedKeys.length === discovered.length}
+                // 全选跟着各个仓库走：都勾了是勾上，一个没勾是空，勾了一部分是不定（一道横线）。
+                ref={box => { if (box !== null) box.indeterminate = checkedKeys.length > 0 && checkedKeys.length < discovered.length; }}
+                onChange={event => onParticipating(event.target.checked ? keys : [])}
+              />
+              <span>{t("forkExt.ideaGit.selectAll")}</span>
+            </label>
             {discovered.map(unit => (
-              <label key={unit.key} className="idea-git-check" htmlFor={`idea-git-repository-${unit.key}`}>
-                <input id={`idea-git-repository-${unit.key}`} type="checkbox" checked={!excluded.has(unit.key)} onChange={event => onExclude(unit.key, !event.target.checked)} />
+              <label key={unit.key} className="idea-git-check" htmlFor={`idea-git-repository-${unit.key}`} title={t("forkExt.ideaGit.soloHint")}>
+                <input
+                  id={`idea-git-repository-${unit.key}`}
+                  type="checkbox"
+                  checked={!excluded.has(unit.key)}
+                  onChange={event => onParticipating(soloClick(event) ? [unit.key] : event.target.checked ? [...checkedKeys, unit.key] : checkedKeys.filter(key => key !== unit.key))}
+                />
                 {/* 几个单元重名时名字是路径，后面补上目录名。 */}
                 <span>{names.get(unit.key) ?? unit.label}</span>
                 {names.get(unit.key) === unit.label ? null : <span className="idea-git-detail">{unit.label}</span>}

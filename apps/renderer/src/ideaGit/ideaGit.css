@@ -224,6 +224,7 @@
 .idea-git-scan { margin: 0; padding: var(--sp-2) var(--sp-8); border-radius: var(--r-6); background: var(--amber-soft); color: var(--text-1); font-size: var(--fs-12); }
 .idea-git-scan[role="alert"] { background: var(--red-soft); }
 .idea-git-repository-filter > div { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 220px; padding: var(--sp-4) var(--sp-8); }
+.idea-git-check-all { padding-bottom: var(--sp-4); margin-bottom: var(--sp-2); border-bottom: 1px solid var(--border-subtle); font-weight: 600; }
 
 /* 合并时间线里的仓库列：88px，和 graphGeometry.ts 的 REPOSITORY_COLUMN 一致。 */
 .idea-git-commit[data-repository] { grid-template-columns: calc(var(--idea-git-lanes, 1) * 20px + var(--sp-8)) 62px 88px minmax(80px, 1fr) minmax(72px, 112px) minmax(52px, 64px); }

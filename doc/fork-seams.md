@@ -224,7 +224,7 @@
 | `apps/renderer/src/ideaGit/log/*` | 提交日志：按窗口累加（`useIdeaGitLog.ts`，合并时间线一个窗口），摊成提交行（`logRows.ts`），虚拟列表和提交图 |
 | `apps/renderer/src/ideaGit/details/*` | 提交说明、变更文件树、Diff，列表和文件视图之间能拖动；没有选中提交时放未提交的更改，一个单元里能写的不止一个 worktree 时在上面换操作目标 |
 | `apps/renderer/src/ideaGit/blame/BlameView.tsx` | 逐行归属视图。入口：提交里选中文件后的「归属」页签，未提交的更改每一行的「归属」 |
-| `apps/renderer/src/ideaGit/filters/*` | 过滤栏和过滤状态 |
+| `apps/renderer/src/ideaGit/filters/*` | 过滤栏和过滤状态。仓库过滤的弹层最上面是「全选」，跟着各个仓库的复选框走（全勾、全不勾、勾了一部分是不定）；按住 Ctrl 单击一个仓库只留它一个。一个都不勾时三栏都写「没有勾选仓库」 |
 | `apps/renderer/src/ideaGit/actions/*` | 写操作：操作定义（`operations.ts`）、对话框（可能落在几个仓库上时先选仓库；一个单元里能写的不止一个 worktree 时选操作目标）、流程（`useGitAction.ts`，逐个仓库执行、逐个汇报）。`gitExecute.ts` 是唯一调用上游写入口的文件。入口在具体的分支、标签、提交上，也在左栏分组的标题和某个远程那一行的右键菜单里 |
 | `apps/renderer/src/ideaGit/changes/*` | 未提交的更改：暂存、取消暂存、丢弃、提交（可 amend） |
 | `apps/renderer/src/ideaGit/testing/{gitClientFixture,ideaGitBridge,ideaGitUnits}.ts` | 测试用的上游客户端替身、桥替身和日志单元，只有测试在用 |

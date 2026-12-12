@@ -261,6 +261,15 @@ export function BranchesPane({ units, grouping, onGrouping, shown, onShow }: Bra
   const titleHint = t("forkExt.ideaGit.groupMenuHint");
   const leafProps = { shown, onShow };
   const detached = units.filter(unit => unit.refs.head.oid !== undefined && unit.refs.head.branch === undefined);
+  // 一个仓库都没勾：三个分组都没有意义（它们标题上的操作也没有地方落），只说没勾仓库。
+  if (units.length === 0) {
+    return (
+      <div className="idea-git-branches">
+        <div className="idea-git-pane-head"><span className="idea-git-title">{t("forkExt.ideaGit.branchesTitle")}</span></div>
+        <p className="idea-git-hint">{t("forkExt.ideaGit.noRepositoryTicked")}</p>
+      </div>
+    );
+  }
   return (
     <div className="idea-git-branches">
       <div className="idea-git-pane-head">

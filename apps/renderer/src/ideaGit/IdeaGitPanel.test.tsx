@@ -341,6 +341,23 @@ it("marks the filter row as a demo and draws the buttons disabled in preview, wi
   for (const button of writeButtons) expect(button.disabled).toBe(true);
 });
 
+it("shows nothing while no repository is ticked, and everything again once Select all is ticked", async () => {
+  sizedViewport();
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  render(previewPanel(gitClientFixture(ok).client));
+  await waitFor(() => expect(logRows()).toHaveLength(19));
+  fireEvent.click(screen.getByRole("button", { name: "全部仓库" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "全选" }));
+  // 一个仓库都不参与：按钮写着 0 个，三栏都说没有勾选仓库。
+  await waitFor(() => expect(screen.getByRole("button", { name: "0 个仓库" })).toBeDefined());
+  expect(screen.queryByRole("tree", { name: "提交日志" })).toBeNull();
+  expect(document.querySelector(".idea-git-section")).toBeNull();
+  expect(screen.getAllByText("没有勾选仓库")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("checkbox", { name: "全选" }));
+  await waitFor(() => expect(logRows()).toHaveLength(19));
+  expect(screen.getByRole("button", { name: "全部仓库" })).toBeDefined();
+}, 10_000);
+
 it("shows the log of the branch that was double-clicked, and marks the row", async () => {
   sizedViewport();
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
