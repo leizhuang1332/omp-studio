@@ -152,6 +152,18 @@ export type StudioOperation =
 	| { kind: "session.tree.branch"; targetId: string }
 	| { kind: "turn.retry" }
 	| { kind: "core.continue" }
+	| {
+			kind: "turn.submit";
+			literal?: true;
+			sessionId: string;
+			text: string;
+			images?: unknown[];
+			richText?: readonly StudioRichTextPart[];
+			mode?: "plan" | "goal" | "vibe";
+			model?: string;
+			thinking?: string;
+			manual?: boolean;
+	  }
 	| { kind: "core.prompt"; text: string; images?: unknown[] }
 	| { kind: "core.steer"; text: string; images?: unknown[] }
 	| { kind: "core.followUp"; text: string; images?: unknown[] }
@@ -1359,6 +1371,38 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			}
 			break;
 		}
+		case "turn.submit":
+			exactKeys(operation, [
+				"kind",
+				"literal",
+				"sessionId",
+				"text",
+				"images",
+				"richText",
+				"mode",
+				"model",
+				"thinking",
+				"manual",
+			]);
+			if (operation.literal !== undefined && operation.literal !== true)
+				throw new StudioFrameError("Invalid literal prompt flag");
+			if (!nonEmptyString(operation.sessionId) || !nonEmptyString(operation.text))
+				throw new StudioFrameError("Invalid turn target or prompt");
+			if (operation.mode !== undefined && !["plan", "goal", "vibe"].includes(String(operation.mode)))
+				throw new StudioFrameError("Invalid turn mode");
+			if (
+				(operation.model !== undefined && !nonEmptyString(operation.model)) ||
+				(operation.thinking !== undefined && !nonEmptyString(operation.thinking)) ||
+				(operation.manual !== undefined && typeof operation.manual !== "boolean")
+			)
+				throw new StudioFrameError("Invalid turn model");
+			if (operation.richText !== undefined) {
+				if (!Array.isArray(operation.richText)) throw new StudioFrameError("Invalid rich text");
+				checkRichText(operation.richText);
+			}
+			if (operation.images !== undefined && !Array.isArray(operation.images))
+				throw new StudioFrameError("Invalid turn images");
+			break;
 		case "core.prompt":
 		case "core.steer":
 		case "core.followUp":

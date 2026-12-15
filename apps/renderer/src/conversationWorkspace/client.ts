@@ -26,6 +26,30 @@ export async function resyncConversationClient(client: StudioClient) {
   return result;
 }
 
+const documentScopes = new WeakMap<StudioClient, ConversationRef>();
+export function projectsSession(client: StudioClient, ref: ConversationRef) {
+  const scope = documentScopes.get(client);
+  return scope && scope.targetId === ref.targetId && scope.workspaceId === ref.workspaceId
+    && ref.sessionId !== undefined && (client as StatefulClient).getState?.().entities.snapshot?.sessionId === ref.sessionId;
+}
+
+const submitTargets = new WeakMap<StudioClient, () => StudioClient | Promise<StudioClient>>();
+export function onAuthorityRestored(client: StudioClient, refresh: () => void) {
+  const target = client as StatefulClient;
+  let previous = target.getState?.().connection;
+  return target.onState?.(({ connection }) => {
+    if (connection === previous) return;
+    const restored = previous && !connection.resyncRequired && connection.phase === "bootstrapped"
+      && (previous.resyncRequired || connection.authorityEpoch !== previous.authorityEpoch);
+    previous = connection;
+    if (restored) refresh();
+  });
+}
+
+export async function conversationAuthority(client: StudioClient) {
+  return await (submitTargets.get(client)?.() ?? client);
+}
+
 export function createDocumentConversationClient(ref: ConversationRef, { target, resolveTarget, demo = false, zh }: {
   target: StudioClient | undefined;
   resolveTarget: () => StudioClient | Promise<StudioClient>;
@@ -46,6 +70,8 @@ export function createDocumentConversationClient(ref: ConversationRef, { target,
     const shared = acquireProjectReads(resolved, workspaceId);
     return { client: opened, owned: true, project: shared.reads, releaseProject: shared.release };
   }, !!sessionId && !demo, project, !demo, archive);
+  documentScopes.set(client, ref);
+  if (!demo) submitTargets.set(client, resolveTarget);
   if (!demo && target) bindConnectionReads(client, target);
   return client;
 }

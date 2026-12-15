@@ -21,7 +21,14 @@ export type DraftSessionPreset = {
   model?: { selector: string; roleId: string | null };
   thinking?: SessionThinkingSelector;
   approvalMode?: ApprovalMode;
+  /** Omitted inherits the start policy. Explicit choices belong only to this draft's project. */
+  worktree?: import("@omp-studio/client-contract").DraftWorktreeIntent;
 };
+export function withoutDraftWorktree(preset: DraftSessionPreset | undefined): DraftSessionPreset | undefined {
+  if (!preset?.worktree) return preset;
+  const { worktree: _worktree, ...rest } = preset;
+  return Object.keys(rest).length ? rest : undefined;
+}
 export const isUnboundDraftRef = (ref: ConversationRef | undefined): boolean =>
   ref !== undefined && ref.sessionId === undefined && ref.historyId === undefined;
 export const isDraftInteractiveReady = (document: ConversationDocument | undefined, preview: boolean, hasWorkspaces: boolean): boolean =>
@@ -34,6 +41,10 @@ export type ConversationView = {
   nativeRect?: Rect;
   restoreSnap?: { template: SnapTemplate; cell: number } | undefined;
 };
+/** These conversations share the canvas. Maximizing keeps the window's placement and restore geometry. */
+export function isCanvasView(view: ConversationView) {
+  return view.placement === "main" || (view.placement === "float" && view.maximized);
+}
 export type ConversationDocument = { id: string; ref: ConversationRef; title: string; projectName?: string | undefined; route?: WorkspaceRoute | undefined; page?: boolean; pagePhase?: "in" | "out"; toolsTransferred?: boolean; initialWorkspaceId?: string };
 /** The original project adopts the unbound draft's slot. Moved documents keep one slot per other project. */
 export function conversationDocumentMemoryKey(document: ConversationDocument): string {

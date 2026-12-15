@@ -257,6 +257,8 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
  "worktrees.session.resume.prepare": false,
  "worktrees.session.startPolicy": false,
  "worktrees.session.create": true,
+ "worktrees.session.create.status": false,
+ "worktrees.session.create.cancel": false,
  "worktrees.session.continueHere": true,
  "worktrees.session.open": true,
  "worktrees.session.remove.prepare": false,
@@ -426,6 +428,9 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "mcp.auth.reconnect": true,
   "artifacts.delete": true,
   "artifacts.saveText": true,
+  "conversation.submit": true,
+  "conversation.outbox.control": true,
+  "turn.submit": true,
   "core.prompt": true,
   "core.steer": true,
   "core.followUp": true,
@@ -900,6 +905,7 @@ function reduceEvent(state: ClientState, event: ClientEvent): ClientState {
       return reduceSnapshot(state, event);
     case "state.changed":
     case "diagnostics.changed":
+    case "conversation.outbox.changed":
     case "evaluations.changed":
     case "operation.progress":
     case "git.repository.changed":

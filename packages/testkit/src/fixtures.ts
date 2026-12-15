@@ -275,6 +275,7 @@ const BRANCH_LEAVES = [
 ];
 
 const QUERY_INPUTS = {
+  "worktrees.session.create.status": { sessionId: SESSION_ID, operationId: "00000000-0000-4000-8000-000000000001" },
   "extensions.layers.get": { sessionId: SESSION_ID },
   "secrets.session.list": { sessionId: SESSION_ID },
   "session.handoff.local.prepare": { sessionId: SESSION_ID },
@@ -344,6 +345,8 @@ const QUERY_INPUTS = {
  "evaluations.patch": { id: "00000000-0000-4000-8000-000000000001" },
  "evaluations.retrySpec": { id: "00000000-0000-4000-8000-000000000001" },
  "evaluations.context": { workspaceId: "workspace-eval" },
+ "conversation.outbox.get": {},
+ "conversation.image.stage": { uploadId: "fixture", offset: 0, data: "", final: false, abort: true },
  "evaluations.list": {},
  "evaluations.read": { id: "00000000-0000-4000-8000-000000000001" },
  "evaluations.rows": { id: "00000000-0000-4000-8000-000000000001" },
@@ -395,6 +398,8 @@ const QUERY_INPUTS = {
   "session.compaction.read": { sessionId: SESSION_ID },
   "git.toolchain.get": {},
   "git.repository.get": { workspaceId: WORKSPACE_ID },
+  "git.repository.head": { workspaceId: WORKSPACE_ID },
+  "git.repository.changesSummary": { workspaceId: WORKSPACE_ID },
   "git.repository.summary": { workspaceId: WORKSPACE_ID },
   "git.diff.get": { workspaceId: WORKSPACE_ID, path: "src/index.ts", target: "working" },
   "git.branches.list": { workspaceId: WORKSPACE_ID },
@@ -435,6 +440,7 @@ const QUERY_INPUTS = {
 } satisfies { readonly [K in QueryName]: QueryInput<K> };
 
 const QUERY_RESPONSES = {
+  "worktrees.session.create.status": { ok: true, queryName: "worktrees.session.create.status", result: { operationId: "00000000-0000-4000-8000-000000000001", phase: "checking-out" } },
   "extensions.layers.get": { ok: true, queryName: "extensions.layers.get", result: {
     activeScope: "project", projectAvailable: true,
     items: [{ id: "fixture-extension", name: "Example extension", source: "project", enabled: true, locked: false, globalState: "default", projectState: "enabled" }],
@@ -550,6 +556,8 @@ const QUERY_RESPONSES = {
  "evaluations.patch": { ok: true, queryName: "evaluations.patch", result: { text: "", nextOffset: 0, total: 0 } },
  "evaluations.retrySpec": { ok: false, queryName: "evaluations.retrySpec", error: { code: "UNAVAILABLE", message: "No failed evaluation" } },
  "evaluations.context": { ok: true, queryName: "evaluations.context", result: { available: false, models: [] } },
+ "conversation.outbox.get": { ok: true, queryName: "conversation.outbox.get", result: [] },
+ "conversation.image.stage": { ok: true, queryName: "conversation.image.stage", result: { staged: false } },
  "evaluations.list": { ok: true, queryName: "evaluations.list", result: { records: [], total: 0 } },
  "evaluations.read": { ok: false, queryName: "evaluations.read", error: { code: "UNAVAILABLE", message: "No evaluation" } },
  "evaluations.rows": { ok: true, queryName: "evaluations.rows", result: { rows: [], offset: 0, nextOffset: 0, total: 0 } },
@@ -750,6 +758,8 @@ const QUERY_RESPONSES = {
     queryName: "git.toolchain.get",
     result: { git: { available: true, version: "git version fixture" }, githubCli: { available: true, version: "gh version fixture" } },
   },
+  "git.repository.head": { ok: true, queryName: "git.repository.head", result: { workspaceId: WORKSPACE_ID, isRepository: true, detached: false, branch: "main" } },
+  "git.repository.changesSummary": { ok: true, queryName: "git.repository.changesSummary", result: { workspaceId: WORKSPACE_ID, insertions: 0, deletions: 0 } },
   "git.repository.summary": { ok: true, queryName: "git.repository.summary", result: { workspaceId: WORKSPACE_ID, isRepository: true, branch: "main", detached: false, ahead: 0, behind: 0, changedFiles: 0, sampledAt: "2026-11-10T00:00:00.000Z" } },
   "git.repository.get": {
     ok: true,

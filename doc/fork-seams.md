@@ -42,6 +42,19 @@
 - `doc/feature-index.md`：采用上游重排后的表，补 IdeaGit 与 `cloneInto` / 仓库池两行。
 - vendor 子模块指针随上游更新；合并后必须重新执行 `npm run omp:overlay:apply` 与 `npm run omp:verify:patches`。
 
+### 同步记录（2026-12-15，0.2.18 / 上游 `be472b3d`）
+
+本次只有 2 个文本冲突，都是同一插入点，保留双方内容：
+
+- `packages/client-contract/src/operations.ts`：`git.repository.get` 保留 fork 的 `repositoryPath`，同时加入上游的 `conversation.outbox.get`、`conversation.image.stage`、`git.repository.head`、`git.repository.changesSummary`。
+- `packages/host-client-api/src/facade.ts`：`#dispatchQuery` 同时处理上游 conversations 分支和 fork 的 `#multica` 域。
+
+上游改了会话交付、输入框、工作树和 Windows 标题栏；`WorkbenchCanvas.tsx`、`AppShell.tsx`、`main.ts`、`host-composition.ts`、`git-service.ts` 自动合并后仍保留 fork 锚点。vendor 子模块指针未变，patchset 升到 `studio.23`：先恢复干净 vendor，再 `omp:overlay:apply`，4 个补丁全部套用。
+
+验证：`check --only arch`、`--only desktop`、`--only renderer` 通过；fork desktop 测试 80 个、renderer 测试 208 个通过。`omp:verify:patches` 未完成：本机没有 Bun 1.4.4+，脚本在 `findBun` 处退出；补丁套用已由 `omp:overlay:apply` 验证。
+
+根 `package.json` 的 `electron ^45.6.2` 与 `apps/desktop` 的 `electron ^43.8.8` 仍并存，本次未改，需要单独决定统一版本。
+
 ## Explorer「克隆到此处」
 
 把远程仓库克隆到当前项目选中的目录下（没选中目录 = 项目根），不注册成新项目。

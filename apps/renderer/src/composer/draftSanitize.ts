@@ -15,6 +15,7 @@ export type ComposerDraftRecord = {
   /** Empty forks stay out of the history catalog until their first message. */
   readonly forkedFromSessionId?: string | undefined;
   readonly promptSessionId?: string | undefined;
+  readonly promptDraftId?: string | undefined;
   readonly snapshot: ComposerSnapshot;
   readonly pendingBlobIds?: readonly string[] | undefined;
   readonly titlePreview?: string | undefined;
@@ -30,6 +31,7 @@ export type SerializedComposerChip = Omit<ComposerChip, "image"> & {
   readonly imageMimeType?: ImageMimeType;
 };
 export type SerializedComposerDoc = {
+  readonly literal?: true;
   readonly nodes: readonly ({ readonly type: "text"; readonly value: string } | { readonly type: "chip"; readonly chip: SerializedComposerChip })[];
 };
 export type PersistedDraftRecord = Omit<ComposerDraftRecord, "snapshot" | "pendingBlobIds"> & {
@@ -112,7 +114,7 @@ export function sanitizeDraftSnapshot(snapshot: ComposerSnapshot): ComposerSnaps
     if (chip.atom?.type === "video") chip = { ...chip, atom: { ...chip.atom, n: ++video } };
     return [{ type: "chip", chip }];
   });
-  const sanitized = snapshotFromDoc(normalizeDoc({ nodes }));
+  const sanitized = snapshotFromDoc(normalizeDoc({ ...snapshot.doc, nodes }));
   sanitizedSnapshots.set(snapshot, sanitized);
   return sanitized;
 }
@@ -121,9 +123,10 @@ export function hasPersistableDraft(snapshot: ComposerSnapshot | undefined): boo
   return snapshot !== undefined && !snapshotIsEmpty(sanitizeDraftSnapshot(snapshot));
 }
 
-/** A new Chat may have useful settings before the user types a message. */
-export function hasDraftChatSettings(record: Pick<ComposerDraftRecord, "kind" | "chatSystemPrompt">): boolean {
-  return record.kind === "new-chat" && record.chatSystemPrompt !== undefined && record.chatSystemPrompt.mode !== "default";
+/** A draft can carry an explicit launch choice or Chat prompt before the first keystroke. */
+export function hasDraftChatSettings(record: Pick<ComposerDraftRecord, "kind" | "chatSystemPrompt" | "preset">): boolean {
+  return record.kind === "new-chat" && (record.preset?.worktree !== undefined
+    || (record.chatSystemPrompt !== undefined && record.chatSystemPrompt.mode !== "default"));
 }
 
 export function draftTitlePreview(text: string): string | undefined {
@@ -154,7 +157,7 @@ export function sanitizeForPersistence(
   const { snapshot: _snapshot, pendingBlobIds: _pendingBlobIds, ...metadata } = record;
   const persisted: PersistedDraftRecord = {
     ...metadata, storageKey: draftStorageKey(record.targetId, record.kind, record.key), version: 1,
-    doc: { nodes }, text: snapshot.text, blobIds: [...blobIds],
+    doc: { ...snapshot.doc, nodes }, text: snapshot.text, blobIds: [...blobIds],
     ...(record.kind === "new-chat" ? { titlePreview: draftTitlePreview(snapshot.text) } : {}),
   };
   // Unknown images may have been removed, so text is rebuilt from the remaining doc.
@@ -163,7 +166,7 @@ export function sanitizeForPersistence(
 
 function localizeRestoredDoc(doc: ComposerDoc, zh: boolean): ComposerDoc {
   let image = 0, paste = 0, video = 0;
-  return normalizeDoc({ nodes: doc.nodes.map(node => {
+  return normalizeDoc({ ...doc, nodes: doc.nodes.map(node => {
     if (node.type === "text") return node;
     let chip = node.chip;
     if (chip.kind === "image" && !chip.path) {
@@ -198,7 +201,7 @@ export function restorePersistedSnapshot(
       : imageBlobId && retainUnloaded ? { type: "image", mimeType: imageMimeType ?? "image/png", data: "" } : undefined;
     return [{ type: "chip", chip: { ...chip, ...(image ? { image } : {}) } }];
   });
-  return snapshotFromDoc(localizeRestoredDoc({ nodes }, zh));
+  return snapshotFromDoc(localizeRestoredDoc({ ...record.doc, nodes }, zh));
 }
 
 function rebuildPersistedRecord(record: PersistedDraftRecord): PersistedDraftRecord | undefined {
@@ -211,7 +214,7 @@ function rebuildPersistedRecord(record: PersistedDraftRecord): PersistedDraftRec
     const original = byId.get(chip.id);
     return { type: "chip", chip: { ...chip, ...(original?.imageBlobId ? { imageBlobId: original.imageBlobId, imageMimeType: original.imageMimeType ?? "image/png" } : {}) } };
   });
-  return { ...record, doc: { nodes }, text: snapshot.text, blobIds: [...new Set(nodes.flatMap(node => node.type === "chip" && node.chip.imageBlobId ? [node.chip.imageBlobId] : []))], ...(record.kind === "new-chat" ? { titlePreview: draftTitlePreview(snapshot.text) } : {}) };
+  return { ...record, doc: { ...record.doc, nodes }, text: snapshot.text, blobIds: [...new Set(nodes.flatMap(node => node.type === "chip" && node.chip.imageBlobId ? [node.chip.imageBlobId] : []))], ...(record.kind === "new-chat" ? { titlePreview: draftTitlePreview(snapshot.text) } : {}) };
 }
 
 export type DraftEviction = {
@@ -250,7 +253,7 @@ export function evictOverBudget(
       const { imageBlobId: _imageBlobId, imageMimeType: _imageMimeType, ...chip } = node.chip;
       return [{ type: "chip", chip }];
     });
-    const changed = rebuildPersistedRecord({ ...record, doc: { nodes } });
+    const changed = rebuildPersistedRecord({ ...record, doc: { ...record.doc, nodes } });
     if (changed) { kept.set(record.storageKey, changed); changedRecords.push(changed); }
     else { kept.delete(record.storageKey); removedStorageKeys.push(record.storageKey); }
   }

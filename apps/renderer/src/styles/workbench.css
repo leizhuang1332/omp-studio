@@ -123,7 +123,10 @@
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease);
 }
-.telemetry .anchored-pop { display: inline-flex; }
+.telemetry .anchored-pop { display: inline-flex; transition: opacity var(--dur-fast) var(--ease); }
+/* 换会话的空档里读数先停在旧值上（useHeldThroughGap）；停过 --dur-fast 才压暗，
+   说明这还是上一份。新值一到，变亮与数字滚动同时发生；更短的空档什么都不动。 */
+.telemetry[data-stale] .anchored-pop { opacity: 0.45; transition: opacity var(--dur) var(--ease) var(--dur-fast); }
 .telemetry .t-group:hover,
 .telemetry .t-group.open { background: var(--accent-soft); }
 .telemetry .t-group:hover :is(b, .t-tok-icon),
@@ -134,19 +137,24 @@
    宽档不占位，dom 里的数字读数保持完整。 */
 .telemetry .t-tok-icon { display: none; align-items: center; }
 .telemetry .t-sep { width: 1px; height: 12px; background: var(--border-strong); opacity: 0.6; }
+/* 圆环与百分比读数同一个钟扫到新弧度。注册成数值才能插值，未注册的自定义属性只会跳。 */
+@property --ctx-p { syntax: "<number>"; inherits: false; initial-value: 0; }
 .telemetry .ctx-ring {
   width: 16px; height: 16px; border-radius: var(--r-full); flex: none;
-  background: conic-gradient(var(--accent) calc(var(--p) * 1%), var(--surface-3) 0);
+  background: conic-gradient(var(--accent) calc(var(--ctx-p) * 1%), var(--surface-3) 0);
   display: inline-flex; align-items: center; justify-content: center;
+  transition: --ctx-p var(--dur-slower) var(--ease-emphasis);
 }
 .telemetry .ctx-ring::after {
   content: ""; width: 10px; height: 10px; border-radius: var(--r-full); background: var(--bg);
 }
-/* Compact 按钮：独立按钮样式（与扁平 Telemetry 数字区分） */
+/* Compact 按钮：独立按钮样式（与扁平 Telemetry 数字区分）。
+   Compact / 取消 是同一颗按钮的两面（motion.css `.face-stack`），宽度取较宽的一面，
+   换面时字从按钮边沿滚进滚出，旁边的读数不动。 */
 .tb-compact {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
   height: 24px;
   padding: 0 10px;
   border-radius: var(--r-6);
@@ -157,10 +165,13 @@
   border: 1px solid var(--border-strong);
   white-space: nowrap;
   margin-left: 2px;
-  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+  overflow: clip;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
 }
+.tb-compact-face { display: inline-flex; align-items: center; gap: 4px; }
 .tb-compact:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-softer); }
-.tb-compact:disabled { opacity: 0.55; cursor: not-allowed; }
+/* 变灰晚一拍：会话交接时一闪而过的不可用不画出来；恢复可用不等。 */
+.tb-compact:disabled { opacity: 0.55; cursor: not-allowed; transition-delay: var(--dur-fast); }
 .tb-compact:disabled:hover { border-color: var(--border-strong); color: var(--text-2); background: var(--surface); }
 .tb-compact .icon { width: 12px; height: 12px; }
 .tb-compact .spinner { width: 11px; height: 11px; border-width: 1.4px; }
@@ -652,15 +663,28 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
+  max-width: 100%;
+  max-height: none;
   gap: var(--sp-6);
   padding: 0;
   margin: 0 0 var(--sp-6);
   overflow: visible;
 }
-.ev-user .ev-thumbs .cm-thumb { width: 64px; }
-.ev-user .ev-thumbs .cm-thumb img {
+.ev-user .ev-thumbs .cm-thumb {
   width: 64px;
   height: 64px;
+}
+.ev-user .ev-thumbs .cm-thumb :is(img, .cm-thumb-open, .ev-thumb-placeholder) {
+  width: 100%;
+  height: 100%;
+}
+.ev-thumb-placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
 }
 .ev-user .ev-body.ev-user-rich { white-space: pre-wrap; }
 .ev-user .cm-chip {
@@ -1720,12 +1744,34 @@
    min-width: 100%，包一层普通块会把 100% 的参照系从滚动容器换成包裹层，横向滚动宽度
    随之塌掉。块自己也取 max-content 就还原了原来的几何。 */
 .cv-chunk-rows { width: max-content; min-width: 100%; }
+.tl-card .tc-shell,
 .tl-card .codeblock:not(.md-code-pre),
 .tl-card .tc-code,
 .tl-card .tc-tree { max-height: 220px; }
+.tl-card .tc-shell.is-live,
 .tl-card .codeblock.is-live:not(.md-code-pre),
 .tl-card .tc-code.is-live,
 .tl-card .tc-tree.is-live { max-height: 320px; }
+/* Short panes take only their content height; long panes split the remaining space. */
+.tc-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+.tl-card .tc-shell > .codeblock:not(.md-code-pre),
+.tc-shell > .shell-view,
+.tc-shell > .wt {
+  flex: 0 1 var(--tc-max-h, 320px);
+  min-height: 0;
+  max-height: max-content;
+}
+.tc-shell > .shell-view,
+.tc-shell .wt-steps {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.tc-shell :is(.shell-view-code, .shell-view-output) { max-height: none; }
 .tl-card .tc-diff { max-height: 240px; }
 .tl-card .tc-json { max-height: 180px; }
 .tl-card .think-scroll { max-height: var(--tc-max-h); }
@@ -5509,7 +5555,58 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .ctx-git-switch .icon:last-child { width: 11px; height: 11px; color: var(--text-faint); }
 .ctx-git-switch:disabled { cursor: default; }
 .ctx-git-switch:disabled:hover { color: var(--text-2); background: transparent; }
+.ctx-branch-backdrop { z-index: var(--z-menu); }
+.ctx-branch-menu {
+  position: fixed;
+  z-index: var(--z-menu);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: min(320px, 100vw - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  transform-origin: bottom left;
+}
+.ctx-branch-menu > * { flex: none; }
+.ctx-branch-menu .ctx-project-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(246px, 38vh, calc(var(--branch-list-space) + 2 * var(--sp-6)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* On short surfaces let the menu scroll as a whole rather than collapse a list to zero. */
+.ctx-branch-menu[data-short] .ctx-project-list { flex: none; max-height: none; overflow: visible; }
 .ctx-branch-menu .ctx-project-list .menu-item { font-size: var(--fs-12); }
+.ctx-branch-menu .menu-item:focus-visible { outline-offset: -2px; }
+.ctx-branch-menu .menu-item > :is(.icon, .hint) { flex: none; }
+.ctx-branch-menu .menu-item[aria-current] > .icon:first-child { color: var(--glyph-accent); }
+.ctx-worktree-row { display: flex; align-items: center; gap: var(--sp-2); min-height: 34px; }
+.ctx-worktree-row .menu-item { flex: 1; min-width: 0; }
+.ctx-worktree-row .switch { margin-left: auto; cursor: inherit; }
+.ctx-worktree-row .icon-btn { width: 34px; height: 34px; border-radius: var(--r-4); }
+.ctx-worktree-row .icon-btn[aria-expanded="true"] { background: var(--surface-hover); color: var(--text); }
+.ctx-worktree-popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 0;
+  width: min(280px, 100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  padding: var(--sp-12) var(--sp-14);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+.ctx-worktree-popup strong { font-weight: var(--fw-semibold); }
+.ctx-worktree-copy { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); min-height: 34px; margin-block: var(--sp-4); }
+.ctx-worktree-popup p { color: var(--text-2); }
+.ctx-git-switch .ctx-worktree-badge { flex: 0 0 auto; max-width: 65%; color: var(--glyph-accent); }
+.ctx-branch-wrap:has(.ctx-worktree-badge) { flex-grow: 2; }
 .ctx-notice-ok { color: var(--green); }
 .ctx-notice-error { color: var(--red); }
 .ctx-git-summary {
@@ -5534,9 +5631,11 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .create-project-backdrop {
   align-items: center;
   padding: var(--sp-24);
-  background: color-mix(in srgb, var(--bg) 34%, rgba(15, 17, 26, 0.72));
 }
+.create-project-backdrop,
+dialog.create-branch-modal::backdrop { background: color-mix(in srgb, var(--bg) 34%, rgba(15, 17, 26, 0.72)); }
 .create-branch-modal { width: min(480px, calc(100vw - 48px)); }
+dialog.create-branch-modal { margin: auto; color: var(--text); overflow-y: auto; width: min(480px, 100vw - 48px); }
 .create-branch-sub {
   margin: var(--sp-8) 0 0;
   color: var(--text-3);

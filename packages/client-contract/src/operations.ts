@@ -212,6 +212,10 @@ export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, Runti
   "git.toolchain.get": EmptyInput;
   // [fork-seam] fork 自有：`repositoryPath` 读工作区里的另一个仓库，见 doc/fork-seams.md「上游接缝（多仓库）」
   "git.repository.get": { readonly workspaceId: WorkspaceId; readonly repositoryPath?: string };
+  "conversation.outbox.get": EmptyInput;
+  "conversation.image.stage": { readonly uploadId: string; readonly offset: number; readonly data: string; readonly final: boolean; readonly abort?: boolean };
+  "git.repository.head": { readonly workspaceId: WorkspaceId };
+  "git.repository.changesSummary": { readonly workspaceId: WorkspaceId };
   "git.repository.summary": { readonly workspaceId: WorkspaceId };
   "git.diff.get": { readonly workspaceId: WorkspaceId; readonly path: string; readonly target: GitDiffTarget };
   "git.branches.list": { readonly workspaceId: WorkspaceId };
@@ -310,6 +314,10 @@ export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryK
   "session.compaction.read": SessionCompactionRead;
   "git.toolchain.get": GitToolchainReadModel;
   "git.repository.get": GitRepositoryReadModel;
+  "conversation.outbox.get": readonly OutboxEntry[];
+  "conversation.image.stage": { readonly staged: boolean };
+  "git.repository.head": Pick<GitRepositoryReadModel, "workspaceId" | "isRepository" | "branch" | "detached" | "unavailableReason">;
+  "git.repository.changesSummary": { readonly workspaceId: WorkspaceId; readonly insertions: number; readonly deletions: number };
   "git.repository.summary": Pick<GitRepositoryReadModel, "workspaceId" | "isRepository" | "repositoryId" | "workspacePrefix" | "branch" | "headOid" | "detached" | "ahead" | "behind" | "unavailableReason"> & { readonly changedFiles: number; readonly sampledAt: string };
   "git.diff.get": GitDiffReadModel;
   "git.branches.list": GitBranchListReadModel;
@@ -507,6 +515,7 @@ type WorkbenchInputMap = {
     Omit<Extract<WorkbenchOperation, { kind: K }>, "kind" | "inputTransfers" | "targetCwd" | "executionCwd">;
 };
 export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, UpgradeInputMap, WorkbenchInputMap, ModelServicesCommandInputMap {
+  "turn.submit": SubmittedPrompt & TurnPreferences & { readonly sessionId: string; readonly literal?: true };
   "core.prompt": SubmittedPrompt;
   "core.steer": SubmittedPrompt;
   "core.followUp": SubmittedPrompt;
@@ -640,7 +649,62 @@ export type InteractionResponseValue =
   | Readonly<Record<string, unknown>>
   | FormSubmitValue;
 
+export interface TurnPreferences {
+  readonly mode?: "plan" | "goal" | "vibe";
+  readonly model?: string;
+  readonly thinking?: string;
+  readonly manual?: boolean;
+}
+export type DraftWorktreeIntent =
+  | { mode: "current" }
+  | { mode: "create"; base: import("@omp-studio/studio-protocol").WorktreeBase; keepChanges: boolean; branch?: string };
+export interface WorktreeLaunchState {
+  phase: import("@omp-studio/studio-protocol").WorktreeCreateStatus["phase"] | "registering" | "opening-session" | "ready" | "cancelling" | "warning";
+  startedAt: number;
+  phases: readonly WorktreeLaunchState["phase"][];
+  base?: import("@omp-studio/studio-protocol").WorktreeBase;
+  sourceBranch?: string;
+  project?: string;
+  branch?: string;
+  directory?: string;
+  keepChanges?: boolean;
+  completed?: number;
+  total?: number;
+  hook?: import("@omp-studio/studio-protocol").WorktreeCreateStatus["hook"];
+  error?: string;
+}
+export type WorktreeLaunchAction = "cancelWorktree" | "continueHere" | "retryOpening" | "proceed";
+export interface OutboxWorktreeLaunch {
+  readonly state: WorktreeLaunchState;
+  readonly actions: readonly WorktreeLaunchAction[];
+}
+
+export interface ConversationSubmission {
+  /** Deliver a quoted slash command as authored, without template or command expansion. */
+  readonly literal?: true;
+  readonly worktree?: DraftWorktreeIntent;
+  readonly id: string;
+  readonly draftId?: string;
+  readonly sessionId?: SessionId;
+  readonly threadId?: ThreadId;
+  readonly workspaceId: WorkspaceId;
+  readonly create?: CoreCommandInputMap["session.create"];
+  readonly prompt: SubmittedPrompt;
+  readonly preferences: TurnPreferences;
+}
+export interface OutboxEntry {
+  readonly launch?: OutboxWorktreeLaunch;
+  readonly id: string;
+  readonly draftId?: string;
+  readonly sessionId?: SessionId;
+  readonly workspaceId: WorkspaceId;
+  readonly phase: "queued" | "preparing" | "worktree" | "launch" | "cancelled" | "approval" | "paused" | "dispatching" | "submitted" | "failed" | "unknown" | "removed";
+  readonly error?: string;
+}
+export type OutboxControl = { readonly id: string; readonly action: "remove" | "resume" | WorktreeLaunchAction | "createWorktree" | "steer" };
 interface CoreCommandInputMap {
+  "conversation.submit": ConversationSubmission;
+  "conversation.outbox.control": OutboxControl;
   "canvas.project.create": { name: string; seedArtifactIds?: string[] };
   "canvas.project.rename": { projectId: string; name: string };
   "canvas.project.save": { projectId: string; document: CanvasDocument; baseRevision: number };
@@ -863,6 +927,8 @@ interface CoreCommandInputMap {
 export type CommandInputMap = CoreCommandInputMap & RuntimeCommandInputMap;
 
 interface CoreCommandResultMap {
+  "conversation.submit": OutboxEntry;
+  "conversation.outbox.control": OutboxEntry;
   "canvas.project.create": { project: CanvasProject };
   "canvas.project.rename": { project: CanvasProject };
   "canvas.project.save": { project: CanvasProject; revision: number };
