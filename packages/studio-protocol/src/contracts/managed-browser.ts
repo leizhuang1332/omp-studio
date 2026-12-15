@@ -83,6 +83,8 @@ export type ManagedBrowserCommand = { sessionId: string } & (
   | { action: "find"; pageId: string; text: string; forward?: boolean }
   | { action: "take" | "return" | "release" | "stop-picking" }
   | { action: "space-create"; name: string }
+  /** Idempotent fixed-ID space; used by product pages that own a dedicated space. */
+  | { action: "space-ensure"; spaceId: string; name: string }
   | { action: "settings"; settings: Partial<ManagedBrowserSettings> }
   | { action: "permission-forget"; spaceId: string; origin: string; permission: string }
   | { action: "download-open" | "download-reveal" | "download-cancel"; downloadId: string }

@@ -1056,6 +1056,7 @@ const zhRaw = {
     "home": "首页",
     "chat": "对话",
     "canvas": "无限画布",
+    "multica": "Multica",
     "workbench": "工作台",
     "history": "会话历史",
     "capabilities": "能力中心",

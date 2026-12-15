@@ -13,7 +13,7 @@ import {
 } from "../settings/desktopNotice";
 import { type Action, type Route, type SecondaryRoute, type ViewState } from "./types";
 
-const KNOWN_ROUTES: ReadonlyArray<Route> = ["home", "workbench", "canvas", "history", "agent-hub", "capabilities", "model-config", "settings", "diagnostics", "media", "evaluation", "statistics"];
+const KNOWN_ROUTES: ReadonlyArray<Route> = ["home", "workbench", "canvas", "multica", "history", "agent-hub", "capabilities", "model-config", "settings", "diagnostics", "media", "evaluation", "statistics"];
 
 export function parseRoute(value: string | undefined): Route | undefined {
   return value !== undefined && (KNOWN_ROUTES as readonly string[]).includes(value) ? (value as Route) : undefined;
@@ -87,11 +87,12 @@ export function notifyFromEvent(
 }
 
 export function isSecondary(route: Route): route is SecondaryRoute {
-  return route === "canvas" || route === "home" || route === "history" || route === "agent-hub" || route === "capabilities" || route === "model-config" || route === "settings" || route === "diagnostics" || route === "media" || route === "evaluation" || route === "statistics";
+  return route === "canvas" || route === "multica" || route === "home" || route === "history" || route === "agent-hub" || route === "capabilities" || route === "model-config" || route === "settings" || route === "diagnostics" || route === "media" || route === "evaluation" || route === "statistics";
 }
 
 export const SECONDARY_META: Record<SecondaryRoute, { titleKey: string; icon: IconName }> = {
   canvas: { titleKey: "nav.canvas", icon: "canvas" },
+  multica: { titleKey: "nav.multica", icon: "globe" },
   statistics: {titleKey:"nav.statistics",icon:"pulse"},
   home: { titleKey: "nav.home", icon: "home" },
   history: { titleKey: "nav.history", icon: "history" },

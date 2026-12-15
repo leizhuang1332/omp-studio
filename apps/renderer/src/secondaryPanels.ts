@@ -10,6 +10,7 @@ export const StatisticsPage = lazyPanel(() => import("./StatisticsPage").then(mo
 export const EvaluationPage = lazyPanel(() => import("./evaluation/EvaluationPage").then(module => ({ default: module.EvaluationPage })));
 
 export const CanvasWorkspace = lazyPanel(() => import("./canvas/CanvasWorkspace"));
+export const MulticaPage = lazyPanel(() => import("./multica/MulticaPage"));
 export const MediaPage = lazyPanel(() => import("./MediaPage").then(module => ({ default: module.MediaPage })));
 
 export const AgentHubPage = lazyPanel(() => import("./AgentHub").then(module => ({ default: module.AgentHubPage })));
@@ -24,7 +25,7 @@ export const DiagnosticsPage = lazyPanel(() => import("./DiagnosticsPage").then(
 
 const pages = {
   home: HomePage, history: HistoryPage, statistics: StatisticsPage, evaluation: EvaluationPage,
-  canvas: CanvasWorkspace, media: MediaPage, "agent-hub": AgentHubPage, capabilities: CapabilitiesPage,
+  canvas: CanvasWorkspace, multica: MulticaPage, media: MediaPage, "agent-hub": AgentHubPage, capabilities: CapabilitiesPage,
   "model-config": ModelConfigPage, settings: SettingsPage, diagnostics: DiagnosticsPage,
 };
 

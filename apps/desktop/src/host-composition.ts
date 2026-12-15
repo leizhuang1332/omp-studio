@@ -70,6 +70,7 @@ import {
   type HostGitHubService,
   type HostGitLabService,
   type HostGitService,
+  type HostMulticaService,
   type HostMcpService,
   type HostManifestProvider,
   type HostModelsService,
@@ -397,6 +398,8 @@ export interface DesktopFacadeSeams {
   readonly git?: HostGitService;
   readonly github?: HostGitHubService;
   readonly gitlab?: HostGitLabService;
+  /** Local Multica configuration reader (app URL only). */
+  readonly multica?: HostMulticaService;
   readonly usage?: HostUsageService;
   readonly openUrl?: (url: string) => Promise<void>;
   /** Main-injected Explorer open for Host-owned skill directories. */
@@ -1138,6 +1141,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     ...(seams.git === undefined ? {} : { git: seams.git }),
     ...(seams.github === undefined ? {} : { github: seams.github }),
     ...(seams.gitlab === undefined ? {} : { gitlab: seams.gitlab }),
+    ...(seams.multica === undefined ? {} : { multica: seams.multica }),
     ...(context.runtimeSession?.attachForgeSink ? { onForgeChanged: context.runtimeSession.attachForgeSink } : {}),
     usage: seams.usage ?? (context.usage ??= createOmpUsageService({
       ...(seams.openUrl === undefined ? {} : { openUrl: seams.openUrl }),

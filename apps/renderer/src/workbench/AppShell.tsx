@@ -134,7 +134,7 @@ import { bestSessionHistoryEntry, sessionHistoryEntryWithPatch, type SessionHist
 import { DeleteSessionDialog } from "../history/DeleteSessionDialog";
 import { type ArchivedDeleteOutcome, type DeleteArchivedSessions } from "../history/sessionDeletion";
 
-import { preloadPage, HomePage, HistoryPage, StatisticsPage, EvaluationPage, CanvasWorkspace, MediaPage,
+import { preloadPage, HomePage, HistoryPage, StatisticsPage, EvaluationPage, CanvasWorkspace, MulticaPage, MediaPage,
   AgentHubPage, CapabilitiesPage, ModelConfigPage, SettingsPage, DiagnosticsPage } from "../secondaryPanels";
 
 /** 稳定的空 residents 列表：`?? []` 会让依赖它的 effect 每帧重跑。 */
@@ -4138,6 +4138,8 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             />
           ) : pageRoute === "canvas" ? (
             <CanvasWorkspace key={executionTarget.id ?? "local"} client={fileTargets.client(executionTarget.id)} runtimeAvailable={hubRuntimeConnected || runtime?.classification === "managed"} theme={theme} onToggleTheme={chrome.onToggleTheme} onHome={() => go("home")} />
+          ) : pageRoute === "multica" ? (
+            <MulticaPage client={fileTargets.client(executionTarget.id)} />
           ) : pageRoute === "media" ? (
             <MediaPage remote={!!executionTarget.id} capabilities={capabilities} client={client} workspaceId={hubWorkspaceId} sessionId={snapshot?.sessionId} runtimeAvailable={hubRuntimeConnected} onInsert={insertPreparedPrompt} onRoute={go} />
           ) : pageRoute === "evaluation" ? (

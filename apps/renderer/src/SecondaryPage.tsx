@@ -5,7 +5,7 @@ import { Icon, type IconName } from "./icons";
 import { pageDir, pagePhaseClass, useDeferredKey } from "./pageTransition";
 import { useI18n } from "./i18n";
 
-export type PageRoute = "home" | "workbench" | "canvas" | "history" | "agent-hub" | "capabilities" | "model-config" | "settings" | "diagnostics" | "media" | "evaluation" | "statistics";
+export type PageRoute = "home" | "workbench" | "canvas" | "multica" | "history" | "agent-hub" | "capabilities" | "model-config" | "settings" | "diagnostics" | "media" | "evaluation" | "statistics";
 
 /** The persistent AppNavRail is an additional entry point; the page header keeps
  *  the original full tab row so both surfaces stay in sync. Chat and Canvas are
@@ -34,6 +34,8 @@ function pageOrder(route: PageRoute): number {
   if (route === "statistics") return pageOrder("home") + 0.5;
   // The canvas is the workbench's other mode: it sits where the workbench entry does.
   if (route === "canvas") return pageOrder("workbench");
+  // Multica is a global destination beside the workbench modes, not a page tab.
+  if (route === "multica") return pageOrder("workbench");
   const at = PAGE_NAV_DEFS.findIndex((item) => item.id === route);
   return at < 0 ? PAGE_NAV_DEFS.length : at;
 }
@@ -58,7 +60,7 @@ export function isImmersiveRoute(route: PageRoute): boolean {
 }
 
 function isAppRoute(id: string): id is Exclude<PageRoute, "agent-hub"> {
-  return id === "home" || id === "workbench" || id === "canvas" || id === "history" || id === "capabilities" || id === "model-config" || id === "settings" || id === "diagnostics" || id === "media" || id === "evaluation" || id === "statistics";
+  return id === "home" || id === "workbench" || id === "canvas" || id === "multica" || id === "history" || id === "capabilities" || id === "model-config" || id === "settings" || id === "diagnostics" || id === "media" || id === "evaluation" || id === "statistics";
 }
 
 export function SecondaryPage({

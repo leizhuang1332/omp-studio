@@ -678,6 +678,14 @@ export interface HostGitLabService {
 }
 
 /** Host-owned GitHub CLI adapter. Tokens and gh configuration never cross this port. */
+/**
+ * Host-owned Multica app URL resolution. Reads local Multica configuration
+ * only; it never runs the Multica CLI and never returns a token.
+ */
+export interface HostMulticaService {
+  appUrl(): QueryResult<"multica.appUrl.get"> | Promise<QueryResult<"multica.appUrl.get">>;
+}
+
 export interface HostGitHubService {
   auth(input: QueryInput<"github.auth.get">): QueryResult<"github.auth.get"> | Promise<QueryResult<"github.auth.get">>;
   pullRequests(input: QueryInput<"github.pr.list">): QueryResult<"github.pr.list"> | Promise<QueryResult<"github.pr.list">>;

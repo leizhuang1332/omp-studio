@@ -60,11 +60,13 @@ import {
   type HostGitService,
   type HostGitHubService,
   type HostGitLabService,
+  type HostMulticaService,
 } from "./services.js";
 import type { SharedProjectReads, SharedArchiveTelemetry } from "./shared-reads.js";
 import { HistoryFacade } from "./facade/history.js";
 import { ModelsFacade } from "./facade/models.js";
 import { WorkspaceFacade } from "./facade/workspace.js";
+import { MulticaFacade } from "./facade/multica.js";
 import { RuntimeFacade } from "./facade/runtime.js";
 import { EvaluationsFacade } from "./facade/evaluations.js";
 import {
@@ -137,6 +139,8 @@ export interface StudioHostClientFacadeOptions {
   /** Optional Host-owned GitHub CLI adapter. Independent of Runtime availability. */
   readonly github?: HostGitHubService;
   readonly gitlab?: HostGitLabService;
+  /** Optional local Multica configuration reader (app URL only). */
+  readonly multica?: HostMulticaService;
   readonly onForgeChanged?: (listener: (workspaceId: import("@omp-studio/client-contract").WorkspaceId) => void) => () => void;
   readonly usage?: HostUsageService;
   /** Bounded idempotency registry capacity (default 512). */
@@ -225,6 +229,7 @@ export class StudioHostClientFacade implements ClientTransport {
   readonly #history: HistoryFacade;
   readonly #models: ModelsFacade;
   readonly #workspace: WorkspaceFacade;
+  readonly #multica: MulticaFacade;
   readonly #evaluations: EvaluationsFacade;
 
   get runtimeInstallInProgress(): boolean {
@@ -257,6 +262,7 @@ export class StudioHostClientFacade implements ClientTransport {
     this.#history = new HistoryFacade(context);
     this.#models = new ModelsFacade(context);
     this.#workspace = new WorkspaceFacade(context);
+    this.#multica = new MulticaFacade(context);
     this.#evaluations = new EvaluationsFacade(context);
     this.#runtime.start();
     const onResidentsChanged = options.residents?.onChanged;
@@ -331,7 +337,7 @@ export class StudioHostClientFacade implements ClientTransport {
   }
 
   async #dispatchQuery(request: ClientQueryRequest): Promise<ClientQueryResponse> {
-    const domain = [this.#history, this.#models, this.#workspace, this.#evaluations].find(handler => handler.handlesQuery(request.queryName));
+    const domain = [this.#history, this.#models, this.#workspace, this.#multica, this.#evaluations].find(handler => handler.handlesQuery(request.queryName));
     return (domain ?? this.#runtime).query(request) as Promise<ClientQueryResponse>;
   }
 

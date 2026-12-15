@@ -73,6 +73,12 @@ export function applyPreviewBrowserCommand(state: ManagedBrowserPreviewState, co
     case "devtools": return update({ ...state, control: "human" }, command.pageId, { devtools: !state.pages.find(page => page.id === command.pageId)!.devtools });
     case "pick": return { ...state, control: "human" };
     case "space-create": return { ...state, spaces: [...state.spaces, { id: `preview-space-${state.previewNextId}`, name: command.name }], previewNextId: state.previewNextId + 1 };
+    case "space-ensure": {
+      const existing = state.spaces.find(space => space.id === command.spaceId);
+      return existing
+        ? { ...state, spaces: state.spaces.map(space => space.id === command.spaceId ? { ...space, name: command.name } : space) }
+        : { ...state, spaces: [...state.spaces, { id: command.spaceId, name: command.name }] };
+    }
     case "settings": return { ...state, settings: { ...state.settings, ...command.settings } };
     case "permission-forget": return { ...state, permissions: state.permissions.filter(permission => permission.spaceId !== command.spaceId || permission.origin !== command.origin || permission.permission !== command.permission) };
     case "download-cancel": return { ...state, downloads: state.downloads.map(download => download.id === command.downloadId ? { ...download, state: "cancelled" } : download) };

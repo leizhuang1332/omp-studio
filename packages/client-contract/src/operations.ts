@@ -231,6 +231,8 @@ export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, Runti
   "github.pr.list": Omit<ForgeListInput, "kind">;
   "github.pr.get": ForgeTarget & { readonly number: number };
   "github.pr.checks": ForgeTarget & { readonly number: number };
+  /** Browser-facing Multica app origin resolved from local Multica config. */
+  "multica.appUrl.get": EmptyInput;
 }
 
 export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryKind>, Pick<import("@omp-studio/studio-protocol").SecretsResultMap, SecretsQueryKind>, Omit<RuntimeViewResultMap, "runtime.views.workbenchRead">, WorkbenchViewResults, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]>, GitLabQueryResultMap {
@@ -327,6 +329,7 @@ export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryK
   "github.pr.list": GitHubPullRequestListReadModel;
   "github.pr.get": GitHubPullRequestDetailReadModel;
   "github.pr.checks": GitHubChecksReadModel;
+  "multica.appUrl.get": import("./multica.js").MulticaAppUrlReadModel;
 }
 
 export type QueryName = keyof QueryInputMap & keyof QueryResultMap;

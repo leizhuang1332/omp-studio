@@ -431,6 +431,7 @@ const QUERY_INPUTS = {
   "secrets.listMeta": { sessionId: SESSION_ID },
   "secrets.remove": { sessionId: SESSION_ID, id: "fixture-secret" },
   "secrets.activate": { sessionId: SESSION_ID, id: "fixture-secret" },
+  "multica.appUrl.get": {},
 } satisfies { readonly [K in QueryName]: QueryInput<K> };
 
 const QUERY_RESPONSES = {
@@ -864,6 +865,7 @@ const QUERY_RESPONSES = {
   "secrets.listMeta": { ok: false, queryName: "secrets.listMeta", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
   "secrets.remove": { ok: false, queryName: "secrets.remove", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
   "secrets.activate": { ok: false, queryName: "secrets.activate", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
+  "multica.appUrl.get": { ok: true, queryName: "multica.appUrl.get", result: { url: "https://multica.example", source: "cli-config" } },
 } satisfies { readonly [K in QueryName]: ClientQueryResponse<K> };
 
 const COMMAND_RUNTIME_INSTALL: ClientCommandRequest<"runtime.install"> = {

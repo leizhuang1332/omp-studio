@@ -563,6 +563,10 @@ export class DesktopManagedBrowser {
       case "pick": await this.#control(sessionId, "human"); await this.#startPicking(command.pageId); break;
       case "stop-picking": for (const page of this.pages(sessionId)) this.#stopPicking(this.#pages.get(page.id)); break;
       case "space-create": if (!command.name.trim()) throw new Error("Enter a browser space name."); this.store.addSpace(command.name.trim()); break;
+      case "space-ensure": {
+        if (!command.spaceId.trim() || !command.name.trim()) throw new Error("Enter a browser space name.");
+        this.store.ensureSpace(command.spaceId.trim(), command.name.trim()); break;
+      }
       case "settings": {
         if (command.settings.maxTabs !== undefined && (!Number.isInteger(command.settings.maxTabs) || command.settings.maxTabs < 1)) throw new Error("The tab limit must be a positive integer.");
         const settings = { ...command.settings };

@@ -1,7 +1,7 @@
 import type { DockPinMode, DockRect, DockScope } from "../dock/types";
 import type { ApprovalMode, ChatSystemPromptConfig, SessionKind, SessionThinkingSelector } from "@omp-studio/studio-protocol";
 import type { ConversationSnapLayout, SnapTemplate } from "./snap";
-export type WorkspaceRoute = "home" | "workbench" | "canvas" | "history" | "agent-hub" | "capabilities" | "model-config" | "settings" | "diagnostics" | "media" | "evaluation" | "statistics";
+export type WorkspaceRoute = "home" | "workbench" | "canvas" | "multica" | "history" | "agent-hub" | "capabilities" | "model-config" | "settings" | "diagnostics" | "media" | "evaluation" | "statistics";
 export type ConversationRef = {
   targetId: string | null;
   workspaceId?: string | undefined;

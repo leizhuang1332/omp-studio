@@ -180,6 +180,12 @@ export type ManagedBrowserCommand = {
 			action: "space-create";
 			name: string;
 	  }
+	/** Idempotent fixed-ID space; used by product pages that own a dedicated space. */
+	| {
+			action: "space-ensure";
+			spaceId: string;
+			name: string;
+	  }
 	| {
 			action: "settings";
 			settings: Partial<ManagedBrowserSettings>;

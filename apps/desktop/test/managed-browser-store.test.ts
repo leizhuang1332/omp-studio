@@ -119,3 +119,13 @@ test("reading chats without pages does not grow the browser session archive", as
   const saved = JSON.parse(await readFile(join(directory, "browser.json"), "utf8"));
   assert.deepEqual(saved.sessions.map((entry: { sessionId: string }) => entry.sessionId), ["opened"]);
 });
+
+test("ensureSpace is idempotent by id and renames in place", async context => {
+  const { store } = await fixture(context);
+  store.ensureSpace("multica", "Multica");
+  store.ensureSpace("multica", "Multica");
+  assert.deepEqual(store.state("alpha").spaces.filter(space => space.id === "multica"), [{ id: "multica", name: "Multica" }]);
+  store.ensureSpace("multica", "Multica Inbox");
+  const spaces = store.state("alpha").spaces.filter(space => space.id === "multica");
+  assert.deepEqual(spaces, [{ id: "multica", name: "Multica Inbox" }]);
+});

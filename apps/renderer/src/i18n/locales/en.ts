@@ -1056,6 +1056,7 @@ export const en: LocaleDictionary = {
     "home": "Home",
     "chat": "Chat",
     "canvas": "Canvas",
+    "multica": "Multica",
     "workbench": "Workbench",
     "history": "History",
     "capabilities": "Capabilities",

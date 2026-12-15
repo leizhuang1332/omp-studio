@@ -51,6 +51,7 @@ export type {
   HostGitService,
   HostGitHubService,
   HostGitLabService,
+  HostMulticaService,
 } from "./services.js";
 
 export {

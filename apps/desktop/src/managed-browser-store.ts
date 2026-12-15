@@ -98,6 +98,14 @@ export class ManagedBrowserStore {
   control(sessionId: string, control: ManagedBrowserControl): void { this.#session(sessionId).control = control; this.#changed(sessionId); }
   connection(sessionId: string, connection: ManagedBrowserConnection): void { this.#session(sessionId).connection = connection; this.options.changed?.(sessionId); }
   addSpace(name: string): ManagedBrowserSpace { const space = { id: randomUUID(), name }; this.#spaces.push(space); this.#changedAll(); return space; }
+  ensureSpace(spaceId: string, name: string): ManagedBrowserSpace {
+    const existing = this.#spaces.find(space => space.id === spaceId);
+    if (existing) { if (existing.name !== name) { existing.name = name; this.#changedAll(); } return existing; }
+    const space = { id: spaceId, name };
+    this.#spaces.push(space);
+    this.#changedAll();
+    return space;
+  }
   settings(patch: Partial<ManagedBrowserSettings>): void { Object.assign(this.#settings, patch); this.#changedAll(); }
   permissionFor(spaceId: string, origin: string, permission: string): ManagedBrowserPermission | undefined { return this.#permissions.find(entry => entry.spaceId === spaceId && entry.origin === origin && entry.permission === permission); }
   permission(value: ManagedBrowserPermission): void {
