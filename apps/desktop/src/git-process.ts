@@ -20,6 +20,8 @@ export interface ProcessRunOptions {
   readonly domain?: "git" | "github";
   readonly phase?: string;
   readonly allowedExitCodes?: ReadonlyArray<number>;
+  /** 边跑边读 stderr 的片段：`git clone/fetch --progress` 的进度就写在这里。 */
+  readonly onStderr?: (chunk: string) => void;
 }
 
 export interface ProcessRunResult {
@@ -161,6 +163,7 @@ export class HostProcessRunner {
       stderrBytes += chunk.byteLength;
       if (stderrBytes > outputLimit) { overflow = true; killTree(child); return; }
       stderr.push(chunk);
+      options.onStderr?.(chunk.toString("utf8"));
     });
     let timedOut = false;
     const timer = setTimeout(() => {

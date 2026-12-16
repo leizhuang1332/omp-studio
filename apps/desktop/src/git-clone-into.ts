@@ -2,10 +2,11 @@ import { lstat, realpath } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { resolve } from "node:path";
 
-import type { ClientError, CommandRequestId, GitOperation, GitOperationResult, WorkspaceId } from "@omp-studio/client-contract";
+import type { ClientError, CommandRequestId, GitOperation, GitOperationResult, OperationProgress, WorkspaceId } from "@omp-studio/client-contract";
 import { relativeWorkspacePath, type WorkspaceRegistry } from "@omp-studio/studio-host";
 
 import { desktopText } from "./desktop-language-shared.js";
+import { createGitProgressParser } from "./git-progress.js";
 import type { ProcessRunResult } from "./git-process.js";
 
 /**
@@ -37,8 +38,10 @@ export interface CloneIntoDependencies {
   readonly git: (
     cwd: string,
     args: ReadonlyArray<string>,
-    options: { readonly requestId: CommandRequestId; readonly timeoutMs: number; readonly outputLimit?: number; readonly phase: string },
+    options: { readonly requestId: CommandRequestId; readonly timeoutMs: number; readonly outputLimit?: number; readonly phase: string; readonly onStderr?: (chunk: string) => void },
   ) => Promise<ProcessRunResult>;
+  /** 克隆进度事件；批量克隆按 requestId 对应到各自的弹窗行。 */
+  readonly onProgress: (progress: OperationProgress) => void;
   readonly assertRef: (value: string) => string;
   readonly assertRemoteUrl: (value: string) => string;
   readonly sanitizeDirectoryName: (value: string) => string;
@@ -149,11 +152,21 @@ export async function cloneIntoDirectory(
   // 同一批里已判定 SSH 不通时带 skipSsh，不再探测。
   const useSsh = ssh !== undefined && operation.skipSsh !== true && (await sshReachable(deps, parent, deps.assertRemoteUrl(ssh), requestId));
   const url = useSsh ? ssh : source;
-  await deps.git(parent, ["clone", ...(from ? ["--branch", deps.assertRef(from)] : []), "--", deps.assertRemoteUrl(url), target], {
+  // `--progress` 即使在非 tty 下也会把进度写到 stderr；解析后按 `cloning.*` 阶段发出去。
+  const parser = createGitProgressParser((update) => deps.onProgress({
+    requestId,
+    domain: "git",
+    phase: `cloning.${update.phase}`,
+    message: update.percent === undefined ? "" : `${update.percent}%`,
+    ...(update.percent === undefined ? {} : { percent: update.percent }),
+    ...(update.receivedBytes === undefined ? {} : { receivedBytes: update.receivedBytes }),
+  }));
+  await deps.git(parent, ["clone", "--progress", ...(from ? ["--branch", deps.assertRef(from)] : []), "--", deps.assertRemoteUrl(url), target], {
     requestId,
     timeoutMs: CLONE_TIMEOUT_MS,
     outputLimit: CLONE_OUTPUT_LIMIT,
     phase: "cloning",
+    onStderr: parser,
   });
   const path = parentPath ? `${parentPath}/${name}` : name;
   if (to !== undefined) await switchToNewBranch(deps, target, to, requestId, path);

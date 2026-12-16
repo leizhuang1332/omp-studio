@@ -22,19 +22,48 @@ export interface CloneIntoSubmit {
   readonly toBranch: string;
 }
 
+/** 克隆进度事件里与显示有关的部分；由 `operation.progress` 按 requestId 归到某一行。 */
+export interface CloneIntoProgress {
+  /** `preparing` / `receiving` / `resolving` / `checkout`，来自 Host 的 `cloning.<phase>`。 */
+  readonly phase: string;
+  readonly percent?: number | undefined;
+  readonly receivedBytes?: number | undefined;
+}
+
 /** 批量克隆里一行的状态，由 ExplorerCloneInto 维护。 */
 export type CloneIntoRow =
   | { readonly key: string; readonly name: string; readonly status: "waiting" }
-  | { readonly key: string; readonly name: string; readonly status: "running" }
+  | { readonly key: string; readonly name: string; readonly status: "running"; readonly progress?: CloneIntoProgress | undefined }
   | { readonly key: string; readonly name: string; readonly status: "done"; readonly path: string; readonly via: "ssh" | "http" | undefined }
   | { readonly key: string; readonly name: string; readonly status: "failed"; readonly message: string }
   | { readonly key: string; readonly name: string; readonly status: "cancelled" };
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+const PHASE_KEYS: Record<string, string> = {
+  preparing: "phasePreparing",
+  receiving: "phaseReceiving",
+  resolving: "phaseResolving",
+  checkout: "phaseCheckout",
+};
 
 const rowText = (row: CloneIntoRow, t: I18nContextValue["t"]): string => {
   const P = "forkExt.cloneInto.batch";
   switch (row.status) {
     case "waiting": return t(`${P}.waiting`);
-    case "running": return t(`${P}.running`);
+    case "running": {
+      if (row.progress === undefined) return t(`${P}.running`);
+      const phase = t(`${P}.${PHASE_KEYS[row.progress.phase] ?? "phaseReceiving"}`);
+      const size = row.progress.receivedBytes === undefined ? "" : ` · ${formatBytes(row.progress.receivedBytes)}`;
+      return row.progress.percent === undefined
+        ? `${phase}${size}`
+        : t(`${P}.runningProgress`, { phase, percent: row.progress.percent, size });
+    }
     case "done": return row.via ? t(`${P}.doneVia`, { path: row.path, via: row.via }) : t(`${P}.done`, { path: row.path });
     case "failed": return t(`${P}.failed`, { message: row.message });
     case "cancelled": return t(`${P}.cancelled`);

@@ -10,7 +10,7 @@ import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
-import { CloneIntoDialog, type CloneIntoRow, type CloneIntoSubmit } from "./CloneIntoDialog";
+import { CloneIntoDialog, type CloneIntoProgress, type CloneIntoRow, type CloneIntoSubmit } from "./CloneIntoDialog";
 import { cancelGitCommand, cloneIntoProject, type CloneIntoRepository } from "./cloneIntoProject";
 
 /** 同时克隆的仓库数上限。 */
@@ -70,6 +70,8 @@ export function ExplorerCloneInto({ client, workspaceId, parentPath, disabled, o
   const [error, setError] = useState<string | undefined>(undefined);
   /** 在途命令：克隆项 → requestId，取消时逐个中止。 */
   const activeRequests = useRef(new Map<string, CommandRequestId>());
+  /** 每个克隆项最近一次进度；worker 改写行状态时用它合并回去。 */
+  const cloneProgress = useRef(new Map<string, CloneIntoProgress>());
   const cancelRequested = useRef(false);
   /** 这一批里已判定 SSH 不通的主机。 */
   const sshDownHosts = useRef(new Set<string>());
@@ -89,7 +91,13 @@ export function ExplorerCloneInto({ client, workspaceId, parentPath, disabled, o
   const cloneAll = async (items: CloneItem[], shared: { workspaceId: WorkspaceId; parentPath: string | undefined; fromBranch: string | undefined; toBranch: string | undefined }): Promise<void> => {
     const queue = [...items];
     const states = new Map<string, CloneIntoRow>(items.map(item => [item.key, { key: item.key, name: item.name, status: "waiting" } as CloneIntoRow]));
-    const publish = () => { if (alive.current) setRows([...states.values()]); };
+    const publish = () => {
+      if (!alive.current) return;
+      setRows([...states.values()].map(row => {
+        const progress = cloneProgress.current.get(row.key);
+        return progress === undefined || row.status !== "running" ? row : { ...row, progress };
+      }));
+    };
     publish();
     const worker = async (): Promise<void> => {
       for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
@@ -117,6 +125,17 @@ export function ExplorerCloneInto({ client, workspaceId, parentPath, disabled, o
               activeRequests.current.set(item.key, requestId);
               // 命令被接受时用户已经点过取消：立刻中止这一条。
               if (cancelRequested.current) void cancelGitCommand(client, shared.workspaceId, requestId).catch(() => undefined);
+            },
+            onProgress: (progress) => {
+              if (progress.domain !== "git" || !progress.phase.startsWith("cloning.")) return;
+              const update: CloneIntoProgress = {
+                phase: progress.phase.slice("cloning.".length),
+                ...(progress.percent === undefined ? {} : { percent: progress.percent }),
+                ...(progress.receivedBytes === undefined ? {} : { receivedBytes: progress.receivedBytes }),
+              };
+              cloneProgress.current.set(item.key, update);
+              if (!alive.current) return;
+              setRows(current => current?.map(row => row.key === item.key && row.status === "running" ? { ...row, progress: update } : row));
             },
           });
           if (host !== undefined && !skipSsh && result.via === "http") sshDownHosts.current.add(host);
@@ -170,6 +189,7 @@ export function ExplorerCloneInto({ client, workspaceId, parentPath, disabled, o
     ];
     cancelRequested.current = false;
     activeRequests.current.clear();
+    cloneProgress.current.clear();
     sshDownHosts.current.clear();
     setBusy(true);
     setError(undefined);

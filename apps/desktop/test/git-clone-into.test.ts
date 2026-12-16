@@ -76,7 +76,7 @@ test("cloneInto lands in the selected project folder without registering a works
     assert.equal(result.path, "libs/widgets");
     assert.equal(runner.calls.length, 1);
     assert.equal(runner.calls[0]?.command, "git");
-    assert.deepEqual(runner.calls[0]?.args, ["clone", "--", "https://github.com/acme/widgets.git", join(project, "libs", "widgets")]);
+    assert.deepEqual(runner.calls[0]?.args, ["clone", "--progress", "--", "https://github.com/acme/widgets.git", join(project, "libs", "widgets")]);
     assert.equal(runner.calls[0]?.cwd, join(project, "libs"));
     assert.equal(runner.calls[0]?.phase, "cloning");
     assert.equal(runner.calls[0]?.requestId, "clone-into");
@@ -97,7 +97,7 @@ test("cloneInto defaults to the project root, derives the folder name and saniti
     const derived = await service.execute({ workspaceId, operation: { kind: "cloneInto", url: "git@github.com:acme/tools.git/" } }, request("clone-root"));
     assert.equal(derived.path, "tools");
     assert.equal(runner.calls[0]?.cwd, project);
-    assert.deepEqual(runner.calls[0]?.args, ["clone", "--", "git@github.com:acme/tools.git/", join(project, "tools")]);
+    assert.deepEqual(runner.calls[0]?.args, ["clone", "--progress", "--", "git@github.com:acme/tools.git/", join(project, "tools")]);
 
     const named = await service.execute(
       { workspaceId, operation: { kind: "cloneInto", url: "https://example.invalid/acme/tools", parentPath: "libs", directoryName: "My Tools" } },
@@ -152,7 +152,7 @@ test("cloneInto checks out From and creates To from it after the clone", async (
       request("clone-from"),
     );
     assert.equal(fromOnly.path, "libs/widgets");
-    assert.deepEqual(commands(), [["clone --branch develop -- " + url + " " + target, join(project, "libs"), "clone-from"]]);
+    assert.deepEqual(commands(), [["clone --progress --branch develop -- " + url + " " + target, join(project, "libs"), "clone-from"]]);
     runner.calls.length = 0;
 
     const fromAndTo = await service.execute(
@@ -162,7 +162,7 @@ test("cloneInto checks out From and creates To from it after the clone", async (
     assert.equal(fromAndTo.path, "libs/widgets");
     assert.deepEqual(commands(), [
       ["check-ref-format --branch feature/x", join(project, "libs"), "clone-from-to"],
-      ["clone --branch develop -- " + url + " " + target, join(project, "libs"), "clone-from-to"],
+      ["clone --progress --branch develop -- " + url + " " + target, join(project, "libs"), "clone-from-to"],
       ["branch --show-current", target, "clone-from-to"],
       ["switch -c feature/x", target, "clone-from-to"],
     ]);
@@ -173,7 +173,7 @@ test("cloneInto checks out From and creates To from it after the clone", async (
       { workspaceId, operation: { kind: "cloneInto", url, parentPath: "libs", fromBranch: "develop", toBranch: "develop" } },
       request("clone-same"),
     );
-    assert.deepEqual(commands().map((command) => command[0]), ["check-ref-format --branch develop", "clone --branch develop -- " + url + " " + target, "branch --show-current"]);
+    assert.deepEqual(commands().map((command) => command[0]), ["check-ref-format --branch develop", "clone --progress --branch develop -- " + url + " " + target, "branch --show-current"]);
   } finally {
     service.dispose();
     await rm(root, { recursive: true, force: true });
@@ -213,31 +213,31 @@ test("cloneInto probes SSH for a pool repository and falls back to HTTP", async 
     assert.equal(overSsh.via, "ssh");
     assert.deepEqual(commands(), [
       ["ls-remote -- " + urlSsh, join(project, "libs"), "pool-ssh", 10_000],
-      ["clone -- " + urlSsh + " " + target, join(project, "libs"), "pool-ssh", 600_000],
+      ["clone --progress -- " + urlSsh + " " + target, join(project, "libs"), "pool-ssh", 600_000],
     ]);
     runner.calls.length = 0;
 
     runner.sshReachable = false;
     const overHttp = await service.execute({ workspaceId, operation: { kind: "cloneInto", repository, parentPath: "libs" } }, request("pool-http"));
     assert.equal(overHttp.via, "http");
-    assert.deepEqual(argv(), ["ls-remote -- " + urlSsh, "clone -- " + urlHttp + " " + target]);
+    assert.deepEqual(argv(), ["ls-remote -- " + urlSsh, "clone --progress -- " + urlHttp + " " + target]);
     runner.calls.length = 0;
 
     // 同一批里已判定 SSH 不通：带 skipSsh 时不再探测。
     const skipped = await service.execute({ workspaceId, operation: { kind: "cloneInto", repository, parentPath: "libs", skipSsh: true } }, request("pool-skip"));
     assert.equal(skipped.via, "http");
-    assert.deepEqual(argv(), ["clone -- " + urlHttp + " " + target]);
+    assert.deepEqual(argv(), ["clone --progress -- " + urlHttp + " " + target]);
     runner.calls.length = 0;
 
     // 只有 HTTP 的仓库直接克隆；手输地址不探测，也没有 via。
     const httpOnly = await service.execute({ workspaceId, operation: { kind: "cloneInto", repository: { urlHttp: "http://example.invalid/acme/http-only.git" }, parentPath: "libs" } }, request("pool-http-only"));
     assert.equal(httpOnly.path, "libs/http-only");
     assert.equal(httpOnly.via, "http");
-    assert.deepEqual(argv(), ["clone -- http://example.invalid/acme/http-only.git " + join(project, "libs", "http-only")]);
+    assert.deepEqual(argv(), ["clone --progress -- http://example.invalid/acme/http-only.git " + join(project, "libs", "http-only")]);
     runner.calls.length = 0;
     const typed = await service.execute({ workspaceId, operation: { kind: "cloneInto", url: "https://example.invalid/acme/typed", parentPath: "libs" } }, request("typed"));
     assert.equal(typed.via, undefined);
-    assert.deepEqual(argv(), ["clone -- https://example.invalid/acme/typed " + join(project, "libs", "typed")]);
+    assert.deepEqual(argv(), ["clone --progress -- https://example.invalid/acme/typed " + join(project, "libs", "typed")]);
     runner.calls.length = 0;
 
     // 既没有手输地址，仓库池条目也没有地址：不运行 Git。

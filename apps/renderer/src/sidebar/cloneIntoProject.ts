@@ -1,4 +1,4 @@
-import type { CommandRequestId, GitOperationResult, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { ClientEvent, CommandRequestId, GitOperationResult, OperationProgress, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { waitReceipt } from "../hostError";
 
 /** 来自仓库池的仓库：Host 先探测 `urlSsh`，不通就走 `urlHttp`。 */
@@ -26,6 +26,8 @@ export interface CloneIntoProjectInput {
   readonly toBranch: string | undefined;
   /** 命令被 Host 接受后回报它的 requestId，供 cancelGitCommand() 使用。 */
   readonly onStarted?: (requestId: CommandRequestId) => void;
+  /** 克隆期间 Host 推送的进度事件（`operation.progress`）。 */
+  readonly onProgress?: (progress: OperationProgress) => void;
 }
 
 /** 克隆结果：新目录的工作区相对路径；仓库池的仓库还带实际使用的传输。 */
@@ -59,7 +61,11 @@ export async function cloneIntoProject(input: CloneIntoProjectInput): Promise<Cl
   });
   input.onStarted?.(handle.requestId);
   // 克隆没有合适的协议期限：git 进程的超时由 Host 自己掌握。
-  const result = await waitReceipt<GitOperationResult>(client, handle.requestId, null);
+  const result = await waitReceipt<GitOperationResult>(client, handle.requestId, null, {
+    onEvent: (event: ClientEvent) => {
+      if (event.kind === "operation.progress" && event.progress.requestId === handle.requestId) input.onProgress?.(event.progress);
+    },
+  });
   if (result.path === undefined) throw new Error("cloneInto receipt did not report the cloned path");
   return { path: result.path, ...(result.via ? { via: result.via } : {}) };
 }

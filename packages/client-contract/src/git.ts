@@ -321,6 +321,10 @@ export interface OperationProgress {
   readonly phase: string;
   readonly message: string;
   readonly percent?: number;
+  /** 已经收到的字节数，工具报告了才有（git clone/fetch 的 `--progress`）。 */
+  readonly receivedBytes?: number;
+  /** 预计总字节数，工具报告了才有。 */
+  readonly totalBytes?: number;
 }
 
 export interface GitRepositoryChanged {

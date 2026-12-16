@@ -34,6 +34,7 @@ import type { StoredWorkspace, WorkspaceRegistry } from "@omp-studio/studio-host
 import { GitWriteQueue, HostProcessError, HostProcessRunner } from "./git-process.js";
 import { LOG_PRETTY_FORMAT, parseLogRecords, parseNameStatus, sanitizeLogText } from "./git-log.js";
 import { cloneIntoDirectory } from "./git-clone-into.js"; // [fork-seam] fork 自有，见 doc/fork-seams.md
+import { createGitProgressParser } from "./git-progress.js";
 
 const DIFF_LIMIT = 2 * 1024 * 1024;
 const READ_TIMEOUT = 60_000;
@@ -524,7 +525,7 @@ export class DesktopGitService implements HostGitService {
     return workspace;
   }
 
-  async #git(cwd: string, args: ReadonlyArray<string>, options: { requestId?: CommandRequestId; stdin?: string; timeoutMs?: number; outputLimit?: number; readOnly?: boolean; phase?: string } = {}) {
+  async #git(cwd: string, args: ReadonlyArray<string>, options: { requestId?: CommandRequestId; stdin?: string; timeoutMs?: number; outputLimit?: number; readOnly?: boolean; phase?: string; onStderr?: (chunk: string) => void } = {}) {
     try {
       return await this.#runner.run({ command: "git", args, cwd, ...options, domain: "git" });
     } catch (error) {
@@ -1062,7 +1063,7 @@ export class DesktopGitService implements HostGitService {
     try {
       if (operation.kind === "clone") return await this.#clone(operation, requestId);
       if (input.workspaceId === undefined) throw clientError("INVALID_ARGUMENT", "workspaceId is required for this Git operation");
-      if (operation.kind === "cloneInto") return await cloneIntoDirectory(operation, input.workspaceId, requestId, { registry: this.options.registry, git: this.#git.bind(this), assertRemoteUrl, assertRef, sanitizeDirectoryName, normalizeRelativePath }); // [fork-seam] fork 自有：实现与校验都在 git-clone-into.ts，见 doc/fork-seams.md
+      if (operation.kind === "cloneInto") return await cloneIntoDirectory(operation, input.workspaceId, requestId, { registry: this.options.registry, git: this.#git.bind(this), onProgress: (progress) => this.#runner.emit(progress), assertRemoteUrl, assertRef, sanitizeDirectoryName, normalizeRelativePath }); // [fork-seam] fork 自有：实现与校验都在 git-clone-into.ts，见 doc/fork-seams.md
       if (operation.kind === "init") {
         const workspace = this.#workspace(input.workspaceId);
         await this.#git(workspace.canonicalPath, ["init"], { requestId, timeoutMs: WRITE_TIMEOUT, phase: "initializing" });
@@ -1089,8 +1090,17 @@ export class DesktopGitService implements HostGitService {
     const target = resolve(parent, name);
     const escaped = relative(parent, target);
     if (escaped === ".." || escaped.startsWith(`..${sep}`)) throw clientError("INVALID_ARGUMENT", "Clone destination escapes the selected directory");
+    // 新项目克隆也把 `--progress` 的进度转成事件，设置页和弹窗按 requestId 显示。
+    const parser = createGitProgressParser((update) => this.#runner.emit({
+      requestId,
+      domain: "git",
+      phase: `cloning.${update.phase}`,
+      message: update.percent === undefined ? "" : `${update.percent}%`,
+      ...(update.percent === undefined ? {} : { percent: update.percent }),
+      ...(update.receivedBytes === undefined ? {} : { receivedBytes: update.receivedBytes }),
+    }));
     try {
-      await this.#runner.run({ command: "git", args: ["clone", "--", assertRemoteUrl(operation.url), target], cwd: parent, requestId, domain: "git", phase: "cloning", timeoutMs: NETWORK_TIMEOUT, outputLimit: 16 * 1024 * 1024 });
+      await this.#runner.run({ command: "git", args: ["clone", "--progress", "--", assertRemoteUrl(operation.url), target], cwd: parent, requestId, domain: "git", phase: "cloning", timeoutMs: NETWORK_TIMEOUT, outputLimit: 16 * 1024 * 1024, onStderr: parser });
     } catch (error) {
       throw displayError(error, parent);
     }
