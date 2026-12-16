@@ -17,6 +17,7 @@ const PANEL_ZH_LABELS: Record<string, { title?: string; menuTitle?: string }> = 
   "request-debug": { title: "请求调试", menuTitle: "请求调试 · Request debug" },
   "idea-git-diff": { title: "差异" },
   "clone-into": { title: "克隆 Git 仓库" },
+  search: { title: "搜索", menuTitle: "全局搜索 · Find in Files" },
 };
 
 export function localizePanelDefinition(definition: PanelDefinition, zh: boolean): PanelDefinition {
@@ -29,6 +30,7 @@ export const WORKBENCH_PANELS: readonly PanelDefinition[] = [
   { id: "disassembler", title: "Disassembler", icon: "cpu", minHeight: 200, initialHeight: 360 },
   { id: "disassembler-quick", title: "Disassembler", menuTitle: "Disassembler Quick Card", icon: "cpu", minHeight: 78, initialHeight: 220 },
   { id: "files", title: "Explorer", icon: "file-tree" },
+  { id: "search", internal: true, title: "Search", menuTitle: "Find in Files", icon: "search", minHeight: 260, initialHeight: 480 },
   { id: "file-browser", chatCompatible: true, title: "File Browser", icon: "drive", minHeight: 260, initialHeight: 420 },
   { id: "changes", title: "Changes", icon: "diff", meter: true },
   { id: "git", title: "Git", icon: "branch", meter: true },

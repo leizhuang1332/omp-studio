@@ -30,6 +30,7 @@ export const APP_MENU_ACCELERATORS: Readonly<Record<AppMenuCommand, string | und
   "file.newChat": "Shift+Command+O",
   "file.openProject": "Command+O",
   "view.commandPalette": "Command+K",
+  "view.globalSearch": "Shift+Command+F",
   "view.toggleSidebar": "Command+B",
   "view.toggleBottomPanel": "Command+J",
   "view.toggleSkills": "Shift+Command+K",
@@ -60,6 +61,7 @@ interface MenuStrings {
   readonly selectAll: string;
   readonly view: string;
   readonly commandPalette: string;
+  readonly globalSearch: string;
   readonly toggleSidebar: string;
   readonly toggleBottomPanel: string;
   readonly skills: string;
@@ -87,6 +89,7 @@ export function appMenuStrings(locale: string, appName = "OMP Studio"): MenuStri
       showAll: "全部显示", quit: `退出 ${appName}`, file: "文件", newChat: "新对话", openProject: "打开项目…",
       closeWindow: "关闭窗口", edit: "编辑", undo: "撤销", redo: "重做", cut: "剪切", copy: "拷贝", paste: "粘贴",
       pasteAndMatchStyle: "粘贴并匹配样式", delete: "删除", selectAll: "全选", view: "显示", commandPalette: "命令面板",
+      globalSearch: "在文件中查找…",
       toggleSidebar: "显示/隐藏侧栏", toggleBottomPanel: "显示/隐藏底部面板", skills: "Skills", actualSize: "实际大小",
       zoomIn: "放大", zoomOut: "缩小", fullScreen: "进入全屏幕", reload: "重新载入", forceReload: "强制重新载入",
       devTools: "开发者工具", window: "窗口", minimize: "最小化", zoom: "缩放", front: "前置全部窗口", help: "帮助",
@@ -98,7 +101,7 @@ export function appMenuStrings(locale: string, appName = "OMP Studio"): MenuStri
     showAll: "Show All", quit: `Quit ${appName}`, file: "File", newChat: "New Conversation", openProject: "Open Project…",
     closeWindow: "Close Window", edit: "Edit", undo: "Undo", redo: "Redo", cut: "Cut", copy: "Copy", paste: "Paste",
     pasteAndMatchStyle: "Paste and Match Style", delete: "Delete", selectAll: "Select All", view: "View",
-    commandPalette: "Command Palette", toggleSidebar: "Toggle Sidebar", toggleBottomPanel: "Toggle Bottom Panel",
+    commandPalette: "Command Palette", globalSearch: "Find in Files…", toggleSidebar: "Toggle Sidebar", toggleBottomPanel: "Toggle Bottom Panel",
     skills: "Skills", actualSize: "Actual Size", zoomIn: "Zoom In", zoomOut: "Zoom Out", fullScreen: "Enter Full Screen",
     reload: "Reload", forceReload: "Force Reload", devTools: "Developer Tools", window: "Window", minimize: "Minimize",
     zoom: "Zoom", front: "Bring All to Front", help: "Help", shortcuts: "Keyboard Shortcuts", tutorial: "Tutorial",
@@ -153,6 +156,7 @@ export function buildApplicationMenuTemplate(options: AppMenuOptions): MenuItemC
       label: s.view,
       submenu: [
         command(s.commandPalette, "view.commandPalette"),
+        command(s.globalSearch, "view.globalSearch"),
         command(s.toggleSidebar, "view.toggleSidebar"),
         command(s.toggleBottomPanel, "view.toggleBottomPanel"),
         command(s.skills, "view.toggleSkills"),

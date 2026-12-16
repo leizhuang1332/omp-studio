@@ -155,6 +155,7 @@ export type ShellChrome = {
   hiddenPreviewThreads: ReadonlySet<string>;
   onOpenCapabilities: (tab?: CapTab, name?: string) => void;
   onOpenPalette: () => void;
+  onOpenGlobalSearch: () => void;
   paletteOpen: boolean;
   onToggleOmpMenu: () => void;
   ompMenuOpen: boolean;

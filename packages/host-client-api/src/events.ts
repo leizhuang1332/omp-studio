@@ -28,6 +28,7 @@ import type {
   Unsubscribe,
   OperationProgress,
   GitRepositoryChanged,
+  WorkspaceSearchBatch,
 } from "@omp-studio/client-contract";
 import type {
   BtwSnapshot,
@@ -81,6 +82,7 @@ export type HostEventSeed =
   | (HostEventSeedBase & { readonly kind: "diagnostics.changed" })
   | (HostEventSeedBase & { readonly kind: "residents.changed"; readonly residents: ResidentsReadModel })
   | (HostEventSeedBase & { readonly kind: "operation.progress"; readonly progress: OperationProgress })
+  | (HostEventSeedBase & { readonly kind: "workspace.search.changed"; readonly batch: WorkspaceSearchBatch })
   | (HostEventSeedBase & { readonly kind: "git.repository.changed"; readonly repository: GitRepositoryChanged })
   | (HostEventSeedBase & {
       readonly kind: "telemetry.changed";

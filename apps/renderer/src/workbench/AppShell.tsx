@@ -591,6 +591,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const setBottomTab = (tab: BottomTab) => dock.store.dispatch({ type: "open", panel: tab });
   const [paletteOpen, setPaletteOpen] = useOwnerState(scope, false);
   const [paletteQuery, setPaletteQuery] = useOwnerState(scope, "");
+  const [searchFocus, setSearchFocus] = useOwnerState(scope, 0);
   const [sessionActionError, setSessionActionError] = useOwnerState<string | undefined>(scope, undefined);
   /** 后台 session.create 进行中：欢迎区先出现，composer 可输入；发送时再等这条 Promise。 */
   const [creatingSession, setCreatingSession] = useOwnerState(scope, false);
@@ -1519,6 +1520,15 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     setPaletteQuery("");
     setPaletteOpen(true);
   }, [scope, paletteOpen]);
+
+  /** Global search opens the persistent Search dock; the token refocuses an already-open panel. */
+  const openGlobalSearch = useCallback(() => {
+    setOpenMenu(null);
+    setOmpMenuOpen(false);
+    go("workbench");
+    dock.store.dispatch({ type: "open", panel: "search" });
+    setSearchFocus(value => value + 1);
+  }, [scope, go, dock.store, setSearchFocus]);
 
   /** 「展开更多」：该项目已展开条数 +10；已加载条目不够且总数未到时，
    * 用更大的 limit 重查 history.list（model 是部分合并，只覆盖 history）。 */
@@ -2959,6 +2969,9 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       if (key === "b" && !event.shiftKey) {
         event.preventDefault();
         toggleSidebar();
+      } else if (key === "f" && event.shiftKey) {
+        event.preventDefault();
+        openGlobalSearch();
       } else if (key === "k" && event.shiftKey) {
         event.preventDefault();
         setSkillsOpen((value) => !value);
@@ -2975,7 +2988,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [scope, mdi?.active, window, archivePending, toggleBottom, toggleSidebar, dialog, go, skillsOpen, paletteOpen, closePalette, openPalette, startNewChat]);
+  }, [scope, mdi?.active, window, archivePending, toggleBottom, toggleSidebar, dialog, go, skillsOpen, paletteOpen, closePalette, openPalette, openGlobalSearch, startNewChat]);
 
   // macOS menu bar: the same actions as the shortcuts above plus a few menu-only ones.
   const runMenuCommand = useRef<(command: string) => void>(() => {});
@@ -2986,6 +2999,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       case "file.newChat": startNewChat(); return;
       case "file.openProject": void sessionAction(() => pickProject()); return;
       case "view.commandPalette": openPalette(); return;
+      case "view.globalSearch": openGlobalSearch(); return;
       case "view.toggleSidebar": toggleSidebar(); return;
       case "view.toggleBottomPanel": toggleBottom(); return;
       case "view.toggleSkills": setSkillsOpen((value) => !value); return;
@@ -3711,6 +3725,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       go("capabilities");
     },
     onOpenPalette: openPalette,
+    onOpenGlobalSearch: openGlobalSearch,
     paletteOpen,
     onToggleOmpMenu: () => setOmpMenuOpen((value) => !value),
     ompMenuOpen,
@@ -4302,6 +4317,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
              composerInsertion={composerInsertion}
              onComposerInsertionApplied={clearComposerInsertion}
             fileViewerActions={fileViewerActions}
+            searchFocus={searchFocus}
             onDraftSkillsChange={onDraftSkillsChange}
             onUsedSkillsChange={onUsedSkillsChange}
             onSessionTitleMaybeChanged={() => refreshSessionTitles(selectedProject?.id as WorkspaceId | undefined)}
@@ -4449,6 +4465,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
                   <dl className="about-list">
                     <div className="about-row"><dt>{t("nav.newChat")}</dt><dd><span className="kbd">{formatShortcut(SHORTCUTS.newChat)}</span></dd></div>
                     <div className="about-row"><dt>{t("menu.commandPalette")}</dt><dd><span className="kbd">{formatShortcut(SHORTCUTS.commandPalette)}</span></dd></div>
+                    <div className="about-row"><dt>{t("nav.search")}</dt><dd><span className="kbd">{formatShortcut(SHORTCUTS.globalSearch)}</span></dd></div>
                     <div className="about-row"><dt>{t("menu.toggleSidebar")}</dt><dd><span className="kbd">{formatShortcut(SHORTCUTS.toggleSidebar)}</span></dd></div>
                     <div className="about-row"><dt>{t("menu.skillsAndPlugins")}</dt><dd><span className="kbd">{formatShortcut(SHORTCUTS.skills)}</span></dd></div>
                     <div className="about-row"><dt>{t("menu.bottomPanel")}</dt><dd><span className="kbd">{formatShortcut(SHORTCUTS.toggleBottomPanel)}</span></dd></div>

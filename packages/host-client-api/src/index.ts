@@ -47,6 +47,7 @@ export type {
   HostUsageService,
   HostWorkspaceService,
   HostWorkspaceFileService,
+  HostWorkspaceSearchService,
   HostSystemFileService,
   HostGitService,
   HostGitHubService,

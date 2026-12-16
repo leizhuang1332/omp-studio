@@ -633,6 +633,17 @@ export interface HostWorkspaceFileService {
   createDirectory(input: { readonly workspaceId: WorkspaceId; readonly path: string }): WorkspaceFileMutationResult | Promise<WorkspaceFileMutationResult>;
 }
 
+/**
+ * Host-owned workspace search adapter. Results stream through `onBatch`;
+ * the command receipt carries the terminal summary only.
+ */
+export interface HostWorkspaceSearchService {
+  execute(input: CommandInput<"workspace.search">, requestId: CommandRequestId): Promise<CommandResult<"workspace.search">>;
+  cancel(input: CommandInput<"workspace.search.cancel">): CommandResult<"workspace.search.cancel"> | Promise<CommandResult<"workspace.search.cancel">>;
+  onBatch(listener: (batch: import("@omp-studio/client-contract").WorkspaceSearchBatch) => void): () => void;
+  dispose?(): void;
+}
+
 /** Host-owned absolute-path file service, shared by Desktop and SSH Hosts. */
 export interface HostSystemFileService {
   places(): Promise<import("@omp-studio/client-contract").SystemPlaces>;

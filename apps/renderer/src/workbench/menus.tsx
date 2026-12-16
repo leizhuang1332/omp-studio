@@ -181,7 +181,7 @@ export function AppMenu({ chrome, onRoute }: {
               <MenuItem icon="home" onClick={() => run(() => onRoute("home"))}>{t("nav.home")}</MenuItem>
               <MenuItem icon="history" onClick={() => run(() => onRoute("history"))}>{t("nav.history")}</MenuItem>
               <div className="menu-sep" />
-              <MenuItem icon="search" kbd={formatShortcut(SHORTCUTS.commandPalette)} onClick={() => run(chrome.onOpenPalette)}>{t("nav.search")}</MenuItem>
+              <MenuItem icon="search" kbd={formatShortcut(SHORTCUTS.globalSearch)} onClick={() => run(chrome.onOpenGlobalSearch)}>{t("nav.search")}</MenuItem>
               <MenuItem icon="terminal" kbd={formatShortcut(SHORTCUTS.toggleBottomPanel)} onClick={() => run(chrome.onOpenTerminalPanel)}>{t("nav.terminal")}</MenuItem>
               <MenuItem icon="external" {...shellItemProps("editor")} onClick={() => run(chrome.onOpenProjectInEditor)}>{t("shell.openInEditor")}</MenuItem>
               <MenuItem icon="folder" {...shellItemProps("directory")} onClick={() => run(chrome.onOpenProjectDirectory)}>{t("shell.openInExplorer", { fileManager: fileManagerName(t) })}</MenuItem>

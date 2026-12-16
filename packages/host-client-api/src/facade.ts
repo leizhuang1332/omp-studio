@@ -56,6 +56,7 @@ import {
   type HostUsageService,
   type HostWorkspaceService,
   type HostWorkspaceFileService,
+  type HostWorkspaceSearchService,
   type HostSystemFileService,
   type HostGitService,
   type HostGitHubService,
@@ -141,6 +142,8 @@ export interface StudioHostClientFacadeOptions {
   readonly workspaces?: HostWorkspaceService;
   /** Optional Host-owned workspace-relative file tree adapter. */
   readonly workspaceFiles?: HostWorkspaceFileService;
+  /** Optional Host-owned workspace search adapter (directories, file names, contents). */
+  readonly search?: HostWorkspaceSearchService;
   readonly systemFiles?: HostSystemFileService;
   /** Optional Host-owned system Git adapter. Independent of Runtime availability. */
   readonly git?: HostGitService;
@@ -178,7 +181,7 @@ const DEDUPE_KEY_CAPACITY = 512;
 const SUBSCRIPTION_CLOSE_ORDER = [
   "connection", "publication", "conversation", "conversationResync", "telemetry",
   "btw", "computer", "residents", "residentTerminalOutcomes", "interaction",
-  "gitProgress", "outbox", "evaluations", "gitExternal", "githubProgress",
+  "gitProgress", "outbox", "evaluations", "gitExternal", "githubProgress", "searchBatch",
 ] as const;
 
 /** FIFO trim for insertion-ordered dedupe sets; mirrors `CommandRegistry#evictOldest`. */

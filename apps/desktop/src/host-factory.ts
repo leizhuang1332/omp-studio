@@ -68,6 +68,7 @@ import { GitWriteQueue, HostProcessRunner } from "./git-process.js";
 import { createDesktopRuntimeSessionPort, isUsableWorkspaceDirectory, type DesktopRuntimeSessionPortOptions } from "./runtime-session.js";
 import type { MemoryCredentialProvider } from "./memory-credentials.js";
 import { createWorkspaceFileService } from "./workspace-files.js";
+import { createWorkspaceSearchService } from "./workspace-search.js";
 import { createSystemFileService } from "./system-files.js";
 import { createWorkspaceSessionCatalog } from "./session-commands.js";
 import {
@@ -641,6 +642,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     },
   });
   const workspaceCwd: { current: string | undefined } = { current: undefined };
+  const workspaceSearch = createWorkspaceSearchService({ registry });
   // Accepted Runtime workspace bindings also move Main's local chrome cwd.
   const workspaces = createOmpWorkspaceService({
     registry,
@@ -733,6 +735,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     ...(options?.revealDirectory === undefined ? {} : { revealDirectory: options.revealDirectory }),
     workspaces,
     workspaceFiles: createWorkspaceFileService({ registry }),
+    search: workspaceSearch,
     systemFiles: createSystemFileService({ registry, ...options.systemFiles }),
     git,
     github,
@@ -740,6 +743,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     gitlab: new DesktopGitLabService(registry, git, gitProcessRunner),
     disposeHostOperations: () => {
       stopPerformance?.(); stopPerformance = undefined;
+      workspaceSearch.dispose?.();
       gitProcessRunner.cancelAll();
       git.dispose();
     },

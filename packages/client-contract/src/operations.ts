@@ -1,6 +1,7 @@
 import type { AgentMcpAccess, AgentCacheRetention } from "./read-models.js";
 import type { WorkbenchView, WorkbenchViewResults, RuntimeViewOperation, RuntimeViewResultMap, FormSubmitValue, InteractionForm, ModelServicesCommandInputMap, ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
 import type { TimeTravelSettings, TimeTravelTimeline, TimeTravelRestorePreview, TimeTravelRestoreInput, TimeTravelRestoreResult } from "./time-travel.js";
+import type { WorkspaceSearchCancelInput, WorkspaceSearchCancelResult, WorkspaceSearchInput, WorkspaceSearchSummary } from "./search.js";
 type ClientRuntimeView = Exclude<RuntimeViewOperation, { kind: "runtime.views.workbenchRead" }> | WorkbenchView;
 type RuntimeViewQueryMap = {
   [K in ClientRuntimeView["kind"]]: Omit<Extract<ClientRuntimeView, { kind: K }>, "kind">;
@@ -841,6 +842,10 @@ interface CoreCommandInputMap {
   /** Remove one registry record; project and session files stay intact. */
   "workspace.remove": { readonly workspaceId: WorkspaceId; readonly deleteSessions?: boolean };
   "workspace.move": { readonly workspaceId: WorkspaceId; readonly destination: string };
+  /** Search workspace directories, file names and file contents; results stream through `workspace.search.changed`. */
+  "workspace.search": WorkspaceSearchInput;
+  /** Stop the search command that carries this requestId. */
+  "workspace.search.cancel": WorkspaceSearchCancelInput;
   /** Create an empty file inside the selected workspace. */
   "workspace.file.create": { readonly workspaceId: WorkspaceId; readonly path: string };
   "workspace.file.writeText": import("./files.js").WorkspaceFileWrite;
@@ -991,6 +996,8 @@ interface CoreCommandResultMap {
   "workspace.forgetUnavailable": WorkspaceListReadModel;
   "workspace.remove": WorkspaceListReadModel;
   "workspace.move": WorkspaceListReadModel;
+  "workspace.search": WorkspaceSearchSummary;
+  "workspace.search.cancel": WorkspaceSearchCancelResult;
   "workspace.file.create": WorkspaceFileMutationResult;
   "workspace.file.writeText": import("./files.js").WorkspaceFileSaveResult;
   "fs.file.writeText": import("./system-files.js").SystemFileSaveResult;

@@ -47,6 +47,7 @@ export function shortcutSearchText(spec: ShortcutSpec): string {
 export const SHORTCUTS = Object.freeze({
   newChat: { key: "O", shift: true },
   commandPalette: { key: "K" },
+  globalSearch: { key: "F", shift: true },
   toggleSidebar: { key: "B" },
   toggleBottomPanel: { key: "J" },
   skills: { key: "K", shift: true },

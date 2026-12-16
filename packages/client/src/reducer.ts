@@ -496,6 +496,8 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "workspace.forgetUnavailable": true,
   "workspace.remove": true,
   "workspace.move": true,
+  "workspace.search": false,
+  "workspace.search.cancel": false,
   "workspace.file.create": true,
   "workspace.file.writeText": true,
   "workspace.directory.create": true,
@@ -908,6 +910,7 @@ function reduceEvent(state: ClientState, event: ClientEvent): ClientState {
     case "conversation.outbox.changed":
     case "evaluations.changed":
     case "operation.progress":
+    case "workspace.search.changed":
     case "git.repository.changed":
       return { ...state, connection: advanceConnection(state.connection, event) };
     case "residents.changed":

@@ -1,7 +1,7 @@
 import type { ReactNode, PointerEvent } from "react";
 import type { IconName } from "../icons";
 
-export const PANEL_IDS = ["files", "file-browser", "changes", "git", "git-quick", "commit", "browser", "disassembler", "disassembler-quick", "computer", "agents", "agent-detail", "environment", "context", "context-viewer", "annotations", "local-files", "spill-output", "token-counter", "terminal", "jobs", "problems", "tests", "output", "logs", "pvlogs", "btw", "request-debug", "idea-git", "idea-git-diff", "clone-into"] as const; // [fork-seam] IdeaGit 面板与它的差异窗口，以及 fork 自有的克隆窗口，见 doc/fork-seams.md
+export const PANEL_IDS = ["files", "search", "file-browser", "changes", "git", "git-quick", "commit", "browser", "disassembler", "disassembler-quick", "computer", "agents", "agent-detail", "environment", "context", "context-viewer", "annotations", "local-files", "spill-output", "token-counter", "terminal", "jobs", "problems", "tests", "output", "logs", "pvlogs", "btw", "request-debug", "idea-git", "idea-git-diff", "clone-into"] as const; // [fork-seam] IdeaGit 面板与它的差异窗口，以及 fork 自有的克隆窗口，见 doc/fork-seams.md
 export type FixedPanelId = typeof PANEL_IDS[number];
 /** Tools opened from the conversation first appear in a centered, focused window. */
 export const isFocusWindowPanel = (id: PanelId) => id === "context-viewer" || id === "annotations" || id === "local-files" || id === "spill-output" || id === "idea-git-diff" || id === "clone-into";

@@ -22,6 +22,7 @@ import { isSystemFilePath } from "@omp-studio/client-contract";
 import {
   toClientError,
   type HostWorkspaceFileService,
+  type HostWorkspaceSearchService,
   type HostSystemFileService,
   type HostGitService,
   type HostGitHubService,
@@ -63,7 +64,8 @@ const COMMAND_NAMES: ReadonlySet<CommandName> = new Set([
   "canvas.project.releaseRun", "timeTravel.settings.set", "timeTravel.restore",
   "timeTravel.cleanup", "workspace.open", "workspace.openPath",
   "workspace.forgetUnavailable", "workspace.remove", "workspace.move",
-  "workspace.pick", "workspace.file.writeText", "fs.file.writeText",
+  "workspace.pick", "workspace.search", "workspace.search.cancel",
+  "workspace.file.writeText", "fs.file.writeText",
   "fs.directory.create", "fs.rename", "fs.trash",
   "workspace.file.create", "workspace.directory.create", "artifacts.saveText",
   "artifacts.delete", "plugins.setEnabled", "skills.setEnabled",
@@ -354,6 +356,12 @@ export class WorkspaceFacade {
       case "workspace.pick": {
         return this.#commandWorkspace(request as ClientCommandRequest<"workspace.open" | "workspace.pick" | "workspace.openPath" | "workspace.forgetUnavailable" | "workspace.remove" | "workspace.move">);
       }
+      case "workspace.search": {
+        return this.#commandWorkspaceSearch(request as ClientCommandRequest<"workspace.search">);
+      }
+      case "workspace.search.cancel": {
+        return this.#commandWorkspaceSearchCancel(request as ClientCommandRequest<"workspace.search.cancel">);
+      }
       case "workspace.file.writeText":
       case "fs.file.writeText":
       case "fs.directory.create":
@@ -424,6 +432,9 @@ export class WorkspaceFacade {
     this.#context.subscriptions.githubProgress = options.github?.onProgress?.((progress) => {
       this.#context.bus.emit({ kind: "operation.progress", progress });
     });
+    this.#context.subscriptions.searchBatch = options.search?.onBatch((batch) => {
+      this.#context.bus.emit({ kind: "workspace.search.changed", batch });
+    });
   }
 
   #requireGit(name: string): HostGitService {
@@ -436,6 +447,22 @@ export class WorkspaceFacade {
     const service = this.#context.options.github;
     if (service === undefined) throw clientError("CAPABILITY_UNAVAILABLE", `${name} is not available: no GitHub adapter is wired`);
     return service;
+  }
+
+  #requireSearch(name: string): HostWorkspaceSearchService {
+    const service = this.#context.options.search;
+    if (service === undefined) throw clientError("CAPABILITY_UNAVAILABLE", `${name} is not available: no workspace search adapter is wired`);
+    return service;
+  }
+
+  async #commandWorkspaceSearch(request: ClientCommandRequest<"workspace.search">): Promise<ClientCommandAccepted> {
+    const service = this.#requireSearch("workspace.search");
+    return this.#context.commandLocalTask(request, () => service.execute(request.input, request.requestId));
+  }
+
+  async #commandWorkspaceSearchCancel(request: ClientCommandRequest<"workspace.search.cancel">): Promise<ClientCommandAccepted> {
+    const service = this.#requireSearch("workspace.search.cancel");
+    return this.#context.commandLocalTask(request, () => service.cancel(request.input));
   }
 
   async #commandGit(request: ClientCommandRequest<"git.execute">): Promise<ClientCommandAccepted> {

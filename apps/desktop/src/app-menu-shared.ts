@@ -10,6 +10,7 @@ export const APP_MENU_COMMANDS = Object.freeze([
   "file.newChat",
   "file.openProject",
   "view.commandPalette",
+  "view.globalSearch",
   "view.toggleSidebar",
   "view.toggleBottomPanel",
   "view.toggleSkills",

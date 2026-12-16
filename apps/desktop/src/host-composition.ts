@@ -90,6 +90,7 @@ import {
   type HostUsageService,
   type HostWorkspaceService,
   type HostWorkspaceFileService,
+  type HostWorkspaceSearchService,
   type HostSystemFileService,
   type StudioHostClientFacadeOptions,
 } from "@omp-studio/host-client-api";
@@ -395,6 +396,7 @@ export interface DesktopFacadeSeams {
   readonly registerImportedWorkspace?: (cwd: string) => Promise<string>;
 
   readonly workspaceFiles?: HostWorkspaceFileService;
+  readonly search?: HostWorkspaceSearchService;
   readonly systemFiles?: HostSystemFileService;
   readonly git?: HostGitService;
   readonly github?: HostGitHubService;
@@ -1140,6 +1142,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       context.projectReads.scoped("agents", projectCwd, projectAdapters.agents),
     ...(seams.workspaces === undefined ? {} : { workspaces: seams.workspaces }),
     ...(seams.workspaceFiles === undefined ? {} : { workspaceFiles: seams.workspaceFiles }),
+    ...(seams.search === undefined ? {} : { search: seams.search }),
     ...(seams.systemFiles === undefined ? {} : { systemFiles: seams.systemFiles }),
     ...(seams.git === undefined ? {} : { git: seams.git }),
     ...(seams.github === undefined ? {} : { github: seams.github }),

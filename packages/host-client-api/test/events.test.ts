@@ -38,6 +38,7 @@ test("HostEventBus filters subscribers before delivering events", () => {
         accepted: { requestId: id, commandName: "git.execute", status: "accepted", acceptedAt: AT } },
       { kind: "interaction.required", interaction: { ...interaction, requestId: id } },
       { kind: "operation.progress", progress: { requestId: id, domain: "git", phase: "running", message: "Working" } },
+      { kind: "workspace.search.changed", batch: { requestId: id, results: [], scannedFiles: 0, truncated: false } },
       { kind: "command.receipt", receipt: { requestId: id, commandName: "git.execute", status: "rejected", reason: "Cancelled", observedAt: AT } },
     ];
     return seeds.map(seed => bus.emit(seed));

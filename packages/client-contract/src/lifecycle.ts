@@ -33,6 +33,7 @@ import type {
   ThreadId,
 } from "./ids.js";
 import type { GitRepositoryChanged, OperationProgress } from "./git.js";
+import type { WorkspaceSearchBatch } from "./search.js";
 import type { ResidentsReadModel, RuntimeConnection } from "./read-models.js";
 import type {
   ClientCommandAccepted,
@@ -245,6 +246,7 @@ export type ClientEvent =
   | (ClientEventBase & { readonly kind: "diagnostics.changed" })
   | (ClientEventBase & { readonly kind: "residents.changed"; readonly residents: ResidentsReadModel })
   | (ClientEventBase & { readonly kind: "operation.progress"; readonly progress: OperationProgress })
+  | (ClientEventBase & { readonly kind: "workspace.search.changed"; readonly batch: WorkspaceSearchBatch })
   | (ClientEventBase & { readonly kind: "git.repository.changed"; readonly repository: GitRepositoryChanged })
   | (ClientEventBase & {
       readonly kind: "telemetry.changed";

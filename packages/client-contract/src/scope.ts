@@ -30,6 +30,8 @@ export function eventMatchesScope(event: ClientEvent, scope: SubscriptionScope):
           return event.receipt.requestId === scope.requestId;
         case "operation.progress":
           return event.progress.requestId === scope.requestId;
+        case "workspace.search.changed":
+          return event.batch.requestId === scope.requestId;
         default:
           return false;
       }

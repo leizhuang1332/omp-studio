@@ -114,7 +114,7 @@ declare global {
         setWindowMaximizeRect?(rect: import("../../desktop/src/window-controls-shared").WindowMaximizeButtonRect | null): Promise<void>;
         onWindowControlsState?(listener: (state: import("../../desktop/src/window-controls-shared").WindowControlsState) => void): () => void;
         /** macOS menu bar commands (allowlisted ids from Main). */
-        onMenuCommand?(listener: (command: "app.settings" | "file.newChat" | "file.openProject" | "view.commandPalette" | "view.toggleSidebar" | "view.toggleBottomPanel" | "view.toggleSkills" | "help.shortcuts" | "help.tutorial") => void): () => void;
+        onMenuCommand?(listener: (command: "app.settings" | "file.newChat" | "file.openProject" | "view.commandPalette" | "view.globalSearch" | "view.toggleSidebar" | "view.toggleBottomPanel" | "view.toggleSkills" | "help.shortcuts" | "help.tutorial") => void): () => void;
         /** macOS microphone permission (TCC); Windows always reports granted. */
         requestMicrophoneAccess?(): Promise<"granted" | "denied">;
         /** Opens System Settings › Privacy & Security › Microphone (macOS only). */

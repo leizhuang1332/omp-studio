@@ -236,3 +236,4 @@ export * from "./github.js";
 export * from "./multica.js";
 export * from "./forge.js";
 export * from "./time-travel.js";
+export * from "./search.js";

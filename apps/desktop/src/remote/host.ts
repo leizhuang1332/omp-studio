@@ -11,6 +11,7 @@ import { createDesktopGithubService } from "../github-service.js";
 import { DesktopGitLabService } from "../gitlab-service.js";
 import { GitWriteQueue, HostProcessRunner } from "../git-process.js";
 import { createWorkspaceFileService } from "../workspace-files.js";
+import { createWorkspaceSearchService } from "../workspace-search.js";
 import { createSystemFileService } from "../system-files.js";
 import { createWorkspaceSessionCatalog } from "../session-commands.js";
 import { createHostFileLog } from "../host-log.js";
@@ -87,7 +88,8 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
     revealPath: unavailable,
     openExternal: unavailable,
   };
-  const dispose = (): void => { offWorkspace?.(); runner.cancelAll(); git.dispose(); };
+  const workspaceSearch = createWorkspaceSearchService({ registry });
+  const dispose = (): void => { offWorkspace?.(); workspaceSearch.dispose?.(); runner.cancelAll(); git.dispose(); };
   try {
     const installer = await loadInstallerTrustedKeys(options.trustedKeysDirectory, { environment: false }) ?? { trustedKeys: {} };
     composition = await createDesktopHostComposition({
@@ -106,6 +108,7 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
         hostLog: log,
         workspaces,
         workspaceFiles: createWorkspaceFileService({ registry }),
+        search: workspaceSearch,
         systemFiles: createSystemFileService({ registry }),
         git, github,
         gitlab: new DesktopGitLabService(registry, git, runner),
