@@ -92,7 +92,7 @@ export function isSecondary(route: Route): route is SecondaryRoute {
 
 export const SECONDARY_META: Record<SecondaryRoute, { titleKey: string; icon: IconName }> = {
   canvas: { titleKey: "nav.canvas", icon: "canvas" },
-  multica: { titleKey: "nav.multica", icon: "globe" },
+  multica: { titleKey: "nav.multica", icon: "multica" },
   statistics: {titleKey:"nav.statistics",icon:"pulse"},
   home: { titleKey: "nav.home", icon: "home" },
   history: { titleKey: "nav.history", icon: "history" },

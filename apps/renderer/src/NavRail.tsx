@@ -30,7 +30,7 @@ const NAV_RAIL_ITEMS: ReadonlyArray<NavRailItem> = [
      one well at the top of the rail, and the pages follow below a divider. */
   { route: "workbench", icon: "workbench", labelKey: "nav.chat", group: "workbench" },
   { route: "canvas", icon: "canvas", labelKey: "nav.canvas", group: "workbench" },
-  { route: "multica", icon: "globe", labelKey: "nav.multica", group: "workbench" },
+  { route: "multica", icon: "multica", labelKey: "nav.multica", group: "workbench" },
   { route: "home", icon: "home", labelKey: "nav.home" },
   { route: "history", icon: "history", labelKey: "nav.history" },
   { route: "capabilities", icon: "package", labelKey: "nav.capabilities" },

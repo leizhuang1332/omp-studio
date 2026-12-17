@@ -3,12 +3,12 @@
  *
  * - 141 general UI glyphs extracted statically from Phosphor Icons v2.1.1
  *   (@phosphor-icons/core, MIT License — https://phosphoricons.com).
- * - 24 OMP-specific domain glyphs hand-crafted to the same Phosphor 256×256
+ * - 25 OMP-specific domain glyphs hand-crafted to the same Phosphor 256×256
  *   spec (16px visual stroke weight, rounded caps/joins, 0.2-opacity duotone
  *   accents): workbench, canvas, gen-image, gen-video, transcribe, changes,
  *   tool-list, formation, timeline, orbit, new-tab, handoff, worktree, clone,
  *   temp, panel, panel-bottom, save-exit, logo, rotate, rotate-left,
- *   shield-key, slash, folder-plus.
+ *   shield-key, slash, folder-plus, multica.
  *
  * `satisfies` (not `: Record<string, string>`) keeps `keyof typeof GLYPHS`
  * a strict literal union so `<Icon name={…}>` rejects typos at compile time.
@@ -182,6 +182,7 @@ export const GLYPHS = {
   sliders: "<path d=\"M40,88H73a32,32,0,0,0,62,0h81a8,8,0,0,0,0-16H135a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16Zm64-24A16,16,0,1,1,88,80,16,16,0,0,1,104,64ZM216,168H199a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16h97a32,32,0,0,0,62,0h17a8,8,0,0,0,0-16Zm-48,24a16,16,0,1,1,16-16A16,16,0,0,1,168,192Z\"/>",
   "shield-key": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"16\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M208 40H48a16 16 0 0 0-16 16v56c0 52 26 84 96 116 70-32 96-64 96-116V56a16 16 0 0 0-16-16Z\"/><path d=\"M128 136v36\"/></g><circle cx=\"128\" cy=\"116\" r=\"20\"/>",
   bell: "<path d=\"M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a64,64,0,1,1,128,0c0,36.05,8.28,66.73,16,80Z\"/>",
+  multica: '<g fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round"><path d="M128 32v192M32 128h192M60 60l136 136M196 60 60 196"/></g>',
   "bell-off": "<path d=\"M53.92,34.62A8,8,0,1,0,42.08,45.38L58.82,63.8A79.59,79.59,0,0,0,48,104c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.8a40,40,0,0,0,78.4,0h15.44l19.44,21.38a8,8,0,1,0,11.84-10.76ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a63.65,63.65,0,0,1,6.26-27.62L168.09,184Zm166-4.73a8.13,8.13,0,0,1-2.93.55,8,8,0,0,1-7.44-5.08C196.35,156.19,192,129.75,192,104A64,64,0,0,0,96.43,48.31a8,8,0,0,1-7.9-13.91A80,80,0,0,1,208,104c0,35.35,8.05,58.59,10.52,64.88A8,8,0,0,1,214,179.25Z\"/>",
 } satisfies Record<string, string>;
 
