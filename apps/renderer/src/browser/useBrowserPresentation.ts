@@ -130,6 +130,10 @@ export function useBrowserPresentation(options: { api?: ManagedBrowserApi | unde
       const payload: ManagedBrowserPresentation = { sessionId: options.sessionId, surfaceId: options.surfaceId, pageId: options.pageId, visible: visible && clip.width > 0 && clip.height > 0, bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, clip, ...(key ? { windowKey: key } : {}) };
       const next = JSON.stringify(payload);
       if (signature !== next) { signature = next; last = payload; send(payload); }
+      // Native views paint above the DOM: tip bubbles (and anything else
+      // fixed-position) cannot cross them, so mark the region so the tip layer
+      // can step aside instead of being painted under a native page.
+      element!.toggleAttribute("data-native-surface", payload.visible);
       if (ancestors.some(parent => parent.getAnimations?.().some(animation => animation.playState === "running"))) schedule();
     }
     overlayObserver.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "data-dock-modal"] });
@@ -144,6 +148,7 @@ export function useBrowserPresentation(options: { api?: ManagedBrowserApi | unde
       document.removeEventListener("scroll", onScroll, true);
       document.removeEventListener("visibilitychange", schedule);
       view.removeEventListener("resize", schedule);
+      element.removeAttribute("data-native-surface");
       if (last?.visible) send({ ...last, visible: false });
     };
   }, [options.api, options.document, options.sessionId, options.surfaceId, options.viewport, options.visible, options.pageId]);

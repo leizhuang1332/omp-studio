@@ -60,6 +60,10 @@ export function TipHost() {
   const bubbleRef = useRef<HTMLSpanElement>(null);
   const pendingRef = useRef<Element | null>(null);
   const shownRef = useRef<Element | null>(null);
+  /* An anchored tip that would land on a native browser view. Native views are
+     painted above the DOM, so the bubble can never show there; keeping it
+     hidden beats a half-clipped bubble or blanking the page to reveal it. */
+  const blockedRef = useRef<Element | null>(null);
   const timerRef = useRef(0);
 
   useEffect(() => {
@@ -75,11 +79,13 @@ export function TipHost() {
       timerRef.current = 0;
       pendingRef.current = null;
       shownRef.current = null;
+      blockedRef.current = null;
       setTip(null);
       setReady(false);
     };
 
     const arm = (el: Element, text: string) => {
+      if (blockedRef.current === el) return;
       if (shownRef.current === el) {
         setTip((current) => (
           current && current.el === el && current.text === text ? current : { el, text }
@@ -179,6 +185,18 @@ export function TipHost() {
     const overLeft = zone.left > 40 && left < zone.left;
     if (top < zone.height && (overRight || overLeft)) {
       top = anchor.bottom + GAP;
+    }
+    const coversNative = [...document.querySelectorAll("[data-native-surface]")].some(surface => {
+      const rect = surface.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0
+        && left < rect.right && left + bubble.width > rect.left
+        && top < rect.bottom && top + bubble.height > rect.top;
+    });
+    if (coversNative) {
+      blockedRef.current = tip.el;
+      setTip(null);
+      setReady(false);
+      return;
     }
     setBox({ top, left });
     setReady(true);

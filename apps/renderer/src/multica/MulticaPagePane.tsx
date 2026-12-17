@@ -82,7 +82,7 @@ function MulticaBrowserPage({ client, visible }: { client: StudioClient; visible
       ? <MulticaState icon="alert" title={copy("无法读取浏览器状态", "Could not read the browser state")} detail={snap.error} action={{ label: copy("重试", "Retry"), run: () => void session.read() }} />
       : <MulticaState icon="globe" title={copy("正在加载…", "Loading…")} />;
   }
-  if (page) return <ManagedBrowserPane client={client} sessionId={MULTICA_BROWSER_SESSION} pageId={page.id} visible={visible} />;
+  if (page) return <ManagedBrowserPane client={client} sessionId={MULTICA_BROWSER_SESSION} pageId={page.id} visible={visible} toolbar={false} />;
   if (busy) return <MulticaState icon="globe" title={copy("正在打开 Multica…", "Opening Multica…")} />;
   return <MulticaState icon="globe" title={copy("Multica 页面已关闭", "The Multica page is closed")}
     detail={snap.error || copy("重新打开会在同一空间恢复这个站点。", "Reopening restores this site in the same space.")}

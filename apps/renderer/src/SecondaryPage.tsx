@@ -54,9 +54,10 @@ const TABBED_PAGE_ROUTES: ReadonlySet<PageRoute> = new Set([
 ]);
 
 /** Pages that bring their own chrome: the canvas is a workbench mode, so it
- *  owns the whole window below the title bar and draws its own bar. */
+ *  owns the whole window below the title bar and draws its own bar; Multica is
+ *  a single embedded site, so the page nav row would only eat its viewport. */
 export function isImmersiveRoute(route: PageRoute): boolean {
-  return route === "canvas";
+  return route === "canvas" || route === "multica";
 }
 
 function isAppRoute(id: string): id is Exclude<PageRoute, "agent-hub"> {

@@ -72,8 +72,10 @@ function Placeholder({ page, copy }: { page: ManagedBrowserPage; copy: Copy }) {
 }
 
 /** One web page of a chat, shown in its own dock tab. */
-export function ManagedBrowserPane({ client, nativeClient, sessionId, pageId, visible, width = 0, foreign = false, onReferences, onActivate }: {
+export function ManagedBrowserPane({ client, nativeClient, sessionId, pageId, visible, width = 0, foreign = false, toolbar = true, onReferences, onActivate }: {
   client?: StudioClient | undefined; nativeClient?: StudioClient | undefined; sessionId: string; pageId: string; visible: boolean; width?: number; foreign?: boolean;
+  /** False for a single-site page whose address and chrome the user cannot change. */
+  toolbar?: boolean;
   onReferences?: ((references: BrowserElementReference[]) => void) | undefined; onActivate?: (() => void) | undefined;
 }) {
   const { preview, marks } = usePreviewMode();
@@ -130,9 +132,12 @@ export function ManagedBrowserPane({ client, nativeClient, sessionId, pageId, vi
     onPick={pick => session.addReference({ id: `preview-${crypto.randomUUID()}`, pageId: page.id, url: page.url, title: page.title, selector: pick.selector, frameUrl: page.url, tagName: pick.tagName, text: pick.text, note: "", rect: pick.rect, capturedAt: new Date().toISOString() })} />;
   // A restored page loads as soon as it is shown and covers this; one released on purpose waits for Reload.
   else content = page.status === "released" ? <BrowserPageState kind="released" page={page} copy={copy} onRetry={() => void session.select(page.id)} /> : <Placeholder page={page} copy={copy} />;
-  return <section className={`managed-browser${human && drawable ? " is-human" : ""}`} hidden={!visible} aria-label={copy("对话浏览器", "Chat browser")}
+  // The accent gutter is the toolbar's "you have control" cue; a page that
+  // hides the toolbar has no control switch, so it drops both the cue and the
+  // gutter it was painted in.
+  return <section className={`managed-browser${toolbar ? "" : " is-chromeless"}${toolbar && human && drawable ? " is-human" : ""}`} hidden={!visible} aria-label={copy("对话浏览器", "Chat browser")}
     onPointerDownCapture={onActivate} onFocusCapture={onActivate}>
-    {session && page && view === "page" ? <BrowserToolbar session={session} snap={snap} page={page} human={human} compact={compact} copy={copy} addressRef={address}
+    {toolbar && session && page && view === "page" ? <BrowserToolbar session={session} snap={snap} page={page} human={human} compact={compact} copy={copy} addressRef={address}
       onFind={() => setFind(value => value ?? "")} onView={setView} demo={preview && marks} native={nativeControl} /> : null}
     {session ? <Bars session={session} snap={snap} pageId={view === "page" ? page?.id : undefined} copy={copy} find={find} findInput={findInput} onFind={setFind} /> : null}
     {nativePage && view === "page" && (native.error || native.state?.control === "waiting" || native.state?.control === "other-window") ? <div className={`mb-bar${native.error ? " is-error" : ""}`} role={native.error ? "alert" : "status"}><span>{native.error || (native.state?.control === "waiting" ? copy("等待当前原生动作结束，再接管同一页面。", "Waiting for the current native action before taking this same page.") : copy("其他窗口持有此原生页面的接管租约。", "Another window holds the control lease for this native page."))}</span></div> : null}
