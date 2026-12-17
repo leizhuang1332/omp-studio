@@ -39,6 +39,7 @@ const TOOL_COPY: Partial<Record<PanelId, ToolCopy>> = {
   "local-files": { name: ["会话本地文件", "Session-local files"], detail: ["浏览并编辑会话文件", "Browse and edit session files"], tint: "indigo" },
   "spill-output": { name: ["完整输出", "Full output"], detail: ["阅读对话引用的后台日志", "Read background logs linked in the conversation"], tint: "green" },
   "token-counter": { name: ["Token 计数", "Token counter"], detail: ["离线估算文本 Token", "Estimate tokens offline"], tint: "lime" },
+  "multica-issues": { name: ["Multica 工单", "Multica issues"], detail: ["读取与写入 Multica 工单", "Read and write Multica issues"], tint: "teal" },
   problems: { name: ["问题", "Problems"], detail: ["诊断与报错", "Diagnostics and errors"], tint: "rose" },
   tests: { name: ["测试", "Tests"], detail: ["测试运行结果", "Test runs"], tint: "green" },
   output: { name: ["输出", "Output"], detail: ["进程输出", "Process output"], tint: "cyan" },

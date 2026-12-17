@@ -1,0 +1,204 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { StudioClient } from "@omp-studio/client-contract";
+import { I18nProvider } from "../i18n";
+import { PreviewModeProvider } from "../preview/PreviewContext";
+import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
+import { MulticaIssuesPanel } from "./MulticaIssuesPanel";
+
+afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); });
+
+function previewPanel(language: "zh" | "en") {
+  return <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled>
+    <MulticaIssuesPanel client={{ query: vi.fn() } as unknown as StudioClient} visible />
+  </PreviewModeProvider></I18nProvider>;
+}
+
+it("renders the demo workbench, keeps the selected issue, and switches language in place", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const view = render(previewPanel("zh"));
+  expect(await screen.findByText("Multica 工单")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /DEMO-12/ }));
+  expect(await screen.findByRole("heading", { name: "Reconcile bank statement import failures" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "发送评论" })).toHaveProperty("disabled", true);
+
+  view.rerender(previewPanel("en"));
+  expect(await screen.findByText("Multica issues")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Reconcile bank statement import failures" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Send comment" })).toHaveProperty("disabled", true);
+
+  view.rerender(previewPanel("zh"));
+  expect(await screen.findByText("Multica 工单")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Reconcile bank statement import failures" })).toBeTruthy();
+});
+
+it("preview keeps write surfaces disabled with an honest reason", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  render(previewPanel("zh"));
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-12/ }));
+  expect(await screen.findByRole("heading", { name: "Reconcile bank statement import failures" })).toBeTruthy();
+  const create = screen.getByRole("button", { name: "新建工单" });
+  expect(create).toHaveProperty("disabled", true);
+  expect(screen.getByPlaceholderText("写评论…")).toHaveProperty("disabled", true);
+  const deletes = screen.getAllByRole("button", { name: "删除" });
+  expect(deletes.length).toBeGreaterThan(0);
+  expect(deletes.every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+});
+
+it("real mode reads the Host and explains a missing CLI", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const query = vi.fn(async (name: string) => {
+    if (name === "multica.status.get") return { installed: false, error: "未找到 multica 可执行文件" };
+    if (name === "multica.settings.get") return { autoClaim: false, claimApprovalMode: "write", claimMaxConcurrent: 1, claimPollSeconds: 15, claimTimeoutMinutes: 120 };
+    if (name === "multica.workspaces.list") return { workspaces: [] };
+    throw new Error("unexpected query");
+  });
+  render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
+    <MulticaIssuesPanel client={{ query } as unknown as StudioClient} visible />
+  </PreviewModeProvider></I18nProvider>);
+  await waitFor(() => expect(screen.getByText("未安装 Multica CLI")).toBeTruthy());
+  expect(screen.getByText("未找到 multica 可执行文件")).toBeTruthy();
+});
+
+const REAL_ISSUE = {
+  id: "issue-1", identifier: "DEMO-1", number: 1, title: "Real issue", status: "todo", priority: "none",
+  description: "Body", projectId: null, assigneeId: null, assigneeType: null, parentIssueId: null,
+  createdAt: "2026-12-17T00:00:00+08:00", updatedAt: "2026-12-17T00:00:00+08:00",
+  startDate: null, dueDate: null, labels: [], metadata: {},
+};
+
+function realClient(options: { commentsGate?: () => Promise<void> } = {}) {
+  const counts: Record<string, number> = {};
+  const inputs: Array<{ name: string; input: Record<string, unknown> }> = [];
+  const listeners = new Set<(event: unknown) => void>();
+  let issue = { ...REAL_ISSUE };
+  let settings = { workspaceId: "ws", autoClaim: false, claimApprovalMode: "write", claimMaxConcurrent: 1, claimPollSeconds: 15, claimTimeoutMinutes: 120 };
+  let sequence = 0;
+  const query = vi.fn(async (name: string, input: Record<string, unknown> = {}) => {
+    counts[name] = (counts[name] ?? 0) + 1;
+    inputs.push({ name, input });
+    switch (name) {
+      case "multica.status.get":
+        return { installed: true, version: "fixture", user: { id: "user-1", name: "Fixture user" } };
+      case "multica.settings.get":
+        return settings;
+      case "multica.workspaces.list":
+        return { workspaces: [{ id: "ws", name: "Fixture workspace", slug: "ws" }, { id: "ws2", name: "Second workspace", slug: "ws2" }] };
+      case "multica.projects.list":
+        return { projects: [{ id: "p1", name: "Project", status: "", priority: "none", issueCount: 1, doneCount: 0, updatedAt: "", workspaceId: String(input.workspaceId ?? "ws") }] };
+      case "multica.issues.list": {
+        const workspace = String(input.workspaceId ?? "ws");
+        const item = workspace === "ws" ? issue : { ...issue, id: "issue-2", identifier: "DEMO-2", title: "Other workspace issue" };
+        return { items: [item], total: 1, hasMore: false, nextOffset: 1 };
+      }
+      case "multica.issues.get":
+        return { issue };
+      case "multica.issues.comments.list":
+        if (input.threadId === undefined && options.commentsGate !== undefined) await options.commentsGate();
+        return { items: [{ id: "c1", parentId: null, authorId: "user-1", authorType: "member", body: "First comment", createdAt: "2026-12-17T00:00:00+08:00", replyCount: 0 }] };
+      case "multica.issues.runs":
+        return { runs: [{ id: "r1", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:00:00+08:00", completedAt: null, error: null, output: "Run finished" }] };
+      case "multica.agents.list": return { agents: [] };
+      case "multica.squads.list": return { squads: [] };
+      case "multica.members.list": return { members: [] };
+      default: throw new Error(`unexpected query ${name}`);
+    }
+  });
+  const command = vi.fn(async (name: string, input: { kind?: string; workspaceId?: string } = {}) => {
+    const requestId = `req-${++sequence}`;
+    let result: unknown;
+    if (name === "multica.execute" && input.kind === "issue.comment.add") {
+      issue = { ...issue, updatedAt: "2026-12-17T01:00:00+08:00" };
+      result = { operation: "issue.comment.add", message: "Comment sent", issue };
+    } else if (name === "multica.settings.set") {
+      settings = { ...settings, ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }) };
+      result = settings;
+    }
+    if (result !== undefined) {
+      setTimeout(() => {
+        for (const listener of [...listeners]) {
+          listener({ kind: "command.receipt", receipt: { requestId, commandName: name, status: "completed", result, observedAt: "2026-12-17T01:00:00+08:00" } });
+        }
+      }, 0);
+    }
+    return { commandName: name, requestId, status: "accepted", acceptedAt: "2026-12-17T00:00:00+08:00" };
+  });
+  const client = {
+    query,
+    command,
+    subscribe: (_scope: unknown, listener: (event: unknown) => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  } as unknown as StudioClient;
+  return { client, query, command, counts, inputs };
+}
+
+function renderReal(client: StudioClient) {
+  return render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
+    <MulticaIssuesPanel client={client} visible />
+  </PreviewModeProvider></I18nProvider>);
+}
+
+it("loads the issue list once on mount and defers slow catalogs", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  renderReal(fake.client);
+  expect(await screen.findByRole("button", { name: /DEMO-1/ })).toBeTruthy();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  expect(fake.counts["multica.issues.list"]).toBe(1);
+  expect(fake.counts["multica.squads.list"] ?? 0).toBe(0);
+  expect(fake.counts["multica.issues.runs"] ?? 0).toBe(0);
+});
+
+it("renders issue detail before comments arrive and loads runs on demand", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  let releaseComments!: () => void;
+  const commentsGate = new Promise<void>(resolve => { releaseComments = resolve; });
+  const fake = realClient({ commentsGate: () => commentsGate });
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  await waitFor(() => expect(fake.counts["multica.issues.comments.list"]).toBe(1));
+  expect(screen.getByText("正在读取评论…")).toBeTruthy();
+  expect(fake.counts["multica.issues.runs"] ?? 0).toBe(0);
+  releaseComments();
+  expect(await screen.findByText("First comment")).toBeTruthy();
+  expect(fake.counts["multica.issues.runs"] ?? 0).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "查看执行记录" }));
+  expect(await screen.findByText("Run finished")).toBeTruthy();
+  expect(fake.counts["multica.issues.runs"]).toBe(1);
+});
+
+it("a comment write reuses the returned issue instead of re-fetching detail", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  await waitFor(() => expect(fake.counts["multica.issues.comments.list"]).toBe(1));
+  expect(fake.counts["multica.issues.get"]).toBe(1);
+  fireEvent.change(screen.getByPlaceholderText("写评论…"), { target: { value: "New comment" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送评论" }));
+  expect(await screen.findByText("Comment sent")).toBeTruthy();
+  expect(fake.command).toHaveBeenCalledWith("multica.execute", { kind: "issue.comment.add", issueId: "issue-1", body: "New comment" });
+  expect(fake.counts["multica.issues.get"]).toBe(1);
+  await waitFor(() => expect(fake.counts["multica.issues.comments.list"]).toBe(2));
+});
+
+it("switching workspace persists the setting and reloads the scoped list", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
+  const workspaceSelect = screen.getAllByRole("combobox").find(button => button.textContent?.includes("Fixture workspace"));
+  expect(workspaceSelect).toBeTruthy();
+  fireEvent.click(workspaceSelect!);
+  fireEvent.click(screen.getByRole("option", { name: "Second workspace" }));
+  expect(await screen.findByRole("button", { name: /DEMO-2/ })).toBeTruthy();
+  expect(fake.command).toHaveBeenCalledWith("multica.settings.set", { workspaceId: "ws2" });
+  expect(fake.inputs.some(entry => entry.name === "multica.issues.list" && entry.input.workspaceId === "ws2")).toBe(true);
+  expect(screen.queryByRole("heading", { name: "Real issue" })).toBeNull();
+});

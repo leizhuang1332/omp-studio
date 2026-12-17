@@ -504,6 +504,8 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "usage.openDashboard": true,
   "git.execute": true,
   "github.execute": true,
+  "multica.execute": true,
+  "multica.settings.set": true,
   "mode.plan.enter": true,
   "mode.plan.exit": true,
   "mode.plan.review.open": true,

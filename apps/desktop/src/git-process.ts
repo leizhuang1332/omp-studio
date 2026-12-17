@@ -17,7 +17,7 @@ export interface ProcessRunOptions {
   readonly outputLimit?: number;
   readonly readOnly?: boolean;
   readonly requestId?: CommandRequestId;
-  readonly domain?: "git" | "github";
+  readonly domain?: "git" | "github" | "multica";
   readonly phase?: string;
   readonly allowedExitCodes?: ReadonlyArray<number>;
   /** 边跑边读 stderr 的片段：`git clone/fetch --progress` 的进度就写在这里。 */
@@ -43,8 +43,11 @@ export class HostProcessError extends Error {
   }
 }
 
-function safeTail(value: string): string {
-  return value.slice(-4_096).replace(/https?:\/\/[^\s/@]+@/giu, "https://[redacted]@").replace(/\b(?:gh[opusr]_|github_pat_)[A-Za-z0-9_]+\b/gu, "[redacted]");
+export function safeTail(value: string): string {
+  return value.slice(-4_096)
+    .replace(/https?:\/\/[^\s/@]+@/giu, "https://[redacted]@")
+    .replace(/\b(?:gh[opusr]_|github_pat_)[A-Za-z0-9_]+\b/gu, "[redacted]")
+    .replace(/\bmul_[A-Za-z0-9]+\b/gu, "[redacted]");
 }
 
 function killTree(child: ChildProcessWithoutNullStreams): void {

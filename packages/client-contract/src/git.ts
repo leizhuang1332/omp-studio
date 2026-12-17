@@ -317,7 +317,7 @@ export interface GitHubOperationResult {
 
 export interface OperationProgress {
   readonly requestId: CommandRequestId;
-  readonly domain: "git" | "github";
+  readonly domain: "git" | "github" | "multica";
   readonly phase: string;
   readonly message: string;
   readonly percent?: number;

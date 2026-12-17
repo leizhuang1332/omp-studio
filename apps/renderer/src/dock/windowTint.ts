@@ -13,6 +13,7 @@ const PANEL_TINTS: Record<FixedPanelId, WindowTint> = {
   "idea-git": "rose", // [fork-seam] IdeaGit 面板的窗口色调，见 doc/fork-seams.md
   "idea-git-diff": "rose", // [fork-seam] IdeaGit 差异窗口与面板同色
   "clone-into": "teal", // [fork-seam] 克隆到此处窗口
+  "multica-issues": "cyan",
 };
 
 /** Document opening order stays put while windows are focused, moved or closed. */

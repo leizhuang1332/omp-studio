@@ -17,6 +17,7 @@ const PANEL_ZH_LABELS: Record<string, { title?: string; menuTitle?: string }> = 
   "request-debug": { title: "请求调试", menuTitle: "请求调试 · Request debug" },
   "idea-git-diff": { title: "差异" },
   "clone-into": { title: "克隆 Git 仓库" },
+  "multica-issues": { title: "Multica 工单", menuTitle: "Multica 工单" },
   search: { title: "搜索", menuTitle: "全局搜索 · Find in Files" },
 };
 
@@ -30,7 +31,7 @@ export const WORKBENCH_PANELS: readonly PanelDefinition[] = [
   { id: "disassembler", title: "Disassembler", icon: "cpu", minHeight: 200, initialHeight: 360 },
   { id: "disassembler-quick", title: "Disassembler", menuTitle: "Disassembler Quick Card", icon: "cpu", minHeight: 78, initialHeight: 220 },
   { id: "files", title: "Explorer", icon: "file-tree" },
-  { id: "search", internal: true, title: "Search", menuTitle: "Find in Files", icon: "search", minHeight: 260, initialHeight: 480 },
+  { id: "search", title: "Search", menuTitle: "Find in Files", icon: "search", minHeight: 260, initialHeight: 480 },
   { id: "file-browser", chatCompatible: true, title: "File Browser", icon: "drive", minHeight: 260, initialHeight: 420 },
   { id: "changes", title: "Changes", icon: "diff", meter: true },
   { id: "git", title: "Git", icon: "branch", meter: true },
@@ -59,4 +60,5 @@ export const WORKBENCH_PANELS: readonly PanelDefinition[] = [
   { id: "idea-git", title: "IdeaGit", icon: "branch", minHeight: 320, initialHeight: 480 }, // [fork-seam] IdeaGit 停靠面板，见 doc/fork-seams.md
   { id: "idea-git-diff", internal: true, title: "Diff", menuTitle: "Diff", icon: "diff", minHeight: 280, initialHeight: 640 }, // [fork-seam] IdeaGit 的差异窗口，只由面板打开
   { id: "clone-into", internal: true, title: "Clone Git repository", menuTitle: "Clone Git repository", icon: "branch", minHeight: 320, initialHeight: 720 }, // [fork-seam] 克隆到此处窗口，只由 Explorer 打开
+  { id: "multica-issues", title: "Multica issues", menuTitle: "Multica issues", icon: "issue", minHeight: 320, initialHeight: 620 },
 ];

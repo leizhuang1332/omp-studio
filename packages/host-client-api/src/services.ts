@@ -692,11 +692,27 @@ export interface HostGitLabService {
 
 /** Host-owned GitHub CLI adapter. Tokens and gh configuration never cross this port. */
 /**
- * Host-owned Multica app URL resolution. Reads local Multica configuration
- * only; it never runs the Multica CLI and never returns a token.
+ * Host-owned Multica adapter. Runs the local `multica` CLI with argv only;
+ * the token stays in the CLI profile and never crosses this port.
  */
 export interface HostMulticaService {
   appUrl(): QueryResult<"multica.appUrl.get"> | Promise<QueryResult<"multica.appUrl.get">>;
+  status(input: QueryInput<"multica.status.get">): QueryResult<"multica.status.get"> | Promise<QueryResult<"multica.status.get">>;
+  workspaces(): QueryResult<"multica.workspaces.list"> | Promise<QueryResult<"multica.workspaces.list">>;
+  projects(input: QueryInput<"multica.projects.list">): QueryResult<"multica.projects.list"> | Promise<QueryResult<"multica.projects.list">>;
+  issues(input: QueryInput<"multica.issues.list">): QueryResult<"multica.issues.list"> | Promise<QueryResult<"multica.issues.list">>;
+  issue(input: QueryInput<"multica.issues.get">): QueryResult<"multica.issues.get"> | Promise<QueryResult<"multica.issues.get">>;
+  comments(input: QueryInput<"multica.issues.comments.list">): QueryResult<"multica.issues.comments.list"> | Promise<QueryResult<"multica.issues.comments.list">>;
+  agents(input: QueryInput<"multica.agents.list">): QueryResult<"multica.agents.list"> | Promise<QueryResult<"multica.agents.list">>;
+  squads(input: QueryInput<"multica.squads.list">): QueryResult<"multica.squads.list"> | Promise<QueryResult<"multica.squads.list">>;
+  members(input: QueryInput<"multica.members.list">): QueryResult<"multica.members.list"> | Promise<QueryResult<"multica.members.list">>;
+  runtimes(input: QueryInput<"multica.runtimes.list">): QueryResult<"multica.runtimes.list"> | Promise<QueryResult<"multica.runtimes.list">>;
+  runs(input: QueryInput<"multica.issues.runs">): QueryResult<"multica.issues.runs"> | Promise<QueryResult<"multica.issues.runs">>;
+  settings(): QueryResult<"multica.settings.get"> | Promise<QueryResult<"multica.settings.get">>;
+  setSettings(input: CommandInput<"multica.settings.set">): CommandResult<"multica.settings.set"> | Promise<CommandResult<"multica.settings.set">>;
+  execute(input: CommandInput<"multica.execute">, requestId: CommandRequestId): CommandResult<"multica.execute"> | Promise<CommandResult<"multica.execute">>;
+  cancelAll?(): void | Promise<void>;
+  onProgress?(listener: (progress: import("@omp-studio/client-contract").OperationProgress) => void): () => void;
 }
 
 export interface HostGitHubService {
@@ -890,6 +906,7 @@ function mapStudioHostError(error: StudioHostError): ClientError {
     case "BUSY_STREAMING":
     case "BUSY_COMPACTING":
     case "REWIND_CONFLICT":
+    case "OUTCOME_UNKNOWN":
       return { code: error.code, message: error.message };
     case "COMMAND_BLOCKED":
     case "INTERACTION_STALE":

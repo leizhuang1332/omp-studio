@@ -238,6 +238,19 @@ export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, Runti
   "github.pr.checks": ForgeTarget & { readonly number: number };
   /** Browser-facing Multica app origin resolved from local Multica config. */
   "multica.appUrl.get": EmptyInput;
+  /** CLI installation, login and workspace facts. */
+  "multica.status.get": { readonly refresh?: boolean };
+  "multica.workspaces.list": EmptyInput;
+  "multica.projects.list": { readonly workspaceId?: string; readonly refresh?: boolean };
+  "multica.issues.list": import("./multica.js").MulticaIssueListInput;
+  "multica.issues.get": { readonly issueId: string; readonly refresh?: boolean };
+  "multica.issues.comments.list": import("./multica.js").MulticaCommentListInput;
+  "multica.agents.list": { readonly workspaceId?: string };
+  "multica.squads.list": { readonly workspaceId?: string };
+  "multica.members.list": { readonly workspaceId?: string };
+  "multica.runtimes.list": { readonly workspaceId?: string };
+  "multica.issues.runs": { readonly issueId: string; readonly refresh?: boolean };
+  "multica.settings.get": EmptyInput;
 }
 
 export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryKind>, Pick<import("@omp-studio/studio-protocol").SecretsResultMap, SecretsQueryKind>, Omit<RuntimeViewResultMap, "runtime.views.workbenchRead">, WorkbenchViewResults, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]>, GitLabQueryResultMap {
@@ -339,6 +352,18 @@ export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryK
   "github.pr.get": GitHubPullRequestDetailReadModel;
   "github.pr.checks": GitHubChecksReadModel;
   "multica.appUrl.get": import("./multica.js").MulticaAppUrlReadModel;
+  "multica.status.get": import("./multica.js").MulticaStatusReadModel;
+  "multica.workspaces.list": { readonly workspaces: readonly import("./multica.js").MulticaWorkspace[] };
+  "multica.projects.list": { readonly projects: readonly import("./multica.js").MulticaProject[] };
+  "multica.issues.list": import("./multica.js").MulticaIssuePage;
+  "multica.issues.get": { readonly issue: import("./multica.js").MulticaIssueSummary };
+  "multica.issues.comments.list": import("./multica.js").MulticaCommentPage;
+  "multica.agents.list": { readonly agents: readonly import("./multica.js").MulticaAgent[] };
+  "multica.squads.list": { readonly squads: readonly import("./multica.js").MulticaSquad[] };
+  "multica.members.list": { readonly members: readonly import("./multica.js").MulticaMember[] };
+  "multica.runtimes.list": { readonly runtimes: readonly import("./multica.js").MulticaRuntimeInfo[] };
+  "multica.issues.runs": { readonly runs: readonly import("./multica.js").MulticaRun[] };
+  "multica.settings.get": import("./multica.js").MulticaSettings;
 }
 
 export type QueryName = keyof QueryInputMap & keyof QueryResultMap;
@@ -924,6 +949,10 @@ interface CoreCommandInputMap {
   "git.execute": GitExecuteInput;
   /** Execute one strictly typed GitHub CLI operation. */
   "github.execute": GitHubExecuteInput;
+  /** Execute one Multica CLI write through the Host-owned adapter. */
+  "multica.execute": import("./multica.js").MulticaOperation;
+  /** Persist Multica panel settings; omitted fields keep their saved value. */
+  "multica.settings.set": import("./multica.js").MulticaSettingsPatch;
   // Runtime control commands share the same accepted/receipt lifecycle. Their
   // terminal state is observed through events, so the result is the current
   // public Runtime snapshot.
@@ -1019,6 +1048,8 @@ interface CoreCommandResultMap {
   "usage.openDashboard": ConfigWriteResult;
   "git.execute": GitOperationResult;
   "github.execute": GitHubOperationResult;
+  "multica.execute": import("./multica.js").MulticaOperationResult;
+  "multica.settings.set": import("./multica.js").MulticaSettings;
 }
 
 /**

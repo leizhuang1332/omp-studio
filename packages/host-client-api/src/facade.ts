@@ -182,6 +182,7 @@ const SUBSCRIPTION_CLOSE_ORDER = [
   "connection", "publication", "conversation", "conversationResync", "telemetry",
   "btw", "computer", "residents", "residentTerminalOutcomes", "interaction",
   "gitProgress", "outbox", "evaluations", "gitExternal", "githubProgress", "searchBatch",
+  "multicaProgress",
 ] as const;
 
 /** FIFO trim for insertion-ordered dedupe sets; mirrors `CommandRegistry#evictOldest`. */
@@ -292,6 +293,7 @@ export class StudioHostClientFacade implements ClientTransport {
     this.#evaluations.bindEvents();
     this.#runtime.bindStreams();
     this.#workspace.bindEvents();
+    this.#multica.bindEvents();
   }
 
   async bootstrap(): Promise<ClientBootstrap> {
@@ -394,7 +396,7 @@ export class StudioHostClientFacade implements ClientTransport {
       return this.#commandLocalTask(request, () => conversations.submit(this, request.input as ConversationSubmission));
     if (conversations && request.commandName === "conversation.outbox.control")
       return this.#commandLocalTask(request, () => conversations.control(this, request.input as OutboxControl));
-    const domain = [this.#history, this.#models, this.#workspace, this.#evaluations].find(handler => handler.handlesCommand(request.commandName));
+    const domain = [this.#history, this.#models, this.#workspace, this.#multica, this.#evaluations].find(handler => handler.handlesCommand(request.commandName));
     return (domain ?? this.#runtime).command(request) as Promise<ClientCommandAccepted>;
   }
 

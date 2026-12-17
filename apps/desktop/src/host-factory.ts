@@ -63,7 +63,7 @@ import { startHostPerformance } from "./desktop-performance.js";
 import { createDesktopGitService } from "./git-service.js";
 import { createDesktopGithubService } from "./github-service.js";
 import { DesktopGitLabService } from "./gitlab-service.js";
-import { resolveMulticaAppUrl } from "./multica-app-url.js";
+import { createDesktopMulticaService } from "./multica-service.js";
 import { GitWriteQueue, HostProcessRunner } from "./git-process.js";
 import { createDesktopRuntimeSessionPort, isUsableWorkspaceDirectory, type DesktopRuntimeSessionPortOptions } from "./runtime-session.js";
 import type { MemoryCredentialProvider } from "./memory-credentials.js";
@@ -589,7 +589,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     queue: gitWriteQueue,
   });
   const github = createDesktopGithubService({ registry, runner: gitProcessRunner, queue: gitWriteQueue });
-  const multica = { appUrl: () => resolveMulticaAppUrl() };
+  const multica = createDesktopMulticaService({ stateRoot: desktopPaths().stateRoot });
   let activeComposition: DesktopHostComposition | undefined;
   const deleteSessions = async (cwd: string, retainForWorkspace?: string) => {
     if (!activeComposition?.deleteWorkspaceSessions) throw new Error(desktopText("此 Host 无法删除项目会话", "Session cleanup is unavailable on this Host"));
@@ -746,6 +746,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
       workspaceSearch.dispose?.();
       gitProcessRunner.cancelAll();
       git.dispose();
+      multica.dispose();
     },
     getWorkspaceCwd: () => workspaceCwd.current,
     onRuntimeWorkspaceChanged: workspace => { workspaceCwd.current = workspace.cwd; },

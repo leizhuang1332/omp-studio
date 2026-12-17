@@ -437,6 +437,18 @@ const QUERY_INPUTS = {
   "secrets.remove": { sessionId: SESSION_ID, id: "fixture-secret" },
   "secrets.activate": { sessionId: SESSION_ID, id: "fixture-secret" },
   "multica.appUrl.get": {},
+  "multica.status.get": {},
+  "multica.workspaces.list": {},
+  "multica.projects.list": { workspaceId: WORKSPACE_ID },
+  "multica.issues.list": { workspaceId: WORKSPACE_ID, limit: 20 },
+  "multica.issues.get": { issueId: "fixture-issue" },
+  "multica.issues.comments.list": { issueId: "fixture-issue" },
+  "multica.agents.list": {},
+  "multica.squads.list": {},
+  "multica.members.list": {},
+  "multica.runtimes.list": {},
+  "multica.issues.runs": { issueId: "fixture-issue" },
+  "multica.settings.get": {},
 } satisfies { readonly [K in QueryName]: QueryInput<K> };
 
 const QUERY_RESPONSES = {
@@ -876,6 +888,31 @@ const QUERY_RESPONSES = {
   "secrets.remove": { ok: false, queryName: "secrets.remove", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
   "secrets.activate": { ok: false, queryName: "secrets.activate", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
   "multica.appUrl.get": { ok: true, queryName: "multica.appUrl.get", result: { url: "https://multica.example", source: "cli-config" } },
+  "multica.status.get": { ok: true, queryName: "multica.status.get", result: { installed: true, version: "fixture", user: { id: "fixture-user", name: "Fixture user" } } },
+  "multica.workspaces.list": { ok: true, queryName: "multica.workspaces.list", result: { workspaces: [{ id: WORKSPACE_ID, name: "Fixture workspace", slug: "fixture" }] } },
+  "multica.projects.list": { ok: true, queryName: "multica.projects.list", result: { projects: [] } },
+  "multica.issues.list": { ok: true, queryName: "multica.issues.list", result: {
+    items: [{
+      id: "fixture-issue", identifier: "FIX-1", number: 1, title: "Fixture issue", status: "todo", priority: "none",
+      description: "Fixture description.", projectId: null, assigneeId: null, assigneeType: null, parentIssueId: null,
+      createdAt: T0, updatedAt: T0, startDate: null, dueDate: null, labels: [], metadata: {},
+    }],
+    total: 1, hasMore: false, nextOffset: 1,
+  } },
+  "multica.issues.get": { ok: true, queryName: "multica.issues.get", result: {
+    issue: {
+      id: "fixture-issue", identifier: "FIX-1", number: 1, title: "Fixture issue", status: "todo", priority: "none",
+      description: "Fixture description.", projectId: null, assigneeId: null, assigneeType: null, parentIssueId: null,
+      createdAt: T0, updatedAt: T0, startDate: null, dueDate: null, labels: [], metadata: {},
+    },
+  } },
+  "multica.issues.comments.list": { ok: true, queryName: "multica.issues.comments.list", result: { items: [] } },
+  "multica.agents.list": { ok: true, queryName: "multica.agents.list", result: { agents: [] } },
+  "multica.squads.list": { ok: true, queryName: "multica.squads.list", result: { squads: [] } },
+  "multica.members.list": { ok: true, queryName: "multica.members.list", result: { members: [] } },
+  "multica.runtimes.list": { ok: true, queryName: "multica.runtimes.list", result: { runtimes: [] } },
+  "multica.issues.runs": { ok: true, queryName: "multica.issues.runs", result: { runs: [] } },
+  "multica.settings.get": { ok: true, queryName: "multica.settings.get", result: { autoClaim: false, claimApprovalMode: "write", claimMaxConcurrent: 1, claimPollSeconds: 15, claimTimeoutMinutes: 120 } },
 } satisfies { readonly [K in QueryName]: ClientQueryResponse<K> };
 
 const COMMAND_RUNTIME_INSTALL: ClientCommandRequest<"runtime.install"> = {

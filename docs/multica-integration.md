@@ -1,8 +1,10 @@
 # Multica 集成设计
 
-状态：设计稿（未实现）
-日期：2026-12-15
+状态：链路 A 与链路 B（status / 读模型 / 写操作 / 设置 / Dock 面板）已实现；链路 C2 认领 worker 未实现
+日期：2026-12-15（实现记录 2026-12-17）
 范围：链路 A（页面嵌入）、链路 B（omp-studio 控制 Multica）、链路 C2（omp-studio 认领 Multica 任务）
+
+CLI 实测与本文早期假设的差异：`issue list` 不支持 `search` / `sort` / `direction`（搜索走 `issue search`）；`workspace list` 不返回角色；`issue get` 不返回子任务与订阅者。实现按 CLI 实际输出取值，缺字段保持可选或空，不猜默认值。`claim.*` 未进入契约，等认领 worker 一起落地。
 
 ## 1. 目标
 

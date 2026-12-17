@@ -21,7 +21,7 @@ Public documentation for OMP Studio.
 | [workbench-docking.md](workbench-docking.md) | 工具停靠、浮窗、会话布局和预设 |
 | [file-browser.md](file-browser.md) | 全机文件浏览、本机／SSH、文件管理与项目外编辑 |
 | [browser.md](browser.md) | 聊天浏览器、人工接管、元素引用、登录空间和恢复 |
-| [multica-integration.md](multica-integration.md) | Multica 页面嵌入、CLI 控制与任务认领设计稿 |
+| [multica-integration.md](multica-integration.md) | Multica 页面嵌入、CLI 控制与任务认领设计稿（链路 A/B 已实现，认领 worker 待做） |
 | [computer-use.md](computer-use.md) | 电脑操作工作区、画面与步骤、安全停止、界面结构和隐私 |
 | [dock-delivery-2026-10-29.md](dock-delivery-2026-10-29.md) | 停靠工作台实现与验收记录、未验证边界 |
 | [dictation.md](dictation.md) | 工作台与 BTW 语音输入、原生模式、麦克风配置和内存恢复 |

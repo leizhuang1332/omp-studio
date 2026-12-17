@@ -20,6 +20,7 @@ import { useWorkbenchBranches } from "../git/useWorkbenchBranches";
 import { WorkbenchBranchMenu } from "../git/WorkbenchBranchMenu";
 import { FileDockInstances } from "../files/FileDockInstances";
 import { SearchPanel } from "../search/SearchPanel";
+import { MulticaIssuesPanel } from "../multica/MulticaIssuesPanel";
 import { DiagramDockInstances } from "../diagrams/DiagramDockInstances";
 import { TanDockInstances } from "../tan/TanDockInstances";
 import { tanPanelId } from "../dock/types";
@@ -3540,6 +3541,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       <DisassemblerDock client={client} sessionId={snapshot?.sessionId} available={runtimeConnected && executionMatches && !connection?.resyncRequired} capabilities={capabilities} />
       </> : null}
       <PanelRegistration panels={{
+        "multica-issues": visibility => <MulticaIssuesPanel client={client} visible={visibility.visible} />,
         search: <SearchPanel client={client} workspaceId={workspaceId ? String(workspaceId) : undefined} targetId={executionTarget.id} projects={unifiedProjects ?? []} onSelectProject={onSelectProject} focusToken={searchFocus ?? 0} />,
         "local-files": localFilesOpened && <LocalFilesPane key={resourceScope} client={client} sessionId={resourceSessionId} available={resourceAvailable} windowed initialName={localTarget?.name} requestId={localTarget?.serial} />,
         "spill-output": spillOpened && (spillTarget
