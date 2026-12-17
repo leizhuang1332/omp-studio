@@ -1,17 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   MulticaAgent,
   MulticaComment,
   MulticaCommentPage,
   MulticaIssuePage,
   MulticaIssueSummary,
+  MulticaLabel,
   MulticaMember,
   MulticaOperation,
   MulticaOperationResult,
   MulticaProject,
+  MulticaPullRequest,
   MulticaRun,
+  MulticaRunMessage,
+  MulticaRuntimeInfo,
   MulticaSquad,
   MulticaStatusReadModel,
+  MulticaSubscriber,
   StudioClient,
 } from "@omp-studio/client-contract";
 import { AppSelect } from "../AppSelect";
@@ -22,12 +27,17 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import {
   previewMulticaAgents,
   previewMulticaComments,
+  previewMulticaIssueLabels,
   previewMulticaIssuePage,
+  previewMulticaLabels,
   previewMulticaMembers,
   previewMulticaProjects,
+  previewMulticaPullRequests,
+  previewMulticaRunMessages,
   previewMulticaRuns,
   previewMulticaSquads,
   previewMulticaStatus,
+  previewMulticaSubscribers,
   previewMulticaWorkspaces,
 } from "../preview/multicaPreview";
 import "./multicaIssues.css";
@@ -37,6 +47,10 @@ const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
 const ASSIGN_START_KEY = "omp.multica.assignStart";
 
 type StatusState = "loading" | "ready" | "error";
+type ActivityItem =
+  | { readonly kind: "created"; readonly id: string; readonly at: string }
+  | { readonly kind: "run"; readonly id: string; readonly at: string; readonly run: MulticaRun }
+  | { readonly kind: "comment"; readonly id: string; readonly at: string; readonly comment: MulticaComment };
 
 /** Host-owned issue workbench: reads through client.query, writes through multica.execute. */
 export function MulticaIssuesPanel({ client, visible = true }: { client: StudioClient; visible?: boolean }) {
@@ -53,6 +67,8 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const [agents, setAgents] = useState<readonly MulticaAgent[]>([]);
   const [squads, setSquads] = useState<readonly MulticaSquad[]>([]);
   const [members, setMembers] = useState<readonly MulticaMember[]>([]);
+  const [runtimes, setRuntimes] = useState<readonly MulticaRuntimeInfo[]>([]);
+  const [labelsCatalog, setLabelsCatalog] = useState<readonly MulticaLabel[]>([]);
 
   const [projectId, setProjectId] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -63,7 +79,21 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const [issue, setIssue] = useState<MulticaIssueSummary | undefined>(undefined);
   const [comments, setComments] = useState<MulticaCommentPage | undefined>(undefined);
   const [runs, setRuns] = useState<readonly MulticaRun[]>([]);
-  const [expandedThread, setExpandedThread] = useState<string | undefined>(undefined);
+  const [runsLoading, setRunsLoading] = useState(false);
+  const [issueLabels, setIssueLabels] = useState<readonly MulticaLabel[] | undefined>(undefined);
+  const [subscribers, setSubscribers] = useState<readonly MulticaSubscriber[] | undefined>(undefined);
+  const [pullRequests, setPullRequests] = useState<readonly MulticaPullRequest[] | undefined>(undefined);
+  const [parentIssue, setParentIssue] = useState<MulticaIssueSummary | undefined>(undefined);
+  const [expandedThreads, setExpandedThreads] = useState<Readonly<Record<string, readonly MulticaComment[]>>>({});
+  const [threadLoading, setThreadLoading] = useState<string | undefined>(undefined);
+  const [runMessages, setRunMessages] = useState<Readonly<Record<string, readonly MulticaRunMessage[]>>>({});
+  const [runMessagesLoading, setRunMessagesLoading] = useState<string | undefined>(undefined);
+  const [expandedRunId, setExpandedRunId] = useState<string | undefined>(undefined);
+  const [messagesOpenId, setMessagesOpenId] = useState<string | undefined>(undefined);
+  const [showResolved, setShowResolved] = useState(false);
+  const [activityCollapsed, setActivityCollapsed] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
@@ -87,9 +117,6 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const prefetchedWorkspaces = useRef(new Set<string>());
   const [detailLoading, setDetailLoading] = useState(false);
   const [commentsLoading, setCommentsLoading] = useState(false);
-  const [runsOpen, setRunsOpen] = useState(false);
-  const [runsLoaded, setRunsLoaded] = useState(false);
-  const [runsLoading, setRunsLoading] = useState(false);
 
   const applyPreview = useCallback(() => {
     setStatusModel(previewMulticaStatus);
@@ -99,6 +126,8 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     setAgents(previewMulticaAgents);
     setSquads(previewMulticaSquads);
     setMembers(previewMulticaMembers);
+    setRuntimes([]);
+    setLabelsCatalog(previewMulticaLabels);
     setIssues(previewMulticaIssuePage(projectId || undefined, search));
     setStatus("ready");
   }, [projectId, search]);
@@ -148,15 +177,19 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     const token = assigneesToken.current;
     const input = workspaceId === undefined ? {} : { workspaceId };
     try {
-      const [agentPage, squadPage, memberPage] = await Promise.all([
+      const [agentPage, squadPage, memberPage, runtimePage, labelPage] = await Promise.all([
         client.query("multica.agents.list", input),
         client.query("multica.squads.list", input),
         client.query("multica.members.list", input),
+        client.query("multica.runtimes.list", input),
+        client.query("multica.labels.list", input),
       ]);
       if (assigneesToken.current !== token) return;
       setAgents(agentPage.agents);
       setSquads(squadPage.squads);
       setMembers(memberPage.members);
+      setRuntimes(runtimePage.runtimes);
+      setLabelsCatalog(labelPage.labels);
     } catch (cause) {
       if (assigneesToken.current !== token) return;
       assigneesRequested.current = false;
@@ -270,21 +303,64 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     return () => { cancelled = true; clearTimeout(timer); };
   }, [visible, preview, status, hasIssues, workspaceId, workspaces, client]);
 
+  const loadExtras = useCallback(async (current: MulticaIssueSummary, refresh: boolean, ticket: number) => {
+    const options = refresh ? { refresh: true } : {};
+    setRunsLoading(true);
+    const [runsResult, labelsResult, subscribersResult, pullRequestsResult, parentResult] = await Promise.allSettled([
+      client.query("multica.issues.runs", { issueId: current.id, ...options }),
+      client.query("multica.issues.labels.list", { issueId: current.id, ...options }),
+      client.query("multica.issues.subscribers.list", { issueId: current.id, ...options }),
+      client.query("multica.issues.pullRequests.list", { issueId: current.id, ...options }),
+      current.parentIssueId === null ? Promise.resolve(undefined) : client.query("multica.issues.get", { issueId: current.parentIssueId }),
+    ]);
+    if (detailGeneration.current !== ticket) return;
+    setRunsLoading(false);
+    if (runsResult.status === "fulfilled") setRuns(runsResult.value.runs);
+    else setActionError(hostErrorMessage(runsResult.reason, copy("执行记录读取失败", "Could not read runs")));
+    if (labelsResult.status === "fulfilled") setIssueLabels(labelsResult.value.labels);
+    else setActionError(hostErrorMessage(labelsResult.reason, copy("标签读取失败", "Could not read labels")));
+    if (subscribersResult.status === "fulfilled") setSubscribers(subscribersResult.value.subscribers);
+    else setActionError(hostErrorMessage(subscribersResult.reason, copy("订阅者读取失败", "Could not read subscribers")));
+    if (pullRequestsResult.status === "fulfilled") setPullRequests(pullRequestsResult.value.pullRequests);
+    else setActionError(hostErrorMessage(pullRequestsResult.reason, copy("关联 PR 读取失败", "Could not read linked pull requests")));
+    if (parentResult.status === "fulfilled") setParentIssue(parentResult.value?.issue);
+    else setActionError(hostErrorMessage(parentResult.reason, copy("父工单读取失败", "Could not read the parent issue")));
+  }, [client, copy]);
+
   const openIssue = useCallback(async (issueId: string, options: { refresh?: boolean; skipComments?: boolean } = {}) => {
     const ticket = ++detailGeneration.current;
     setSelectedId(issueId);
-    setExpandedThread(undefined);
     setNotice("");
     setActionError("");
-    setRunsOpen(false);
     setRuns([]);
-    setRunsLoaded(false);
-    setRunsLoading(false);
+    setIssueLabels(undefined);
+    setSubscribers(undefined);
+    setPullRequests(undefined);
+    setParentIssue(undefined);
+    setExpandedThreads({});
+    setThreadLoading(undefined);
+    setRunMessages({});
+    setRunMessagesLoading(undefined);
+    setExpandedRunId(undefined);
+    setMessagesOpenId(undefined);
+    setShowResolved(false);
+    setActivityCollapsed(false);
+    setMoreOpen(false);
+    setRailCollapsed(false);
     if (preview) {
-      setIssue(previewMulticaIssuePage(undefined, "").items.find(candidate => candidate.id === issueId));
+      const found = previewMulticaIssuePage(undefined, "").items.find(candidate => candidate.id === issueId);
+      setIssue(found);
       setComments(previewMulticaComments);
-      setRuns(previewMulticaRuns);
-      setRunsLoaded(true);
+      setRuns(previewMulticaRuns.filter(run => run.issueId === issueId || found === undefined));
+      setRunsLoading(false);
+      setIssueLabels(previewMulticaIssueLabels);
+      setSubscribers(previewMulticaSubscribers);
+      setPullRequests(previewMulticaPullRequests);
+      setParentIssue(found?.parentIssueId === null || found?.parentIssueId === undefined
+        ? undefined
+        : previewMulticaIssuePage(undefined, "").items.find(candidate => candidate.id === found.parentIssueId));
+      setLabelsCatalog(previewMulticaLabels);
+      setRunMessages(Object.fromEntries(previewMulticaRuns.map(run => [run.id, previewMulticaRunMessages])));
       setDetailLoading(false);
       setCommentsLoading(false);
       return;
@@ -303,16 +379,78 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
       if (detailGeneration.current !== ticket) return;
       setIssue(detail.issue);
       setDetailLoading(false);
+      void loadExtras(detail.issue, refresh, ticket);
     } catch (cause) {
       if (detailGeneration.current !== ticket) return;
       setDetailLoading(false);
       setCommentsLoading(false);
+      setRunsLoading(false);
       setActionError(hostErrorMessage(cause, copy("工单详情读取失败", "Could not read the issue")));
       return;
     }
     if (options.skipComments === true) return;
     await loadComments(issueId, undefined, refresh);
-  }, [client, copy, preview, loadComments]);
+  }, [client, copy, preview, loadComments, loadExtras]);
+
+  const toggleThread = useCallback(async (root: MulticaComment) => {
+    if (issue === undefined) return;
+    if (expandedThreads[root.id] !== undefined) {
+      setExpandedThreads(previous => {
+        const next = { ...previous };
+        delete next[root.id];
+        return next;
+      });
+      return;
+    }
+    if (preview) {
+      setExpandedThreads(previous => ({
+        ...previous,
+        [root.id]: previewMulticaComments.items.filter(comment => comment.parentId !== null),
+      }));
+      return;
+    }
+    const ticket = detailGeneration.current;
+    const issueId = issue.id;
+    setThreadLoading(root.id);
+    try {
+      const list = await client.query("multica.issues.comments.list", { issueId, threadId: root.id, limit: 30 });
+      if (detailGeneration.current !== ticket) return;
+      setExpandedThreads(previous => ({ ...previous, [root.id]: list.items.filter(comment => comment.id !== root.id) }));
+    } catch (cause) {
+      if (detailGeneration.current === ticket) setActionError(hostErrorMessage(cause, copy("评论线程读取失败", "Could not read the thread")));
+    } finally {
+      if (detailGeneration.current === ticket) setThreadLoading(undefined);
+    }
+  }, [client, copy, expandedThreads, issue, preview]);
+
+  const toggleRun = useCallback((run: MulticaRun) => {
+    setExpandedRunId(current => current === run.id ? undefined : run.id);
+  }, []);
+
+  const toggleRunMessages = useCallback(async (run: MulticaRun) => {
+    if (issue === undefined) return;
+    if (messagesOpenId === run.id) {
+      setMessagesOpenId(undefined);
+      return;
+    }
+    setMessagesOpenId(run.id);
+    if (runMessages[run.id] !== undefined) return;
+    if (preview) {
+      setRunMessages(previous => ({ ...previous, [run.id]: previewMulticaRunMessages }));
+      return;
+    }
+    const ticket = detailGeneration.current;
+    setRunMessagesLoading(run.id);
+    try {
+      const list = await client.query("multica.issues.runMessages.list", { issueId: issue.id, taskId: run.id });
+      if (detailGeneration.current !== ticket) return;
+      setRunMessages(previous => ({ ...previous, [run.id]: list.messages }));
+    } catch (cause) {
+      if (detailGeneration.current === ticket) setActionError(hostErrorMessage(cause, copy("运行消息读取失败", "Could not read run messages")));
+    } finally {
+      if (detailGeneration.current === ticket) setRunMessagesLoading(undefined);
+    }
+  }, [client, copy, issue, messagesOpenId, preview, runMessages]);
 
   const execute = useCallback(async (operation: MulticaOperation): Promise<MulticaOperationResult | undefined> => {
     if (preview) {
@@ -332,13 +470,18 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
           detailGeneration.current += 1;
           const created = result.issue;
           setSelectedId(created.id);
-          setExpandedThread(undefined);
           setComments({ items: [] });
           setCommentsLoading(false);
           setDetailLoading(false);
           setRuns([]);
-          setRunsOpen(false);
-          setRunsLoaded(false);
+          setIssueLabels(undefined);
+          setSubscribers(undefined);
+          setPullRequests(undefined);
+          setParentIssue(undefined);
+          setExpandedThreads({});
+          setRunMessages({});
+          setExpandedRunId(undefined);
+          setMessagesOpenId(undefined);
         }
         void loadIssues(workspaceId);
         setCreating(false);
@@ -349,7 +492,16 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
       }
       if ("issueId" in operation) {
         if (operation.kind === "issue.comment.add") {
-          await loadComments(operation.issueId, expandedThread, true);
+          setExpandedThreads({});
+          await loadComments(operation.issueId, undefined, true);
+        }
+        if (operation.kind === "issue.label.add" || operation.kind === "issue.label.remove") {
+          const labels = await client.query("multica.issues.labels.list", { issueId: operation.issueId });
+          setIssueLabels(labels.labels);
+        }
+        if (operation.kind === "issue.subscriber.add" || operation.kind === "issue.subscriber.remove") {
+          const list = await client.query("multica.issues.subscribers.list", { issueId: operation.issueId });
+          setSubscribers(list.subscribers);
         }
         void loadIssues(workspaceId);
       }
@@ -360,7 +512,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     } finally {
       setBusy(false);
     }
-  }, [client, copy, preview, workspaceId, loadIssues, expandedThread, loadComments]);
+  }, [client, copy, preview, workspaceId, loadIssues, loadComments]);
 
   const switchWorkspace = useCallback(async (next: string | undefined) => {
     if (preview || next === workspaceId) return;
@@ -372,6 +524,8 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     setAgents([]);
     setSquads([]);
     setMembers([]);
+    setRuntimes([]);
+    setLabelsCatalog([]);
     projectsToken.current += 1;
     setProjectId("");
     setStatusFilter("");
@@ -382,13 +536,20 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     setComments(undefined);
     setCommentsLoading(false);
     setDetailLoading(false);
-    setExpandedThread(undefined);
+    setExpandedThreads({});
     setRuns([]);
-    setRunsOpen(false);
-    setRunsLoaded(false);
     setRunsLoading(false);
+    setIssueLabels(undefined);
+    setSubscribers(undefined);
+    setPullRequests(undefined);
+    setParentIssue(undefined);
+    setRunMessages({});
+    setRunMessagesLoading(undefined);
+    setExpandedRunId(undefined);
+    setMessagesOpenId(undefined);
     setActionError("");
     setNotice("");
+    setRailCollapsed(false);
     assigneesToken.current += 1;
     assigneesRequested.current = false;
     setBusy(true);
@@ -402,30 +563,6 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
       setBusy(false);
     }
   }, [client, copy, preview, workspaceId]);
-
-  const toggleRuns = useCallback(() => {
-    if (issue === undefined) return;
-    const next = !runsOpen;
-    setRunsOpen(next);
-    if (!next || runsLoaded) return;
-    if (preview) {
-      setRuns(previewMulticaRuns);
-      setRunsLoaded(true);
-      return;
-    }
-    const ticket = detailGeneration.current;
-    setRunsLoading(true);
-    void client.query("multica.issues.runs", { issueId: issue.id }).then(result => {
-      if (detailGeneration.current !== ticket) return;
-      setRuns(result.runs);
-      setRunsLoaded(true);
-    }, cause => {
-      if (detailGeneration.current !== ticket) return;
-      setActionError(hostErrorMessage(cause, copy("执行记录读取失败", "Could not read runs")));
-    }).finally(() => {
-      if (detailGeneration.current === ticket) setRunsLoading(false);
-    });
-  }, [issue, runsOpen, runsLoaded, preview, client, copy]);
 
   const refreshAll = useCallback(() => {
     if (preview) { applyPreview(); return; }
@@ -448,9 +585,19 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     ...squads.map(squad => ({ id: squad.id, label: `${squad.name} · ${copy("小队", "squad")}`, group: copy("小队", "Squads") })),
   ], [members, agents, squads, copy]);
 
+  const resolveName = useCallback((id: string | null, type?: string | null): string => {
+    if (id === null || id === "") return "";
+    if (type === "agent") return agents.find(agent => agent.id === id)?.name ?? id;
+    if (type === "squad") return squads.find(squad => squad.id === id)?.name ?? id;
+    const member = members.find(entry => (entry.userId ?? entry.id) === id || entry.id === id);
+    if (member !== undefined) return member.name;
+    if (statusModel?.user?.id === id) return statusModel.user.name;
+    return assigneeOptions.find(option => option.id === id)?.label ?? id;
+  }, [agents, squads, members, statusModel, assigneeOptions]);
+
   const assigneeName = (id: string | null): string => {
     if (id === null) return "";
-    return assigneeOptions.find(option => option.id === id)?.label ?? id;
+    return resolveName(id, issue?.assigneeType) || id;
   };
 
   if (status === "loading" && statusModel === undefined) {
@@ -466,8 +613,20 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   }
 
   const selectedComments = comments?.items ?? [];
-  const threadActive = expandedThread !== undefined;
   const metadata = Object.entries(issue?.metadata ?? {});
+  const visibleRoots = selectedComments.filter(comment => comment.parentId === null && (showResolved || !comment.resolved));
+  const activityItems: ActivityItem[] = issue === undefined ? [] : [
+    { kind: "created" as const, id: "created", at: issue.createdAt },
+    ...runs.map(run => ({ kind: "run" as const, id: run.id, at: run.completedAt ?? run.startedAt ?? run.createdAt, run })),
+    ...visibleRoots.map(comment => ({ kind: "comment" as const, id: comment.id, at: comment.createdAt, comment })),
+  ].sort((left, right) => timestamp(left.at) - timestamp(right.at));
+  const labels = issueLabels ?? issue?.labels ?? [];
+  const attachedLabelIds = new Set(labels.map(label => label.id));
+  const availableLabels = labelsCatalog.filter(label => !attachedLabelIds.has(label.id));
+  const subscriberIds = new Set((subscribers ?? []).map(subscriber => subscriber.userId));
+  const subscriberOptions = assigneeOptions.filter(option => !subscriberIds.has(option.id));
+  const currentProject = projects.find(project => project.id === issue?.projectId);
+  const appUrl = statusModel?.appUrl ?? undefined;
 
   return <div className="multica-issues">
     <header className="mi-head">
@@ -553,121 +712,324 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
             <StatusChip value={issue.status} zh={zh} />
             {detailLoading ? <span className="mi-hint">{copy("正在更新…", "Updating…")}</span> : null}
             <span className="mi-spacer" />
+            {appUrl !== undefined && !preview ? <button type="button" className="btn small outline" onClick={() => openExternalUrl(`${appUrl.replace(/\/$/u, "")}/issues/${encodeURIComponent(issue.identifier)}`)}><Icon name="external" extra="sm" />{copy("在 Multica 打开", "Open in Multica")}</button> : null}
             <button type="button" className="mi-icon" aria-label={copy("刷新详情", "Refresh detail")} data-tip={copy("刷新详情", "Refresh detail")} onClick={() => void openIssue(issue.id, { refresh: true })}><Icon name="refresh" extra="sm" /></button>
           </div>
           <h2 className="mi-detail-title">{issue.title}</h2>
-          <div className="mi-props">
-            <label>{copy("状态", "Status")}
-              <AppSelect value={issue.status} disabled={preview || busy} onChange={event => {
-                if (event.target.value === issue.status) return;
-                void execute({ kind: "issue.status", issueId: issue.id, status: event.target.value, noStart: true });
-              }}>
-                {[...new Set([...STATUSES, issue.status])].map(value => <option key={value} value={value}>{statusLabel(value, zh)}</option>)}
-              </AppSelect>
-            </label>
-            <div className="mi-field">
-              <div className="mi-field-head">
-                <span className="mi-field-label">{copy("指派", "Assignee")}</span>
-                <label className="mi-check mi-assign-option"
-                  data-tip={copy("开启后，指派给 Agent 会立即触发 Multica 直接运行；关闭时只改指派，不启动执行。", "On: assigning to an agent starts a direct Multica run immediately. Off: only changes the assignee.")}>
-                  <input type="checkbox" checked={startOnAssign} disabled={preview || busy}
-                    onChange={event => {
-                      const next = event.target.checked;
-                      setStartOnAssign(next);
-                      try { localStorage.setItem(ASSIGN_START_KEY, next ? "1" : "0"); } catch { /* storage unavailable */ }
-                    }} />
-                  {copy("指派后启动 Agent", "Start agent on assign")}
-                </label>
-              </div>
-              <AppSelect value={issue.assigneeId ?? ""} disabled={preview || busy} onChange={event => {
-                const value = event.target.value;
-                void execute(value === "" ? { kind: "issue.assign", issueId: issue.id, unassign: true, noStart: true }
-                  : { kind: "issue.assign", issueId: issue.id, assigneeId: value, noStart: !startOnAssign });
-              }}>
-                <option value="">{copy("未指派", "Unassigned")}</option>
-                {assigneeOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
-                {issue.assigneeId !== null && !assigneeOptions.some(option => option.id === issue.assigneeId)
-                  ? <option value={issue.assigneeId}>{assigneeName(issue.assigneeId)}</option> : null}
-              </AppSelect>
-            </div>
-            <span className="mi-prop-static"><span>{copy("优先级", "Priority")}</span><strong>{priorityLabel(issue.priority, zh)}</strong></span>
-            <span className="mi-prop-static"><span>{copy("更新于", "Updated")}</span><strong>{issue.updatedAt.replace("T", " ").slice(0, 16)}</strong></span>
-          </div>
 
-          <section className="mi-section" aria-label={copy("描述", "Description")}>
-            <h3>{copy("描述", "Description")}</h3>
-            {issue.description === null || issue.description === "" ? <p className="mi-empty">{copy("没有描述。", "No description.")}</p>
-              : <pre className="mi-description">{issue.description}</pre>}
-          </section>
+          <div className="mi-detail-grid">
+            <div className="mi-detail-main">
+              <section className="mi-section" aria-label={copy("描述", "Description")}>
+                <h3>{copy("描述", "Description")}</h3>
+                {issue.description === null || issue.description === "" ? <p className="mi-empty">{copy("没有描述。", "No description.")}</p>
+                  : <pre className="mi-description">{issue.description}</pre>}
+              </section>
 
-          <section className="mi-section" aria-label={copy("元数据", "Metadata")}>
-            <h3>{copy("元数据", "Metadata")}</h3>
-            {metadata.length === 0 ? <p className="mi-empty">{copy("没有元数据。", "No metadata.")}</p>
-              : <ul className="mi-metadata">{metadata.map(([key, value]) => <li key={key}>
-                <code>{key}</code>
-                <span>{formatMetadata(value)}</span>
-                <button type="button" className="mi-icon mi-danger" aria-label={copy("删除", "Delete")} data-tip={copy("删除", "Delete")}
-                  disabled={preview || busy} onClick={() => void execute({ kind: "issue.metadata.delete", issueId: issue.id, key })}><Icon name="trash" extra="sm" /></button>
-              </li>)}</ul>}
-            <div className="mi-inline">
-              <input className="input" value={metadataKey} placeholder={copy("键", "Key")} onChange={event => setMetadataKey(event.target.value)} />
-              <input className="input" value={metadataValue} placeholder={copy("值", "Value")} onChange={event => setMetadataValue(event.target.value)} />
-              <button type="button" className="btn small outline" disabled={preview || busy || metadataKey.trim() === ""}
-                onClick={() => { void execute({ kind: "issue.metadata.set", issueId: issue.id, key: metadataKey.trim(), value: metadataValue }); setMetadataKey(""); setMetadataValue(""); }}>{copy("写入", "Set")}</button>
-            </div>
-          </section>
+              <section className="mi-section" aria-label={copy("关联 PR", "Linked pull requests")}>
+                <div className="mi-section-head"><h3>{copy("关联 PR", "Linked pull requests")} <span className="mi-section-meta">{pullRequests?.length ?? 0}</span></h3></div>
+                {pullRequests === undefined ? <p className="mi-empty">{copy("正在读取关联 PR…", "Reading linked pull requests…")}</p>
+                  : pullRequests.length === 0 ? <p className="mi-empty">{copy("没有关联 PR。", "No linked pull requests.")}</p>
+                  : <div className="mi-pr-list">{pullRequests.map(pr => <a key={pr.id} className="mi-pr" href={pr.url} target="_blank" rel="noreferrer noopener" onClick={event => { event.preventDefault(); if (pr.url !== "") openExternalUrl(pr.url); }}>
+                    <Icon name="pull-request" extra="sm" />
+                    <span className="mi-pr-main">
+                      <span className="mi-pr-title">{pr.number > 0 ? `#${pr.number} ` : ""}{pr.title}</span>
+                      <span className="mi-pr-sub">{[pr.repository, pr.branch].filter(value => value !== null && value !== "").join(" · ") || pr.url}</span>
+                    </span>
+                    {pr.state !== "" ? <span className={`mi-pr-state${pr.draft ? " draft" : ""}`}>{pr.draft ? copy("草稿", "draft") : pr.state}</span> : null}
+                    <Icon name="external" extra="sm" />
+                  </a>)}</div>}
+              </section>
 
-          <section className="mi-section" aria-label={copy("评论", "Comments")}>
-            <div className="mi-section-head">
-              <h3>{threadActive ? copy("评论线程", "Comment thread") : copy("评论", "Comments")}</h3>
-              {threadActive ? <button type="button" className="btn small outline" onClick={() => {
-                setExpandedThread(undefined);
-                if (preview) setComments(previewMulticaComments);
-                else void loadComments(issue.id);
-              }}>{copy("返回列表", "Back to list")}</button> : null}
-            </div>
-            {commentsLoading ? <p className="mi-empty">{copy("正在读取评论…", "Reading comments…")}</p>
-              : selectedComments.length === 0 ? <p className="mi-empty">{copy("还没有评论。", "No comments yet.")}</p>
-              : <ul className="mi-comments">{selectedComments.map(comment => <li key={comment.id} className={`mi-comment${comment.parentId === null ? "" : " is-reply"}`}>
-                <div className="mi-comment-head">
-                  <strong>{comment.authorId === statusModel?.user?.id ? statusModel.user.name : comment.authorId}</strong>
-                  <span>{comment.createdAt.replace("T", " ").slice(0, 16)}</span>
+              <section className="mi-section" aria-label={copy("动态", "Activity")}>
+                <div className="mi-section-head">
+                  <h3>{copy("动态", "Activity")} <span className="mi-section-meta">{activityItems.length}</span></h3>
+                  <label className="mi-check">
+                    <input type="checkbox" checked={showResolved} onChange={event => setShowResolved(event.target.checked)} />
+                    {copy("显示已解决", "Show resolved")}
+                  </label>
                 </div>
-                <pre className="mi-comment-body">{comment.body}</pre>
-                {!threadActive && comment.replyCount > 0 ? <button type="button" className="mi-link" onClick={() => {
-                  setExpandedThread(comment.id);
-                  if (preview) setComments(previewMulticaComments);
-                  else void loadComments(issue.id, comment.id);
-                }}>{copy(`展开 ${comment.replyCount} 条回复`, `Open ${comment.replyCount} replies`)}</button> : null}
-              </li>)}</ul>}
-            <div className="mi-comment-form">
-              <textarea className="input" rows={3} value={commentDraft} placeholder={copy("写评论…", "Write a comment…")}
-                disabled={preview || busy} onChange={event => setCommentDraft(event.target.value)} />
-              <button type="button" className="btn small" disabled={preview || busy || commentDraft.trim() === ""}
-                onClick={() => { void execute({ kind: "issue.comment.add", issueId: issue.id, body: commentDraft }).then(result => { if (result !== undefined) setCommentDraft(""); }); }}>
-                {copy("发送评论", "Send comment")}
-              </button>
-            </div>
-          </section>
+                <p className="mi-activity-hint">
+                  <span className="mi-hint-pill">{copy("仅含评论与运行记录", "Comments and runs only")}</span>
+                  <span>{copy("状态与指派变更历史 CLI 暂不可取", "Status and assignment history is unavailable from the CLI")}</span>
+                </p>
+                <div className={`mi-agroup${activityCollapsed ? " collapsed" : ""}`}>
+                  <button type="button" className="mi-agroup-head" aria-expanded={!activityCollapsed} onClick={() => setActivityCollapsed(value => !value)}>
+                    <Icon name={activityCollapsed ? "chevron-r" : "chevron-d"} extra="sm" />
+                    <span>{copy(`${activityItems.length} 条动态`, `${activityItems.length} activity item${activityItems.length === 1 ? "" : "s"}`)}</span>
+                  </button>
+                  {!activityCollapsed ? <div className="mi-agroup-body">
+                    {activityItems.map(item => {
+                      if (item.kind === "created") {
+                        return <div key="created" className="mi-aevent">
+                          <span className="mi-aevent-icon"><Icon name="plus" extra="sm" /></span>
+                          <span className="mi-aevent-text"><strong>{resolveName(issue.creatorId, issue.creatorType) || copy("未知", "Unknown")}</strong> {copy("创建了这个任务", "created this issue")}</span>
+                          <span className="mi-aevent-time" title={formatDateTime(issue.createdAt)}>{relativeTime(issue.createdAt, zh)}</span>
+                        </div>;
+                      }
+                      if (item.kind === "run") {
+                        const run = item.run;
+                        const open = expandedRunId === run.id;
+                        const messagesVisible = messagesOpenId === run.id;
+                        const messages = runMessages[run.id];
+                        const agentName = resolveName(run.agentId, "agent") || run.agentId;
+                        return <div key={`run-${run.id}`} className={`mi-run-card${open ? " open" : ""}`}>
+                          <button type="button" className="mi-run-row" aria-expanded={open} onClick={() => toggleRun(run)}>
+                            <Icon name="chevron-r" extra="sm" />
+                            <span className={`mi-aevent-icon mi-run-icon-${runTone(run.status)}`}><Icon name={runIcon(run.status)} extra="sm" /></span>
+                            <span className="mi-aevent-text"><strong>{agentName}</strong> {runStatusLabel(run.status, zh)}{run.kind === "" ? "" : ` · ${run.kind}`}{run.maxAttempts > 0 ? ` · ${copy("尝试", "attempt")} ${run.attempt}/${run.maxAttempts}` : ""}</span>
+                            <span className="mi-aevent-time" title={formatDateTime(run.completedAt ?? run.startedAt ?? run.createdAt)}>{relativeTime(run.completedAt ?? run.startedAt ?? run.createdAt, zh)}</span>
+                          </button>
+                          {open ? <div className="mi-run-body">
+                            <div className="mi-run-grid">
+                              <RunField label={copy("Agent", "Agent")} value={agentName} />
+                              <RunField label={copy("发起人", "Initiator")} value={run.initiatorName ?? "—"} />
+                              <RunField label={copy("运行时", "Runtime")} value={runtimeName(run.runtimeId, runtimes) ?? "—"} />
+                              <RunField label={copy("执行模式", "Execution mode")} value={`${run.executionMode || "—"} · ${copy("优先级", "priority")} ${run.priority}`} />
+                              <RunField wide label={copy("触发评论", "Trigger comment")} value={
+                                run.triggerSummary === null && run.triggerCommentId === null ? "—"
+                                : <>{run.triggerCommentId === null ? null : <a className="mi-run-link" href={`#mi-comment-${run.triggerCommentId}`}>{run.triggerCommentId}</a>}{run.triggerCommentId !== null && run.triggerSummary !== null ? " · " : ""}{run.triggerSummary ?? ""}</>
+                              } />
+                              <RunField label={copy("开始", "Started")} value={formatDateTime(run.startedAt ?? run.dispatchedAt ?? run.createdAt)} />
+                              <RunField label={copy("结束", "Completed")} value={`${formatDateTime(run.completedAt)}${duration(run.startedAt ?? run.createdAt, run.completedAt) === "" ? "" : ` · ${copy("耗时", "duration")} ${duration(run.startedAt ?? run.createdAt, run.completedAt)}`}`} />
+                              <RunField label={copy("PR", "PR")} value={run.pullRequestUrl === undefined ? "—" : <a className="mi-run-link" href={run.pullRequestUrl} target="_blank" rel="noreferrer noopener" onClick={event => { event.preventDefault(); if (run.pullRequestUrl !== undefined) openExternalUrl(run.pullRequestUrl); }}>{run.pullRequestUrl}</a>} />
+                              <RunField label={copy("错误", "Error")} value={run.error ?? "—"} {...(run.error === null ? {} : { tone: "err" as const })} />
+                              <RunField label={copy("可补充 / 可接管", "Supplement / claim")} value={`can_supplement: ${String(run.canSupplement)} · start_claim: ${String(run.startClaimSupported)}`} />
+                              <RunField wide label={copy("工作目录", "Work dir")} value={run.relativeWorkDir ?? "—"} mono />
+                              <RunField wide label={copy("Session", "Session")} value={run.sessionId ?? "—"} mono />
+                              {run.output !== undefined && run.output !== "" ? <div className="mi-run-field wide"><span className="mi-run-label">{copy("输出", "Output")}</span><pre className="mi-run-out">{run.output}</pre></div> : <RunField label={copy("输出", "Output")} value="—" />}
+                              <RunField wide label={copy("Run ID", "Run ID")} value={run.id} mono />
+                            </div>
+                            <div className="mi-run-msgs-head">
+                              <button type="button" className="mi-link" aria-expanded={messagesVisible} onClick={() => void toggleRunMessages(run)}>
+                                {messagesVisible ? copy("收起消息记录", "Hide messages") : copy("展开消息记录", "Show messages")}{messages === undefined ? "" : ` (${messages.length})`}
+                              </button>
+                              <span className="mi-hint">run-messages · --since</span>
+                            </div>
+                            {messagesVisible ? <div className="mi-run-messages">
+                              {runMessagesLoading === run.id ? <p className="mi-empty">{copy("正在读取消息记录…", "Reading run messages…")}</p>
+                                : messages === undefined ? null
+                                : messages.length === 0 ? <p className="mi-empty">{copy("没有消息记录。", "No messages.")}</p>
+                                : messages.map(message => <div key={message.seq} className="mi-rmsg">
+                                  <span className="mi-rmsg-seq">#{message.seq}</span>
+                                  <span className="mi-rmsg-time">{formatClock(message.createdAt)}</span>
+                                  <span className="mi-rmsg-role">{message.type || "message"}</span>
+                                  <span className="mi-rmsg-body">{message.content}</span>
+                                </div>)}
+                            </div> : null}
+                          </div> : null}
+                        </div>;
+                      }
+                      const comment = item.comment;
+                      const replies = expandedThreads[comment.id];
+                      const threadOpen = replies !== undefined;
+                      const author = resolveName(comment.authorId, comment.authorType);
+                      const resolver = comment.resolvedById === null ? "" : resolveName(comment.resolvedById, comment.resolvedByType);
+                      return <div key={`comment-${comment.id}`} id={`mi-comment-${comment.id}`} className="mi-comment-card">
+                        <div className="mi-comment-head">
+                          <span className={`mi-avatar${comment.authorType === "agent" ? " agent" : ""}`}>{initials(author || comment.authorId)}</span>
+                          <strong className="mi-comment-author">{author || comment.authorId}</strong>
+                          {comment.authorType !== "" ? <span className="mi-comment-role">{comment.authorType}</span> : null}
+                          <span className="mi-comment-time" title={formatDateTime(comment.createdAt)}>{relativeTime(comment.createdAt, zh)}</span>
+                        </div>
+                        <pre className="mi-comment-body">{comment.body}</pre>
+                        <div className="mi-comment-foot">
+                          {(comment.reactions ?? []).map((reaction, index) => <span key={`${reaction.emoji}-${index}`} className="mi-reaction">{reaction.emoji} {reaction.count}</span>)}
+                          {comment.resolved ? <span className="mi-resolved-flag"><Icon name="check" extra="sm" />{copy("已解决", "Resolved")}{resolver === "" ? "" : ` · ${resolver}`}</span> : null}
+                          {comment.replyCount > 0 ? <button type="button" className="mi-link mi-comment-thread-toggle" aria-expanded={threadOpen}
+                            onClick={() => void toggleThread(comment)}>
+                            {threadOpen ? copy("收起回复", "Hide replies") : copy(`展开 ${comment.replyCount} 条回复`, `Open ${comment.replyCount} ${comment.replyCount === 1 ? "reply" : "replies"}`)}
+                          </button> : null}
+                        </div>
+                        {threadOpen ? <div className="mi-comment-replies">
+                          {threadLoading === comment.id && replies.length === 0 ? <p className="mi-empty">{copy("正在读取回复…", "Reading replies…")}</p> : null}
+                          {replies.map(reply => {
+                            const replyAuthor = resolveName(reply.authorId, reply.authorType);
+                            return <div key={reply.id} className="mi-comment-reply">
+                              <div className="mi-comment-head">
+                                <span className={`mi-avatar${reply.authorType === "agent" ? " agent" : ""}`}>{initials(replyAuthor || reply.authorId)}</span>
+                                <strong className="mi-comment-author">{replyAuthor || reply.authorId}</strong>
+                                {reply.authorType !== "" ? <span className="mi-comment-role">{reply.authorType}</span> : null}
+                                <span className="mi-comment-time" title={formatDateTime(reply.createdAt)}>{relativeTime(reply.createdAt, zh)}</span>
+                              </div>
+                              <pre className="mi-comment-body">{reply.body}</pre>
+                            </div>;
+                          })}
+                        </div> : null}
+                      </div>;
+                    })}
+                    {commentsLoading ? <p className="mi-empty">{copy("正在读取评论…", "Reading comments…")}</p> : null}
+                  </div> : null}
+                </div>
 
-          <section className="mi-section" aria-label={copy("执行记录", "Runs")}>
-            <div className="mi-section-head">
-              <h3>{copy("执行记录", "Runs")}</h3>
-              <button type="button" className="mi-link" aria-expanded={runsOpen} onClick={toggleRuns}>
-                {runsOpen ? copy("收起", "Hide") : copy("查看执行记录", "Show runs")}
-              </button>
+                <div className="mi-comment-form">
+                  <textarea className="input" rows={3} value={commentDraft} placeholder={copy("写评论…", "Write a comment…")}
+                    disabled={preview || busy} onChange={event => setCommentDraft(event.target.value)} />
+                  <button type="button" className="btn small" disabled={preview || busy || commentDraft.trim() === ""}
+                    onClick={() => { void execute({ kind: "issue.comment.add", issueId: issue.id, body: commentDraft }).then(result => { if (result !== undefined) setCommentDraft(""); }); }}>
+                    {copy("发送评论", "Send comment")}
+                  </button>
+                </div>
+              </section>
             </div>
-            {runsOpen ? (runsLoading ? <p className="mi-empty">{copy("正在读取执行记录…", "Reading runs…")}</p>
-              : runs.length === 0 ? <p className="mi-empty">{copy("没有执行记录。", "No runs.")}</p>
-              : <ul className="mi-runs">{runs.slice(0, 5).map(run => <li key={run.id}>
-                <span className={`mi-run-status mi-run-${run.status}`}>{run.status}</span>
-                <span>{run.createdAt.replace("T", " ").slice(0, 16)}</span>
-                <span className="mi-run-output">{run.error ?? run.output ?? ""}</span>
-              </li>)}</ul>) : null}
-          </section>
+
+            <aside className={`mi-rail${railCollapsed ? " collapsed" : ""}`} aria-label={copy("属性", "Properties")}>
+              <button type="button" className="mi-rail-toggle" aria-expanded={!railCollapsed} onClick={() => setRailCollapsed(value => !value)}>
+                <Icon name={railCollapsed ? "chevron-r" : "chevron-d"} extra="sm" />
+                <span>{copy("属性", "Properties")}</span>
+              </button>
+              <div className="mi-prop-group">
+                <label className="mi-prop-row"><span className="mi-prop-label">{copy("状态", "Status")}</span>
+                  <AppSelect className="mi-prop-select" aria-label={copy("状态", "Status")} value={issue.status} disabled={preview || busy} onChange={event => {
+                    if (event.target.value === issue.status) return;
+                    void execute({ kind: "issue.status", issueId: issue.id, status: event.target.value, noStart: true });
+                  }}>
+                    {[...new Set([...STATUSES, issue.status])].map(value => <option key={value} value={value}>{statusLabel(value, zh)}</option>)}
+                  </AppSelect>
+                </label>
+                <label className="mi-prop-row"><span className="mi-prop-label">{copy("优先级", "Priority")}</span>
+                  <AppSelect className="mi-prop-select" aria-label={copy("优先级", "Priority")} value={issue.priority} disabled={preview || busy} onChange={event => {
+                    if (event.target.value === issue.priority) return;
+                    void execute({ kind: "issue.update", issueId: issue.id, priority: event.target.value });
+                  }}>
+                    {[...new Set([...PRIORITIES, issue.priority])].map(value => <option key={value} value={value}>{priorityLabel(value, zh)}</option>)}
+                  </AppSelect>
+                </label>
+                <div className="mi-prop-row mi-prop-row-start">
+                  <span className="mi-prop-label">{copy("指派", "Assignee")}</span>
+                  <div className="mi-prop-stack">
+                    <AppSelect className="mi-prop-select" aria-label={copy("指派", "Assignee")} value={issue.assigneeId ?? ""} disabled={preview || busy} onChange={event => {
+                      const value = event.target.value;
+                      void execute(value === "" ? { kind: "issue.assign", issueId: issue.id, unassign: true, noStart: true }
+                        : { kind: "issue.assign", issueId: issue.id, assigneeId: value, noStart: !startOnAssign });
+                    }}>
+                      <option value="">{copy("未指派", "Unassigned")}</option>
+                      {assigneeOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+                      {issue.assigneeId !== null && !assigneeOptions.some(option => option.id === issue.assigneeId)
+                        ? <option value={issue.assigneeId}>{assigneeName(issue.assigneeId)}</option> : null}
+                    </AppSelect>
+                    <label className="mi-check mi-assign-option"
+                      data-tip={copy("开启后，指派给 Agent 会立即触发 Multica 直接运行；关闭时只改指派，不启动执行。", "On: assigning to an agent starts a direct Multica run immediately. Off: only changes the assignee.")}>
+                      <input type="checkbox" checked={startOnAssign} disabled={preview || busy}
+                        onChange={event => {
+                          const next = event.target.checked;
+                          setStartOnAssign(next);
+                          try { localStorage.setItem(ASSIGN_START_KEY, next ? "1" : "0"); } catch { /* storage unavailable */ }
+                        }} />
+                      {copy("指派后启动 Agent", "Start agent on assign")}
+                    </label>
+                  </div>
+                </div>
+                <div className="mi-prop-row"><span className="mi-prop-label">{copy("项目", "Project")}</span><span className="mi-prop-value">{currentProject?.name ?? (issue.projectId === null ? "—" : issue.projectId)}</span></div>
+                <div className="mi-prop-row"><span className="mi-prop-label">{copy("父工单", "Parent")}</span><span className="mi-prop-value">
+                  {issue.parentIssueId === null ? "—" : <button type="button" className="mi-link" onClick={() => void openIssue(issue.parentIssueId!)}>{parentIssue === undefined ? issue.parentIssueId : `${parentIssue.identifier} ${parentIssue.title}`}</button>}
+                </span></div>
+                <div className="mi-prop-row mi-prop-row-start">
+                  <span className="mi-prop-label">{copy("标签", "Labels")}</span>
+                  <div className="mi-prop-stack">
+                    <div className="mi-chips">
+                      {labels.map(label => <span key={label.id} className="mi-label-chip">
+                        <span className="mi-label-dot" style={{ background: label.color ?? "var(--text-3)" }} />
+                        <span>{label.name ?? label.id}</span>
+                        {preview ? null : <button type="button" className="mi-chip-x" aria-label={copy(`移除标签 ${label.name ?? label.id}`, `Remove label ${label.name ?? label.id}`)} disabled={busy}
+                          onClick={() => void execute({ kind: "issue.label.remove", issueId: issue.id, labelId: label.id })}>×</button>}
+                      </span>)}
+                      {availableLabels.length > 0 ? <AppSelect className="mi-prop-select mi-prop-select-inline" aria-label={copy("添加标签", "Add label")} value=""
+                        disabled={preview || busy} onChange={event => {
+                          if (event.target.value === "") return;
+                          void execute({ kind: "issue.label.add", issueId: issue.id, labelId: event.target.value });
+                        }}>
+                        <option value="">{copy("+ 标签", "+ Label")}</option>
+                        {availableLabels.map(label => <option key={label.id} value={label.id}>{label.name ?? label.id}</option>)}
+                      </AppSelect> : null}
+                    </div>
+                  </div>
+                </div>
+                <div className="mi-prop-row"><span className="mi-prop-label">{copy("开始日期", "Start date")}</span><span className={`mi-prop-value${issue.startDate === null ? " muted" : ""}`}>{issue.startDate ?? "—"}</span></div>
+                <div className="mi-prop-row"><span className="mi-prop-label">{copy("截止日期", "Due date")}</span><span className={`mi-prop-value${issue.dueDate === null ? " muted" : ""}`}>{issue.dueDate ?? "—"}</span></div>
+              </div>
+
+              <div className="mi-prop-group">
+                <div className="mi-prop-row"><span className="mi-prop-label">{copy("创建", "Created")}</span><span className="mi-prop-value">{formatDateTime(issue.createdAt)}</span></div>
+                <div className="mi-prop-row"><span className="mi-prop-label">{copy("更新", "Updated")}</span><span className="mi-prop-value">{formatDateTime(issue.updatedAt)}</span></div>
+                <div className="mi-prop-row"><span className="mi-prop-label">{copy("创建人", "Creator")}</span><span className="mi-prop-value">
+                  {issue.creatorId === null ? "—" : <>{resolveName(issue.creatorId, issue.creatorType) || issue.creatorId}{issue.creatorType === null ? "" : <span className="mi-prop-dim"> · {issue.creatorType}</span>}</>}
+                </span></div>
+                <div className="mi-prop-row"><span className="mi-prop-label">{copy("负责人", "Owner")}</span><span className="mi-prop-value">{issue.ownerId === null ? "—" : resolveName(issue.ownerId, "member") || issue.ownerId}</span></div>
+                <div className="mi-prop-row"><span className="mi-prop-label">{copy("指派类型", "Assignee type")}</span><span className={`mi-prop-value${issue.assigneeType === null ? " muted" : ""}`}>{issue.assigneeType ?? "—"}</span></div>
+              </div>
+
+              <div className="mi-prop-group">
+                <div className="mi-prop-row mi-prop-row-start">
+                  <span className="mi-prop-label">{copy("订阅者", "Subscribers")}</span>
+                  <div className="mi-prop-stack">
+                    {subscribers === undefined ? <span className="mi-prop-dim">{copy("正在读取…", "Reading…")}</span>
+                      : subscribers.length === 0 ? <span className="mi-prop-dim">{copy("没有订阅者。", "No subscribers.")}</span>
+                      : <div className="mi-subs">{subscribers.map(subscriber => <div key={`${subscriber.userType}-${subscriber.userId}`} className="mi-sub-row">
+                        <span className={`mi-avatar sm${subscriber.userType === "agent" ? " agent" : ""}`}>{initials(resolveName(subscriber.userId, subscriber.userType) || subscriber.userId)}</span>
+                        <span className="mi-sub-name">{resolveName(subscriber.userId, subscriber.userType) || subscriber.userId}</span>
+                        {subscriber.reason !== "" ? <span className="mi-sub-reason">{subscriber.reason}</span> : null}
+                        {preview ? null : <button type="button" className="mi-icon mi-sub-remove" aria-label={copy("取消订阅", "Unsubscribe")} disabled={busy}
+                          onClick={() => void execute({ kind: "issue.subscriber.remove", issueId: issue.id, userId: subscriber.userId })}><Icon name="x" extra="sm" /></button>}
+                      </div>)}</div>}
+                    {subscriberOptions.length > 0 ? <AppSelect className="mi-prop-select mi-prop-select-inline" aria-label={copy("添加订阅者", "Add subscriber")} value=""
+                      disabled={preview || busy} onChange={event => {
+                        if (event.target.value === "") return;
+                        void execute({ kind: "issue.subscriber.add", issueId: issue.id, userId: event.target.value });
+                      }}>
+                      <option value="">{copy("+ 添加订阅者", "+ Add subscriber")}</option>
+                      {subscriberOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+                    </AppSelect> : null}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mi-prop-group">
+                <div className="mi-prop-row mi-prop-row-start">
+                  <span className="mi-prop-label">{copy("元数据", "Metadata")}</span>
+                  <div className="mi-prop-stack">
+                    {metadata.length === 0 ? <span className="mi-prop-dim">{copy("没有元数据。", "No metadata.")}</span>
+                      : <ul className="mi-metadata">{metadata.map(([key, value]) => <li key={key}>
+                        <code>{key}</code>
+                        <span>{formatMetadata(value)}</span>
+                        <button type="button" className="mi-icon mi-danger mi-meta-delete" aria-label={copy("删除", "Delete")} data-tip={copy("删除", "Delete")}
+                          disabled={preview || busy} onClick={() => void execute({ kind: "issue.metadata.delete", issueId: issue.id, key })}><Icon name="trash" extra="sm" /></button>
+                      </li>)}</ul>}
+                    <div className="mi-inline">
+                      <input className="input" value={metadataKey} placeholder={copy("键", "Key")} onChange={event => setMetadataKey(event.target.value)} />
+                      <input className="input" value={metadataValue} placeholder={copy("值", "Value")} onChange={event => setMetadataValue(event.target.value)} />
+                      <button type="button" className="btn small outline" disabled={preview || busy || metadataKey.trim() === ""}
+                        onClick={() => { void execute({ kind: "issue.metadata.set", issueId: issue.id, key: metadataKey.trim(), value: metadataValue }); setMetadataKey(""); setMetadataValue(""); }}>{copy("写入", "Set")}</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mi-prop-group">
+                <button type="button" className="mi-more-toggle" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}>
+                  <Icon name={moreOpen ? "chevron-d" : "chevron-r"} extra="sm" />{copy("更多信息", "More info")}
+                </button>
+                {moreOpen ? <div className="mi-more-body">
+                  <div className="mi-prop-row"><span className="mi-prop-label">ID</span><span className="mi-prop-value mono">{issue.id}</span></div>
+                  <div className="mi-prop-row"><span className="mi-prop-label">Number</span><span className="mi-prop-value">{issue.number}</span></div>
+                  <div className="mi-prop-row"><span className="mi-prop-label">Position</span><span className="mi-prop-value">{issue.position}</span></div>
+                  <div className="mi-prop-row"><span className="mi-prop-label">Workspace</span><span className="mi-prop-value mono">{issue.workspaceId ?? "—"}</span></div>
+                  <div className="mi-prop-row"><span className="mi-prop-label">Creator ID</span><span className="mi-prop-value mono">{issue.creatorId ?? "—"}</span></div>
+                  <div className="mi-prop-row"><span className="mi-prop-label">Owner ID</span><span className="mi-prop-value mono">{issue.ownerId ?? "—"}</span></div>
+                  <div className="mi-prop-row"><span className="mi-prop-label">{copy("原始字段", "Raw fields")}</span><span className="mi-prop-value mono">status={issue.status} · priority={issue.priority}</span></div>
+                </div> : null}
+              </div>
+            </aside>
+          </div>
         </>}
       </section>
     </div>
+  </div>;
+}
+
+function RunField({ label, value, mono, wide, tone }: { label: string; value: ReactNode; mono?: boolean; wide?: boolean; tone?: "err" }) {
+  return <div className={`mi-run-field${wide ? " wide" : ""}`}>
+    <span className="mi-run-label">{label}</span>
+    <span className={`mi-run-value${mono ? " mono" : ""}${tone === "err" ? " err" : ""}`}>{value}</span>
   </div>;
 }
 
@@ -706,8 +1068,93 @@ function priorityLabel(value: string, zh: boolean): string {
   return label === undefined ? value : zh ? label[0] : label[1];
 }
 
+function runStatusLabel(value: string, zh: boolean): string {
+  const labels: Record<string, readonly [string, string]> = {
+    completed: ["完成了运行", "completed the run"],
+    failed: ["运行失败", "run failed"],
+    error: ["运行出错", "run errored"],
+    running: ["正在运行", "is running"],
+    queued: ["开始运行", "started the run"],
+    cancelled: ["取消了运行", "cancelled the run"],
+  };
+  const label = labels[value];
+  return label === undefined ? value : zh ? label[0] : label[1];
+}
+
+function runTone(value: string): string {
+  if (value === "completed") return "ok";
+  if (value === "failed" || value === "error") return "fail";
+  return "run";
+}
+
+function runIcon(value: string): "check" | "x" | "play" {
+  if (value === "completed") return "check";
+  if (value === "failed" || value === "error") return "x";
+  return "play";
+}
+
+function runtimeName(id: string | null, runtimes: readonly MulticaRuntimeInfo[]): string | null {
+  if (id === null || id === "") return null;
+  return runtimes.find(runtime => runtime.id === id)?.name ?? id;
+}
+
+function timestamp(value: string): number {
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function formatDateTime(value: string | null): string {
+  if (value === null || value === "") return "—";
+  return value.replace("T", " ").slice(0, 16);
+}
+
+function formatClock(value: string): string {
+  if (value === "") return "—";
+  return value.replace("T", " ").slice(11, 19);
+}
+
+function relativeTime(value: string, zh: boolean): string {
+  const at = timestamp(value);
+  if (at === 0) return "";
+  const diff = Math.max(0, Date.now() - at);
+  const minutes = Math.floor(diff / 60_000);
+  if (minutes < 1) return zh ? "刚刚" : "just now";
+  if (minutes < 60) return zh ? `${minutes} 分钟前` : `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return zh ? `${hours} 小时前` : `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return zh ? `${days} 天前` : `${days}d ago`;
+}
+
+function duration(start: string, end: string | null): string {
+  if (end === null || end === "") return "";
+  const ms = timestamp(end) - timestamp(start);
+  if (ms < 0) return "";
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function initials(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed === "") return "?";
+  const first = trimmed[0]!;
+  return /[a-z]/iu.test(first) ? first.toUpperCase() : first;
+}
+
 function formatMetadata(value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return JSON.stringify(value);
+}
+
+function openExternalUrl(url: string): void {
+  const chrome = (globalThis as { ompStudioChrome?: { openUrl?: (args: { url: string }) => unknown } }).ompStudioChrome;
+  if (chrome?.openUrl !== undefined) {
+    chrome.openUrl({ url });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
 }

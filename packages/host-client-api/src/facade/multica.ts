@@ -6,6 +6,8 @@ const QUERY_NAMES: ReadonlySet<QueryName> = new Set([
   "multica.projects.list", "multica.issues.list", "multica.issues.get",
   "multica.issues.comments.list", "multica.agents.list", "multica.squads.list",
   "multica.members.list", "multica.runtimes.list", "multica.issues.runs",
+  "multica.labels.list", "multica.issues.labels.list", "multica.issues.subscribers.list",
+  "multica.issues.pullRequests.list", "multica.issues.runMessages.list",
   "multica.settings.get",
 ]);
 
@@ -53,6 +55,11 @@ export class MulticaFacade {
       case "multica.members.list": result = await service.members(request.input as never); break;
       case "multica.runtimes.list": result = await service.runtimes(request.input as never); break;
       case "multica.issues.runs": result = await service.runs(request.input as never); break;
+      case "multica.labels.list": result = await service.labels(request.input as never); break;
+      case "multica.issues.labels.list": result = await service.issueLabels(request.input as never); break;
+      case "multica.issues.subscribers.list": result = await service.subscribers(request.input as never); break;
+      case "multica.issues.pullRequests.list": result = await service.pullRequests(request.input as never); break;
+      case "multica.issues.runMessages.list": result = await service.runMessages(request.input as never); break;
       case "multica.settings.get": result = await service.settings(); break;
       default: throw unavailableError("Multica is unavailable on this Host");
     }

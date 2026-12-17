@@ -3,12 +3,16 @@ import type {
   MulticaCommentPage,
   MulticaIssuePage,
   MulticaIssueSummary,
+  MulticaLabel,
   MulticaMember,
   MulticaProject,
+  MulticaPullRequest,
   MulticaRun,
+  MulticaRunMessage,
   MulticaSettings,
   MulticaSquad,
   MulticaStatusReadModel,
+  MulticaSubscriber,
   MulticaWorkspace,
 } from "@omp-studio/client-contract";
 
@@ -60,6 +64,11 @@ const ISSUES: readonly MulticaIssueSummary[] = [
     dueDate: null,
     labels: [{ id: "preview-label-backend", name: "backend", color: "#4f8cff" }],
     metadata: { executor: "omp-studio", priority_hint: "customer" },
+    creatorId: "preview-member-1",
+    creatorType: "member",
+    ownerId: "preview-member-1",
+    position: 0,
+    workspaceId: WORKSPACE_ID,
   },
   {
     id: "preview-issue-2",
@@ -72,13 +81,18 @@ const ISSUES: readonly MulticaIssueSummary[] = [
     projectId: "preview-project-settlement",
     assigneeId: "preview-member-1",
     assigneeType: "member",
-    parentIssueId: null,
+    parentIssueId: "preview-issue-1",
     createdAt: "2026-12-15T14:20:00+08:00",
     updatedAt: "2026-12-17T08:45:00+08:00",
-    startDate: null,
+    startDate: "2026-12-16",
     dueDate: "2026-12-20",
     labels: [],
     metadata: {},
+    creatorId: "preview-member-2",
+    creatorType: "member",
+    ownerId: "preview-member-1",
+    position: 1,
+    workspaceId: WORKSPACE_ID,
   },
   {
     id: "preview-issue-3",
@@ -98,6 +112,11 @@ const ISSUES: readonly MulticaIssueSummary[] = [
     dueDate: null,
     labels: [],
     metadata: {},
+    creatorId: "preview-member-1",
+    creatorType: "member",
+    ownerId: null,
+    position: 2,
+    workspaceId: WORKSPACE_ID,
   },
 ];
 
@@ -116,6 +135,34 @@ export function previewMulticaIssuePage(projectId?: string, search?: string): Mu
   return { items, total: items.length, hasMore: false, nextOffset: items.length };
 }
 
+export const previewMulticaLabels: readonly MulticaLabel[] = [
+  { id: "preview-label-backend", name: "backend", color: "#4f8cff" },
+  { id: "preview-label-bug", name: "bug", color: "#d9534f" },
+  { id: "preview-label-ux", name: "ux", color: "#6e56cf" },
+];
+
+export const previewMulticaIssueLabels: readonly MulticaLabel[] = [
+  { id: "preview-label-backend", name: "backend", color: "#4f8cff" },
+];
+
+export const previewMulticaSubscribers: readonly MulticaSubscriber[] = [
+  { userId: "preview-member-1", userType: "member", reason: "creator", createdAt: "2026-12-16T10:05:00+08:00" },
+  { userId: "preview-agent-1", userType: "agent", reason: "assignee", createdAt: "2026-12-16T10:06:00+08:00" },
+];
+
+export const previewMulticaPullRequests: readonly MulticaPullRequest[] = [
+  {
+    id: "preview-pr-1",
+    number: 128,
+    title: "fix(settlement): keep raw rows on import failure",
+    url: "https://gitlab.example/jt-cn-settlement/-/merge_requests/128",
+    state: "open",
+    repository: "jt-cn-settlement",
+    branch: "fix/import-failures",
+    draft: false,
+  },
+];
+
 export const previewMulticaComments: MulticaCommentPage = {
   items: [
     {
@@ -125,7 +172,14 @@ export const previewMulticaComments: MulticaCommentPage = {
       authorType: "member",
       body: "Support reproduced this with two rows from the 12-16 statement. The batch ID is in the attached log.",
       createdAt: "2026-12-16T15:40:00+08:00",
+      updatedAt: "2026-12-16T15:40:00+08:00",
       replyCount: 1,
+      type: "comment",
+      resolved: false,
+      resolvedAt: null,
+      resolvedById: null,
+      resolvedByType: null,
+      reactions: [{ emoji: "👍", count: 1 }],
     },
     {
       id: "preview-comment-2",
@@ -134,7 +188,14 @@ export const previewMulticaComments: MulticaCommentPage = {
       authorType: "agent",
       body: "Checked the parser: the amount column is empty for those rows, so validation fails before persistence.",
       createdAt: "2026-12-16T16:05:00+08:00",
+      updatedAt: "2026-12-16T16:05:00+08:00",
       replyCount: 0,
+      type: "comment",
+      resolved: false,
+      resolvedAt: null,
+      resolvedById: null,
+      resolvedByType: null,
+      reactions: [],
     },
   ],
 };
@@ -156,13 +217,35 @@ export const previewMulticaMembers: readonly MulticaMember[] = [
 export const previewMulticaRuns: readonly MulticaRun[] = [
   {
     id: "preview-run-1",
-    issueId: "preview-issue-2",
+    issueId: "preview-issue-1",
     agentId: "preview-agent-1",
     status: "completed",
     createdAt: "2026-12-16T20:47:00+08:00",
+    dispatchedAt: "2026-12-16T20:47:00+08:00",
+    startedAt: "2026-12-16T20:47:05+08:00",
     completedAt: "2026-12-16T20:48:00+08:00",
     error: null,
     output: "Added the retry action and last-run timestamp.",
     sessionId: "preview-session-1",
+    pullRequestUrl: "https://gitlab.example/jt-cn-settlement/-/merge_requests/128",
+    attempt: 1,
+    maxAttempts: 2,
+    kind: "comment",
+    executionMode: "normal",
+    priority: 0,
+    initiatorName: "张洋",
+    triggerCommentId: "preview-comment-1",
+    triggerSummary: "Support reproduced this with two rows from the 12-16 statement.",
+    runtimeId: null,
+    relativeWorkDir: "multica_workspaces/preview/demo-12/workdir",
+    canSupplement: false,
+    startClaimSupported: true,
+    prepareLeaseSupported: true,
+    workspaceId: WORKSPACE_ID,
   },
+];
+
+export const previewMulticaRunMessages: readonly MulticaRunMessage[] = [
+  { seq: 1, taskId: "preview-run-1", issueId: "preview-issue-1", type: "system", content: "Task started: DEMO-12", createdAt: "2026-12-16T20:47:06+08:00", occurredAt: "2026-12-16T20:47:06+08:00" },
+  { seq: 2, taskId: "preview-run-1", issueId: "preview-issue-1", type: "assistant", content: "Inspecting the import parser and its validation path.", createdAt: "2026-12-16T20:47:30+08:00", occurredAt: "2026-12-16T20:47:30+08:00" },
 ];

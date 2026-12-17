@@ -448,6 +448,11 @@ const QUERY_INPUTS = {
   "multica.members.list": {},
   "multica.runtimes.list": {},
   "multica.issues.runs": { issueId: "fixture-issue" },
+  "multica.labels.list": {},
+  "multica.issues.labels.list": { issueId: "fixture-issue" },
+  "multica.issues.subscribers.list": { issueId: "fixture-issue" },
+  "multica.issues.pullRequests.list": { issueId: "fixture-issue" },
+  "multica.issues.runMessages.list": { issueId: "fixture-issue", taskId: "fixture-run" },
   "multica.settings.get": {},
 } satisfies { readonly [K in QueryName]: QueryInput<K> };
 
@@ -896,6 +901,7 @@ const QUERY_RESPONSES = {
       id: "fixture-issue", identifier: "FIX-1", number: 1, title: "Fixture issue", status: "todo", priority: "none",
       description: "Fixture description.", projectId: null, assigneeId: null, assigneeType: null, parentIssueId: null,
       createdAt: T0, updatedAt: T0, startDate: null, dueDate: null, labels: [], metadata: {},
+      creatorId: null, creatorType: null, ownerId: null, position: 0, workspaceId: null,
     }],
     total: 1, hasMore: false, nextOffset: 1,
   } },
@@ -904,6 +910,7 @@ const QUERY_RESPONSES = {
       id: "fixture-issue", identifier: "FIX-1", number: 1, title: "Fixture issue", status: "todo", priority: "none",
       description: "Fixture description.", projectId: null, assigneeId: null, assigneeType: null, parentIssueId: null,
       createdAt: T0, updatedAt: T0, startDate: null, dueDate: null, labels: [], metadata: {},
+      creatorId: null, creatorType: null, ownerId: null, position: 0, workspaceId: null,
     },
   } },
   "multica.issues.comments.list": { ok: true, queryName: "multica.issues.comments.list", result: { items: [] } },
@@ -912,6 +919,11 @@ const QUERY_RESPONSES = {
   "multica.members.list": { ok: true, queryName: "multica.members.list", result: { members: [] } },
   "multica.runtimes.list": { ok: true, queryName: "multica.runtimes.list", result: { runtimes: [] } },
   "multica.issues.runs": { ok: true, queryName: "multica.issues.runs", result: { runs: [] } },
+  "multica.labels.list": { ok: true, queryName: "multica.labels.list", result: { labels: [] } },
+  "multica.issues.labels.list": { ok: true, queryName: "multica.issues.labels.list", result: { labels: [] } },
+  "multica.issues.subscribers.list": { ok: true, queryName: "multica.issues.subscribers.list", result: { subscribers: [] } },
+  "multica.issues.pullRequests.list": { ok: true, queryName: "multica.issues.pullRequests.list", result: { pullRequests: [] } },
+  "multica.issues.runMessages.list": { ok: true, queryName: "multica.issues.runMessages.list", result: { messages: [] } },
   "multica.settings.get": { ok: true, queryName: "multica.settings.get", result: { autoClaim: false, claimApprovalMode: "write", claimMaxConcurrent: 1, claimPollSeconds: 15, claimTimeoutMinutes: 120 } },
 } satisfies { readonly [K in QueryName]: ClientQueryResponse<K> };
 

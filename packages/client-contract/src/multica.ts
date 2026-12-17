@@ -73,6 +73,34 @@ export interface MulticaIssueSummary {
   readonly dueDate: string | null;
   readonly labels: readonly MulticaLabel[];
   readonly metadata: Readonly<Record<string, unknown>>;
+  readonly creatorId: string | null;
+  readonly creatorType: string | null;
+  readonly ownerId: string | null;
+  readonly position: number;
+  readonly workspaceId: string | null;
+}
+
+export interface MulticaPullRequest {
+  readonly id: string;
+  readonly number: number;
+  readonly title: string;
+  readonly url: string;
+  readonly state: string;
+  readonly repository: string | null;
+  readonly branch: string | null;
+  readonly draft: boolean;
+}
+
+export interface MulticaSubscriber {
+  readonly userId: string;
+  readonly userType: string;
+  readonly reason: string;
+  readonly createdAt: string;
+}
+
+export interface MulticaReaction {
+  readonly emoji: string;
+  readonly count: number;
 }
 
 export interface MulticaIssuePage {
@@ -89,8 +117,14 @@ export interface MulticaComment {
   readonly authorType: string;
   readonly body: string;
   readonly createdAt: string;
+  readonly updatedAt: string;
   readonly replyCount: number;
-  readonly resolved?: boolean;
+  readonly type: string;
+  readonly resolved: boolean;
+  readonly resolvedAt: string | null;
+  readonly resolvedById: string | null;
+  readonly resolvedByType: string | null;
+  readonly reactions: readonly MulticaReaction[];
 }
 
 export interface MulticaCommentPage {
@@ -139,11 +173,37 @@ export interface MulticaRun {
   readonly agentId: string;
   readonly status: string;
   readonly createdAt: string;
+  readonly dispatchedAt: string | null;
+  readonly startedAt: string | null;
   readonly completedAt: string | null;
   readonly error: string | null;
   readonly output?: string;
   readonly sessionId?: string;
   readonly pullRequestUrl?: string;
+  readonly attempt: number;
+  readonly maxAttempts: number;
+  readonly kind: string;
+  readonly executionMode: string;
+  readonly priority: number;
+  readonly initiatorName: string | null;
+  readonly triggerCommentId: string | null;
+  readonly triggerSummary: string | null;
+  readonly runtimeId: string | null;
+  readonly relativeWorkDir: string | null;
+  readonly canSupplement: boolean;
+  readonly startClaimSupported: boolean;
+  readonly prepareLeaseSupported: boolean;
+  readonly workspaceId: string | null;
+}
+
+export interface MulticaRunMessage {
+  readonly seq: number;
+  readonly taskId: string;
+  readonly issueId: string;
+  readonly type: string;
+  readonly content: string;
+  readonly createdAt: string;
+  readonly occurredAt: string | null;
 }
 
 export interface MulticaIssueListInput {
@@ -204,7 +264,9 @@ export type MulticaOperation =
   | { readonly kind: "issue.metadata.set"; readonly issueId: string; readonly key: string; readonly value: string }
   | { readonly kind: "issue.metadata.delete"; readonly issueId: string; readonly key: string }
   | { readonly kind: "issue.label.add"; readonly issueId: string; readonly labelId: string }
-  | { readonly kind: "issue.label.remove"; readonly issueId: string; readonly labelId: string };
+  | { readonly kind: "issue.label.remove"; readonly issueId: string; readonly labelId: string }
+  | { readonly kind: "issue.subscriber.add"; readonly issueId: string; readonly userId: string }
+  | { readonly kind: "issue.subscriber.remove"; readonly issueId: string; readonly userId: string };
 
 export interface MulticaOperationResult {
   readonly operation: MulticaOperation["kind"];

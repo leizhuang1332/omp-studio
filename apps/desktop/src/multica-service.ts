@@ -14,12 +14,16 @@ import type {
   MulticaOperation,
   MulticaOperationResult,
   MulticaProject,
+  MulticaPullRequest,
+  MulticaReaction,
   MulticaRun,
+  MulticaRunMessage,
   MulticaRuntimeInfo,
   MulticaSettings,
   MulticaSettingsPatch,
   MulticaSquad,
   MulticaStatusReadModel,
+  MulticaSubscriber,
   MulticaWorkspace,
 } from "@omp-studio/client-contract";
 import type { HostMulticaService } from "@omp-studio/host-client-api";
@@ -134,6 +138,11 @@ interface RawIssue {
   readonly due_date?: unknown;
   readonly labels?: unknown;
   readonly metadata?: unknown;
+  readonly creator_id?: unknown;
+  readonly creator_type?: unknown;
+  readonly owner_id?: unknown;
+  readonly position?: unknown;
+  readonly workspace_id?: unknown;
 }
 
 function requiredString(value: unknown, field: string): string {
@@ -188,6 +197,11 @@ function mapIssue(raw: RawIssue): MulticaIssueSummary {
     dueDate: nullableString(raw.due_date),
     labels,
     metadata: mapMetadata(raw.metadata),
+    creatorId: nullableString(raw.creator_id),
+    creatorType: nullableString(raw.creator_type),
+    ownerId: nullableString(raw.owner_id),
+    position: typeof raw.position === "number" ? raw.position : 0,
+    workspaceId: nullableString(raw.workspace_id),
   };
 }
 
@@ -199,7 +213,20 @@ function mapIssuePage(raw: { readonly issues?: unknown; readonly total?: unknown
   return { items, total, hasMore, nextOffset: offset + items.length };
 }
 
+function mapReactions(value: unknown): readonly MulticaReaction[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(entry => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return [];
+    const record = entry as Record<string, unknown>;
+    const emoji = optionalString(record.emoji) ?? optionalString(record.content) ?? "";
+    const count = typeof record.count === "number" ? record.count : Array.isArray(record.user_ids) ? record.user_ids.length : 1;
+    return emoji === "" || count <= 0 ? [] : [{ emoji, count }];
+  });
+}
+
 function mapComment(raw: Record<string, unknown>): MulticaComment {
+  const resolvedAt = nullableString(raw.resolved_at);
+  const reactions = mapReactions(raw.reactions);
   return {
     id: requiredString(raw.id, "id"),
     parentId: nullableString(raw.parent_id),
@@ -207,8 +234,46 @@ function mapComment(raw: Record<string, unknown>): MulticaComment {
     authorType: typeof raw.author_type === "string" ? raw.author_type : "",
     body: typeof raw.content === "string" ? raw.content : typeof raw.body === "string" ? raw.body : "",
     createdAt: typeof raw.created_at === "string" ? raw.created_at : "",
+    updatedAt: typeof raw.updated_at === "string" ? raw.updated_at : typeof raw.created_at === "string" ? raw.created_at : "",
     replyCount: typeof raw.reply_count === "number" ? raw.reply_count : 0,
-    ...(typeof raw.resolved === "boolean" ? { resolved: raw.resolved } : {}),
+    type: optionalString(raw.type) ?? "comment",
+    resolved: raw.resolved === true || resolvedAt !== null,
+    resolvedAt,
+    resolvedById: nullableString(raw.resolved_by_id),
+    resolvedByType: nullableString(raw.resolved_by_type),
+    reactions,
+  };
+}
+
+function mapLabelList(raw: unknown): MulticaLabel[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(mapLabel).filter((label): label is MulticaLabel => label !== undefined);
+}
+
+function mapPullRequest(raw: Record<string, unknown>): MulticaPullRequest | undefined {
+  const url = optionalString(raw.url) ?? optionalString(raw.html_url) ?? optionalString(raw.pr_url);
+  const id = optionalString(raw.id) ?? optionalString(raw.pr_id) ?? url;
+  if (id === undefined) return undefined;
+  return {
+    id,
+    number: typeof raw.number === "number" ? raw.number : typeof raw.pr_number === "number" ? raw.pr_number : 0,
+    title: optionalString(raw.title) ?? optionalString(raw.pr_title) ?? id,
+    url: url ?? "",
+    state: optionalString(raw.state) ?? optionalString(raw.status) ?? "",
+    repository: optionalString(raw.repository) ?? optionalString(raw.repo) ?? optionalString(raw.repo_full_name) ?? null,
+    branch: optionalString(raw.branch) ?? optionalString(raw.head_branch) ?? null,
+    draft: raw.draft === true || raw.is_draft === true,
+  };
+}
+
+function mapSubscriber(raw: Record<string, unknown>): MulticaSubscriber | undefined {
+  const userId = optionalString(raw.user_id);
+  if (userId === undefined) return undefined;
+  return {
+    userId,
+    userType: optionalString(raw.user_type) ?? "",
+    reason: optionalString(raw.reason) ?? "",
+    createdAt: typeof raw.created_at === "string" ? raw.created_at : "",
   };
 }
 
@@ -396,6 +461,11 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
   const invalidateIssue = (issueId: string, extra: { project?: boolean } = {}): void => {
     cache.invalidate(issueKey(issueId));
     cache.invalidate(`comments:${issueId}:`);
+    cache.invalidate(`issue-labels:${issueId}`);
+    cache.invalidate(`subscribers:${issueId}`);
+    cache.invalidate(`pull-requests:${issueId}`);
+    cache.invalidate(`runs:${issueId}`);
+    cache.invalidate(`run-messages:${issueId}:`);
     cache.invalidate("issues:");
     if (extra.project === true) cache.invalidate("projects:");
   };
@@ -527,7 +597,7 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
       return cache.read(key, CACHE_TTL.detail, input.refresh === true, async () => {
         const args = ["issue", "comment", "list", input.issueId, "--compact"];
         if (input.threadId !== undefined) args.push("--thread", input.threadId, "--tail", String(input.limit ?? 30));
-        else args.push("--roots-only", "--summary", "--page-size", String(input.limit ?? 30));
+        else args.push("--roots-only", "--page-size", String(input.limit ?? 30));
         const raw = await read<ReadonlyArray<Record<string, unknown>> | null>(args, ctx.workspaceId);
         return {
           items: (raw ?? []).map(mapComment),
@@ -619,8 +689,9 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
     runs: async input => {
       const ctx = await context();
       return cache.read(`runs:${input.issueId}`, CACHE_TTL.detail, input.refresh === true, async () => {
-        const raw = await read<ReadonlyArray<Record<string, unknown>> | null>(["issue", "runs", input.issueId], ctx.workspaceId);
-        const runs: MulticaRun[] = (raw ?? []).flatMap(entry => {
+        const raw = await read<unknown>(["issue", "runs", input.issueId], ctx.workspaceId);
+        const list = Array.isArray(raw) ? raw as ReadonlyArray<Record<string, unknown>> : [];
+        const runs: MulticaRun[] = list.flatMap(entry => {
           const id = optionalString(entry.id);
           if (id === undefined) return [];
           const result = entry.result !== null && typeof entry.result === "object" && !Array.isArray(entry.result)
@@ -632,14 +703,95 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
             agentId: optionalString(entry.agent_id) ?? "",
             status: optionalString(entry.status) ?? "",
             createdAt: optionalString(entry.created_at) ?? "",
+            dispatchedAt: nullableString(entry.dispatched_at),
+            startedAt: nullableString(entry.started_at),
             completedAt: nullableString(entry.completed_at),
             error: nullableString(entry.error),
             ...(optionalString(result.output) === undefined ? {} : { output: optionalString(result.output)! }),
             ...(optionalString(result.session_id) === undefined ? {} : { sessionId: optionalString(result.session_id)! }),
             ...(optionalString(result.pr_url) === undefined ? {} : { pullRequestUrl: optionalString(result.pr_url)! }),
+            attempt: typeof entry.attempt === "number" ? entry.attempt : 0,
+            maxAttempts: typeof entry.max_attempts === "number" ? entry.max_attempts : 0,
+            kind: optionalString(entry.kind) ?? "",
+            executionMode: optionalString(entry.execution_mode) ?? "",
+            priority: typeof entry.priority === "number" ? entry.priority : 0,
+            initiatorName: nullableString(entry.initiator_name),
+            triggerCommentId: nullableString(entry.trigger_comment_id),
+            triggerSummary: nullableString(entry.trigger_summary),
+            runtimeId: nullableString(entry.runtime_id),
+            relativeWorkDir: nullableString(entry.relative_work_dir),
+            canSupplement: entry.can_supplement === true,
+            startClaimSupported: entry.start_claim_supported === true,
+            prepareLeaseSupported: entry.prepare_lease_supported === true,
+            workspaceId: nullableString(entry.workspace_id),
           }];
         });
         return { runs };
+      });
+    },
+
+    labels: async (input = {}) => {
+      const ctx = await context(input.workspaceId);
+      return cache.read(`labels:${ctx.workspaceId ?? ""}`, CACHE_TTL.config, input.refresh === true, async () => {
+        const raw = await read<unknown>(["label", "list"], ctx.workspaceId);
+        return { labels: mapLabelList(raw) };
+      });
+    },
+
+    issueLabels: async input => {
+      const ctx = await context();
+      return cache.read(`issue-labels:${input.issueId}`, CACHE_TTL.detail, input.refresh === true, async () => {
+        const raw = await read<unknown>(["issue", "label", "list", input.issueId], ctx.workspaceId);
+        return { labels: mapLabelList(raw) };
+      });
+    },
+
+    subscribers: async input => {
+      const ctx = await context();
+      return cache.read(`subscribers:${input.issueId}`, CACHE_TTL.detail, input.refresh === true, async () => {
+        const raw = await read<unknown>(["issue", "subscriber", "list", input.issueId], ctx.workspaceId);
+        const list = Array.isArray(raw) ? raw as ReadonlyArray<Record<string, unknown>> : [];
+        return {
+          subscribers: list.map(mapSubscriber).filter((subscriber): subscriber is MulticaSubscriber => subscriber !== undefined),
+        };
+      });
+    },
+
+    pullRequests: async input => {
+      const ctx = await context();
+      return cache.read(`pull-requests:${input.issueId}`, CACHE_TTL.detail, input.refresh === true, async () => {
+        const raw = await read<unknown>(["issue", "pull-requests", input.issueId], ctx.workspaceId);
+        const record = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw as { pull_requests?: unknown } : undefined;
+        const list = Array.isArray(raw) ? raw as ReadonlyArray<Record<string, unknown>>
+          : Array.isArray(record?.pull_requests) ? record.pull_requests as ReadonlyArray<Record<string, unknown>> : [];
+        return {
+          pullRequests: list.map(mapPullRequest).filter((pullRequest): pullRequest is MulticaPullRequest => pullRequest !== undefined),
+        };
+      });
+    },
+
+    runMessages: async input => {
+      const ctx = await context();
+      const key = `run-messages:${input.issueId}:${input.taskId}:${input.since ?? 0}`;
+      return cache.read(key, CACHE_TTL.detail, input.refresh === true, async () => {
+        const args = ["issue", "run-messages", input.taskId, "--issue", input.issueId];
+        if (input.since !== undefined) args.push("--since", String(input.since));
+        const raw = await read<unknown>(args, ctx.workspaceId);
+        const list = Array.isArray(raw) ? raw as ReadonlyArray<Record<string, unknown>> : [];
+        const messages: MulticaRunMessage[] = list.flatMap(entry => {
+          const seq = typeof entry.seq === "number" ? entry.seq : undefined;
+          if (seq === undefined) return [];
+          return [{
+            seq,
+            taskId: optionalString(entry.task_id) ?? input.taskId,
+            issueId: optionalString(entry.issue_id) ?? input.issueId,
+            type: optionalString(entry.type) ?? "",
+            content: typeof entry.content === "string" ? entry.content : "",
+            createdAt: optionalString(entry.created_at) ?? "",
+            occurredAt: nullableString(entry.occurred_at),
+          }];
+        });
+        return { messages };
       });
     },
 
@@ -773,6 +925,24 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
           invalidateIssue(operation.issueId);
           const issue = await refreshIssue(operation.issueId, workspaceId);
           return { operation: operation.kind, message: desktopText("标签已移除", "Label removed"), issue };
+        }
+        case "issue.subscriber.add": {
+          if (operation.userId.trim() === "") {
+            throw new StudioHostError("INVALID_ARGUMENT", desktopText("请选择要订阅的成员或 Agent", "Choose a member or agent to subscribe"));
+          }
+          await writable(["issue", "subscriber", "add", operation.issueId, "--user-id", operation.userId], "subscribing-issue");
+          invalidateIssue(operation.issueId);
+          const issue = await refreshIssue(operation.issueId, workspaceId);
+          return { operation: operation.kind, message: desktopText("已添加订阅者", "Subscriber added"), issue };
+        }
+        case "issue.subscriber.remove": {
+          if (operation.userId.trim() === "") {
+            throw new StudioHostError("INVALID_ARGUMENT", desktopText("请选择要取消订阅的成员或 Agent", "Choose a member or agent to unsubscribe"));
+          }
+          await writable(["issue", "subscriber", "remove", operation.issueId, "--user-id", operation.userId], "unsubscribing-issue");
+          invalidateIssue(operation.issueId);
+          const issue = await refreshIssue(operation.issueId, workspaceId);
+          return { operation: operation.kind, message: desktopText("已取消订阅", "Subscriber removed"), issue };
         }
       }
     },

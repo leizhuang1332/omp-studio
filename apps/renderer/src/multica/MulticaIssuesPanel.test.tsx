@@ -65,6 +65,8 @@ const REAL_ISSUE = {
   description: "Body", projectId: null as string | null, assigneeId: null as string | null, assigneeType: null as string | null, parentIssueId: null as string | null,
   createdAt: "2026-12-17T00:00:00+08:00", updatedAt: "2026-12-17T00:00:00+08:00",
   startDate: null, dueDate: null, labels: [], metadata: {},
+  creatorId: null as string | null, creatorType: null as string | null, ownerId: null as string | null,
+  position: 0, workspaceId: "ws",
 };
 
 function realClient(options: { commentsGate?: () => Promise<void> } = {}) {
@@ -97,21 +99,30 @@ function realClient(options: { commentsGate?: () => Promise<void> } = {}) {
         return { issue };
       case "multica.issues.comments.list":
         if (input.threadId === undefined && options.commentsGate !== undefined) await options.commentsGate();
-        return { items: [{ id: "c1", parentId: null, authorId: "user-1", authorType: "member", body: "First comment", createdAt: "2026-12-17T00:00:00+08:00", replyCount: 0 }] };
+        return { items: [{ id: "c1", parentId: null, authorId: "user-1", authorType: "member", body: "First comment", createdAt: "2026-12-17T00:00:00+08:00", updatedAt: "2026-12-17T00:00:00+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] }] };
       case "multica.issues.runs":
-        return { runs: [{ id: "r1", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:00:00+08:00", completedAt: null, error: null, output: "Run finished" }] };
+        return { runs: [{ id: "r1", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:00:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null, output: "Run finished", attempt: 1, maxAttempts: 2, kind: "comment", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: null, triggerSummary: null, runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws" }] };
+      case "multica.issues.labels.list": return { labels: [] };
+      case "multica.issues.subscribers.list": return { subscribers: [] };
+      case "multica.issues.pullRequests.list": return { pullRequests: [] };
+      case "multica.issues.runMessages.list": return { messages: [{ seq: 1, taskId: "r1", issueId: "issue-1", type: "assistant", content: "Run log line", createdAt: "2026-12-17T00:00:01+08:00", occurredAt: null }] };
+      case "multica.labels.list": return { labels: [] };
+      case "multica.runtimes.list": return { runtimes: [] };
       case "multica.agents.list": return { agents: [{ id: "a1", name: "Agent One", description: "", status: "idle", provider: "claude", runtimeId: null, visibility: "workspace" }] };
       case "multica.squads.list": return { squads: [] };
       case "multica.members.list": return { members: [{ id: "member-row-1", userId: "user-uuid-1", name: "Member One", role: "member" }] };
       default: throw new Error(`unexpected query ${name}`);
     }
   });
-  const command = vi.fn(async (name: string, input: { kind?: string; workspaceId?: string; assigneeId?: string; noStart?: boolean } = {}) => {
+  const command = vi.fn(async (name: string, input: { kind?: string; workspaceId?: string; assigneeId?: string; priority?: string; noStart?: boolean } = {}) => {
     const requestId = `req-${++sequence}`;
     let result: unknown;
     if (name === "multica.execute" && input.kind === "issue.comment.add") {
       issue = { ...issue, updatedAt: "2026-12-17T01:00:00+08:00" };
       result = { operation: "issue.comment.add", message: "Comment sent", issue };
+    } else if (name === "multica.execute" && input.kind === "issue.update") {
+      issue = { ...issue, ...(input.priority === undefined ? {} : { priority: input.priority }) };
+      result = { operation: "issue.update", message: "Updated", issue };
     } else if (name === "multica.execute" && input.kind === "issue.assign") {
       issue = { ...issue, assigneeId: input.assigneeId ?? null, assigneeType: input.assigneeId === undefined ? null : "agent" };
       result = { operation: "issue.assign", message: "Assigned", issue };
@@ -156,7 +167,7 @@ it("loads the issue list once on mount and defers slow catalogs", async () => {
   expect(fake.counts["multica.issues.runs"] ?? 0).toBe(0);
 });
 
-it("renders issue detail before comments arrive and loads runs on demand", async () => {
+it("renders issue detail before comments arrive and expands runs in the activity feed", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   let releaseComments!: () => void;
   const commentsGate = new Promise<void>(resolve => { releaseComments = resolve; });
@@ -166,13 +177,30 @@ it("renders issue detail before comments arrive and loads runs on demand", async
   expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
   await waitFor(() => expect(fake.counts["multica.issues.comments.list"]).toBe(1));
   expect(screen.getByText("正在读取评论…")).toBeTruthy();
-  expect(fake.counts["multica.issues.runs"] ?? 0).toBe(0);
   releaseComments();
   expect(await screen.findByText("First comment")).toBeTruthy();
-  expect(fake.counts["multica.issues.runs"] ?? 0).toBe(0);
-  fireEvent.click(screen.getByRole("button", { name: "查看执行记录" }));
+  await waitFor(() => expect(fake.counts["multica.issues.runs"]).toBe(1));
+  fireEvent.click(screen.getByRole("button", { name: /完成了运行/ }));
   expect(await screen.findByText("Run finished")).toBeTruthy();
-  expect(fake.counts["multica.issues.runs"]).toBe(1);
+});
+
+it("expands run messages on demand and changes priority through issue.update", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  await waitFor(() => expect(fake.counts["multica.issues.runs"]).toBe(1));
+  fireEvent.click(screen.getByRole("button", { name: /完成了运行/ }));
+  expect(fake.counts["multica.issues.runMessages.list"] ?? 0).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: /展开消息记录/ }));
+  expect(await screen.findByText("Run log line")).toBeTruthy();
+  expect(fake.inputs.some(entry => entry.name === "multica.issues.runMessages.list" && entry.input.taskId === "r1")).toBe(true);
+  const priority = screen.getAllByRole("combobox").find(button => button.textContent?.includes("无"));
+  expect(priority).toBeTruthy();
+  fireEvent.click(priority!);
+  fireEvent.click(screen.getByRole("option", { name: "高" }));
+  await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", { kind: "issue.update", issueId: "issue-1", priority: "high" }));
 });
 
 it("a comment write reuses the returned issue instead of re-fetching detail", async () => {

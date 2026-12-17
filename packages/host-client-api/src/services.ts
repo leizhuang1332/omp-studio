@@ -708,6 +708,11 @@ export interface HostMulticaService {
   members(input: QueryInput<"multica.members.list">): QueryResult<"multica.members.list"> | Promise<QueryResult<"multica.members.list">>;
   runtimes(input: QueryInput<"multica.runtimes.list">): QueryResult<"multica.runtimes.list"> | Promise<QueryResult<"multica.runtimes.list">>;
   runs(input: QueryInput<"multica.issues.runs">): QueryResult<"multica.issues.runs"> | Promise<QueryResult<"multica.issues.runs">>;
+  labels(input: QueryInput<"multica.labels.list">): QueryResult<"multica.labels.list"> | Promise<QueryResult<"multica.labels.list">>;
+  issueLabels(input: QueryInput<"multica.issues.labels.list">): QueryResult<"multica.issues.labels.list"> | Promise<QueryResult<"multica.issues.labels.list">>;
+  subscribers(input: QueryInput<"multica.issues.subscribers.list">): QueryResult<"multica.issues.subscribers.list"> | Promise<QueryResult<"multica.issues.subscribers.list">>;
+  pullRequests(input: QueryInput<"multica.issues.pullRequests.list">): QueryResult<"multica.issues.pullRequests.list"> | Promise<QueryResult<"multica.issues.pullRequests.list">>;
+  runMessages(input: QueryInput<"multica.issues.runMessages.list">): QueryResult<"multica.issues.runMessages.list"> | Promise<QueryResult<"multica.issues.runMessages.list">>;
   settings(): QueryResult<"multica.settings.get"> | Promise<QueryResult<"multica.settings.get">>;
   setSettings(input: CommandInput<"multica.settings.set">): CommandResult<"multica.settings.set"> | Promise<CommandResult<"multica.settings.set">>;
   execute(input: CommandInput<"multica.execute">, requestId: CommandRequestId): CommandResult<"multica.execute"> | Promise<CommandResult<"multica.execute">>;

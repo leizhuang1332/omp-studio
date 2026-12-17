@@ -250,6 +250,16 @@ export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, Runti
   "multica.members.list": { readonly workspaceId?: string };
   "multica.runtimes.list": { readonly workspaceId?: string };
   "multica.issues.runs": { readonly issueId: string; readonly refresh?: boolean };
+  "multica.labels.list": { readonly workspaceId?: string; readonly refresh?: boolean };
+  "multica.issues.labels.list": { readonly issueId: string; readonly refresh?: boolean };
+  "multica.issues.subscribers.list": { readonly issueId: string; readonly refresh?: boolean };
+  "multica.issues.pullRequests.list": { readonly issueId: string; readonly refresh?: boolean };
+  "multica.issues.runMessages.list": {
+    readonly issueId: string;
+    readonly taskId: string;
+    readonly since?: number;
+    readonly refresh?: boolean;
+  };
   "multica.settings.get": EmptyInput;
 }
 
@@ -363,6 +373,11 @@ export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryK
   "multica.members.list": { readonly members: readonly import("./multica.js").MulticaMember[] };
   "multica.runtimes.list": { readonly runtimes: readonly import("./multica.js").MulticaRuntimeInfo[] };
   "multica.issues.runs": { readonly runs: readonly import("./multica.js").MulticaRun[] };
+  "multica.labels.list": { readonly labels: readonly import("./multica.js").MulticaLabel[] };
+  "multica.issues.labels.list": { readonly labels: readonly import("./multica.js").MulticaLabel[] };
+  "multica.issues.subscribers.list": { readonly subscribers: readonly import("./multica.js").MulticaSubscriber[] };
+  "multica.issues.pullRequests.list": { readonly pullRequests: readonly import("./multica.js").MulticaPullRequest[] };
+  "multica.issues.runMessages.list": { readonly messages: readonly import("./multica.js").MulticaRunMessage[] };
   "multica.settings.get": import("./multica.js").MulticaSettings;
 }
 

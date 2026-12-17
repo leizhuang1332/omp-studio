@@ -97,6 +97,47 @@ test("assigning without an assignee is rejected before any process runs", async 
   }
 });
 
+test("subscriber writes pass --user-id and reject an empty target before spawning", async () => {
+  const { root, runner, service } = await setup();
+  try {
+    await service.execute({ kind: "issue.subscriber.add", issueId: "issue-1", userId: "user-1" }, "req-7" as never);
+    await service.execute({ kind: "issue.subscriber.remove", issueId: "issue-1", userId: "user-1" }, "req-8" as never);
+    const calls = runner.calls.filter(call => call.args.includes("subscriber"));
+    assert.deepEqual(calls[0]!.args, ["issue", "subscriber", "add", "issue-1", "--user-id", "user-1", "--output", "json"]);
+    assert.deepEqual(calls[1]!.args, ["issue", "subscriber", "remove", "issue-1", "--user-id", "user-1", "--output", "json"]);
+    const before = runner.calls.length;
+    await assert.rejects(async () => { await service.execute({ kind: "issue.subscriber.add", issueId: "issue-1", userId: " " }, "req-9" as never); }, (error: unknown) => {
+      assert.ok(error instanceof StudioHostError);
+      assert.equal(error.code, "INVALID_ARGUMENT");
+      return true;
+    });
+    assert.equal(runner.calls.length, before);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("new issue reads map to their CLI commands", async () => {
+  const { root, runner, service } = await setup();
+  try {
+    await service.labels({ workspaceId: "ws" });
+    await service.issueLabels({ issueId: "issue-1" });
+    await service.subscribers({ issueId: "issue-1" });
+    await service.pullRequests({ issueId: "issue-1" });
+    await service.runMessages({ issueId: "issue-1", taskId: "task-1", since: 5 });
+    const args = runner.calls.map(call => call.args);
+    assert.deepEqual(args[0], ["--workspace-id", "ws", "label", "list", "--output", "json"]);
+    assert.deepEqual(args[1], ["issue", "label", "list", "issue-1", "--output", "json"]);
+    assert.deepEqual(args[2], ["issue", "subscriber", "list", "issue-1", "--output", "json"]);
+    assert.deepEqual(args[3], ["issue", "pull-requests", "issue-1", "--output", "json"]);
+    assert.deepEqual(args[4], ["issue", "run-messages", "task-1", "--issue", "issue-1", "--since", "5", "--output", "json"]);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("assign starts an agent run only when noStart is explicitly false", async () => {
   const { root, runner, service } = await setup();
   try {
