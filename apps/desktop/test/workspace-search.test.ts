@@ -103,6 +103,33 @@ test("workspace search honours case, whole word, regex, masks and directory scop
   }
 });
 
+test("workspace search always ends with a terminal batch, even when nothing matched", async () => {
+  const { root, workspaceId, registry } = await fixture();
+  try {
+    const service = createWorkspaceSearchService({ registry });
+    const batches: WorkspaceSearchBatch[] = [];
+    service.onBatch(batch => batches.push(batch));
+    await service.execute({ workspaceId, query: "zzz-not-present", options: { fileMask: "*.md" } } as WorkspaceSearchInput, "search_empty" as never);
+    assert.equal(batches.length, 1, "an empty result set still needs one batch so the client can settle");
+    assert.deepEqual(batches[0]!.results, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("workspace search reads a bare word mask as an extension", async () => {
+  const { root, workspaceId, registry } = await fixture();
+  try {
+    const service = createWorkspaceSearchService({ registry });
+    const { batches } = collect(service);
+    await service.execute({ workspaceId, query: "const", options: { fileMask: "ts" } } as WorkspaceSearchInput, "search_bare" as never);
+    const paths = [...new Set(batches.flatMap(batch => batch.results).map(result => result.path))];
+    assert.deepEqual(paths.sort(), ["src/app.ts", "src/other.ts"], "`ts` must behave like `*.ts`, not like a file named `ts`");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("workspace search can be cancelled between streamed batches", async () => {
   const { root, workspaceId, registry } = await fixture();
   try {

@@ -105,8 +105,18 @@ function splitMasks(mask: string | undefined): string[] {
     .filter(Boolean);
 }
 
+/**
+ * A bare word (`java`, `ts`) is read as an extension shorthand: every real
+ * mask grammar user means `*.java`. Without this, typing `java` silently
+ * matches only a file literally named `java` and the panel reports zero hits
+ * with no way to tell the mask was too narrow.
+ */
+function normalizeMaskPattern(pattern: string): string {
+  return /^[A-Za-z0-9_+-]+$/u.test(pattern) ? `*.${pattern}` : pattern;
+}
+
 function compileFileMask(mask: string | undefined): (name: string) => boolean {
-  const patterns = splitMasks(mask);
+  const patterns = splitMasks(mask).map(part => (part.startsWith("!") ? `!${normalizeMaskPattern(part.slice(1))}` : normalizeMaskPattern(part)));
   if (patterns.length === 0) return () => true;
   const includes: RegExp[] = [];
   const excludes: RegExp[] = [];
@@ -298,8 +308,11 @@ export function createWorkspaceSearchService({ registry }: { readonly registry: 
       let pending: WorkspaceSearchResult[] = [];
       let lastFlush = startedAt;
 
-      const flush = (): void => {
-        if (pending.length === 0) return;
+      const flush = (force = false): void => {
+        // A forced flush also carries an empty result set: the client needs a
+        // terminal batch to tell "this request matched nothing" apart from
+        // "the event stream never reached me".
+        if (pending.length === 0 && !force) return;
         emit({ requestId, results: pending, scannedFiles, truncated });
         pending = [];
         lastFlush = Date.now();
@@ -410,7 +423,7 @@ export function createWorkspaceSearchService({ registry }: { readonly registry: 
           }
         }
       } finally {
-        flush();
+        flush(true);
         if (active.get(requestId) === controller) active.delete(requestId);
       }
 

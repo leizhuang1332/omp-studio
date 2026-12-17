@@ -47,6 +47,11 @@ interface BufferedBatch {
   truncated: boolean;
 }
 
+/** One request's accumulated rows, tagged with the state it was issued for. */
+interface SearchRun extends BufferedBatch {
+  readonly signature: string;
+}
+
 const MAX_CLIENT_RESULTS = 2_000;
 
 function isWordChar(char: string | undefined): boolean {
@@ -175,16 +180,31 @@ export function SearchPanel({ client, workspaceId, targetId, projects, onSelectP
   const [truncated, setTruncated] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [selected, setSelected] = useState(0);
+  /** Bumped by Enter so an unchanged query can be re-run immediately. */
+  const [runToken, setRunToken] = useState(0);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const maskInputRef = useRef<HTMLInputElement>(null);
   const scopeRef = useRef<HTMLDivElement>(null);
+  /** In-flight request the panel owns; cancelling goes through it. */
   const requestRef = useRef<string | null>(null);
   const generationRef = useRef(0);
-  const bufferedRef = useRef(new Map<string, BufferedBatch>());
-  const firstBatchRef = useRef<string | null>(null);
-  const lastQueryRef = useRef("");
-  const lastDirectoryRef = useRef<string | undefined>(undefined);
+  /** State signature the current panel contents answer. */
+  const signatureRef = useRef("");
+  /** Rows of a request that beat its own acknowledgement. */
+  const bufferedRef = useRef(new Map<string, SearchRun>());
+  /** requestId → signature, so a late batch is only accepted for its own state. */
+  const runSignaturesRef = useRef(new Map<string, string>());
+  /** Requests the panel cancelled; their batches are stragglers. */
+  const cancelledRef = useRef(new Set<string>());
+  /** Request that produced the rows on screen. */
+  const shownRequestRef = useRef<string | null>(null);
+  /** Signature the on-screen rows were produced for; cleared with them. */
+  const shownSignatureRef = useRef<string | null>(null);
+  /** True when the next effect run was requested by Enter. */
+  const immediateRef = useRef(false);
+  /** Signature+runToken already dispatched, so a no-op effect pass returns early. */
+  const consumedRef = useRef("");
 
   useEffect(() => {
     const focus = () => {
@@ -211,35 +231,58 @@ export function SearchPanel({ client, workspaceId, targetId, projects, onSelectP
     const requestId = requestRef.current;
     requestRef.current = null;
     if (requestId === null || preview) return;
+    cancelledRef.current.add(requestId);
+    if (cancelledRef.current.size > 32) {
+      const oldest = cancelledRef.current.values().next().value as string | undefined;
+      if (oldest !== undefined) cancelledRef.current.delete(oldest);
+    }
+    runSignaturesRef.current.delete(requestId);
+    bufferedRef.current.delete(requestId);
+    if (shownRequestRef.current === requestId) {
+      shownRequestRef.current = null;
+      shownSignatureRef.current = null;
+    }
     void client.command("workspace.search.cancel", { requestId: requestId as CommandRequestId }).catch(() => {});
   }, [client, preview]);
 
+  /**
+   * Batch routing. Only a batch whose request was issued for the current
+   * state may paint rows: a cancelled or superseded run keeps streaming for a
+   * few hundred milliseconds after the abort, and letting those batches
+   * through is what made a new filter appear to be ignored.
+   */
   useEffect(() => {
     return client.subscribe({ scope: "all" }, event => {
       if (event.kind !== "workspace.search.changed") return;
       const batch: WorkspaceSearchBatch = event.batch;
-      if (batch.requestId === requestRef.current) {
-        if (firstBatchRef.current === batch.requestId) {
-          setResults(current => mergeSearchResults(current, batch.results, MAX_CLIENT_RESULTS));
-        } else {
-          // A new request replaces the previous query's rows instead of appending to them.
-          firstBatchRef.current = batch.requestId;
-          setResults(batch.results.slice(0, MAX_CLIENT_RESULTS));
+      if (cancelledRef.current.has(batch.requestId)) return;
+      const signature = runSignaturesRef.current.get(batch.requestId);
+      if (signature === undefined) {
+        const previous = bufferedRef.current.get(batch.requestId);
+        bufferedRef.current.set(batch.requestId, {
+          signature: signatureRef.current,
+          results: mergeSearchResults(previous?.results ?? [], batch.results, MAX_CLIENT_RESULTS),
+          scanned: batch.scannedFiles,
+          truncated: previous?.truncated === true || batch.truncated,
+        });
+        if (bufferedRef.current.size > 6) {
+          const oldest = bufferedRef.current.keys().next().value as string | undefined;
+          if (oldest !== undefined) bufferedRef.current.delete(oldest);
         }
-        setScanned(batch.scannedFiles);
-        if (batch.truncated) setTruncated(true);
         return;
       }
-      const previous = bufferedRef.current.get(batch.requestId);
-      bufferedRef.current.set(batch.requestId, {
-        results: mergeSearchResults(previous?.results ?? [], batch.results, MAX_CLIENT_RESULTS),
-        scanned: batch.scannedFiles,
-        truncated: previous?.truncated === true || batch.truncated,
-      });
-      if (bufferedRef.current.size > 6) {
-        const oldest = bufferedRef.current.keys().next().value as string | undefined;
-        if (oldest !== undefined) bufferedRef.current.delete(oldest);
+      if (signature !== signatureRef.current) return;
+      if (shownRequestRef.current === batch.requestId) {
+        setResults(current => mergeSearchResults(current, batch.results, MAX_CLIENT_RESULTS));
+      } else {
+        // A run's first batch is its whole prefix at that moment: replace, so
+        // rows from the previous query or filter can never survive.
+        shownRequestRef.current = batch.requestId;
+        shownSignatureRef.current = signature;
+        setResults(batch.results.slice(0, MAX_CLIENT_RESULTS));
       }
+      setScanned(batch.scannedFiles);
+      if (batch.truncated) setTruncated(true);
     });
   }, [client]);
 
@@ -247,10 +290,12 @@ export function SearchPanel({ client, workspaceId, targetId, projects, onSelectP
     const trimmed = query.trim();
     if (trimmed === "") {
       generationRef.current += 1;
+      signatureRef.current = "";
+      consumedRef.current = "";
       cancelCurrent();
-      lastQueryRef.current = "";
-      lastDirectoryRef.current = directory;
-      firstBatchRef.current = null;
+      bufferedRef.current.clear();
+      shownRequestRef.current = null;
+      shownSignatureRef.current = null;
       setResults([]);
       setScanned(0);
       setScanning(false);
@@ -259,22 +304,40 @@ export function SearchPanel({ client, workspaceId, targetId, projects, onSelectP
       return;
     }
     const effectiveMask = maskEnabled ? fileMask.trim() : "";
-    // Option changes keep the current rows visible while the new request warms up;
-    // a new query or scope drops them so stale hits never sit under a new query.
-    const structural = lastQueryRef.current !== trimmed || lastDirectoryRef.current !== directory;
-    lastQueryRef.current = trimmed;
-    lastDirectoryRef.current = directory;
-    // A new query or scope drops the old rows at once; option changes keep them
-    // visible under the "applying" status until the replacement batch lands.
-    if (structural) {
+    const signature = JSON.stringify([
+      workspaceId ?? null,
+      directory ?? null,
+      trimmed,
+      matchCase,
+      wholeWord,
+      regex,
+      effectiveMask,
+    ]);
+    if (signature === signatureRef.current && consumedRef.current === `${signature}\u0000${runToken}`) return;
+    const stateChanged = signature !== signatureRef.current;
+    signatureRef.current = signature;
+    consumedRef.current = `${signature}\u0000${runToken}`;
+    // Only a changed condition retires the visible rows. Enter re-runs the
+    // same state and keeps them until the fresh batches land.
+    if (stateChanged) {
+      shownRequestRef.current = null;
+      shownSignatureRef.current = null;
       setResults([]);
       setScanned(0);
-      setSelected(0);
       setTruncated(false);
-      firstBatchRef.current = null;
+      setSelected(0);
     }
     setScanning(true);
     setError(undefined);
+
+    const apply = (run: BufferedBatch, requestId: string): void => {
+      if (signatureRef.current !== signature) return;
+      shownRequestRef.current = requestId;
+      shownSignatureRef.current = signature;
+      setResults(run.results.slice(0, MAX_CLIENT_RESULTS));
+      setScanned(run.scanned);
+      if (run.truncated) setTruncated(true);
+    };
 
     if (preview) {
       const timer = window.setTimeout(() => {
@@ -295,11 +358,13 @@ export function SearchPanel({ client, workspaceId, targetId, projects, onSelectP
       setError(t("search.unavailable"));
       return;
     }
+
     const generation = ++generationRef.current;
+    const delay = immediateRef.current ? 0 : 250;
+    immediateRef.current = false;
     const timer = window.setTimeout(() => {
       void (async () => {
         cancelCurrent();
-        setTruncated(false);
         try {
           const handle = await client.command("workspace.search", {
             workspaceId: workspaceId as WorkspaceId,
@@ -312,7 +377,9 @@ export function SearchPanel({ client, workspaceId, targetId, projects, onSelectP
               ...(effectiveMask === "" ? {} : { fileMask: effectiveMask }),
             },
           });
+          runSignaturesRef.current.set(handle.requestId, signature);
           if (generation !== generationRef.current) {
+            cancelledRef.current.add(handle.requestId);
             void client.command("workspace.search.cancel", { requestId: handle.requestId }).catch(() => {});
             return;
           }
@@ -320,15 +387,14 @@ export function SearchPanel({ client, workspaceId, targetId, projects, onSelectP
           const buffered = bufferedRef.current.get(handle.requestId);
           if (buffered !== undefined) {
             bufferedRef.current.delete(handle.requestId);
-            firstBatchRef.current = handle.requestId;
-            setResults(buffered.results);
-            setScanned(buffered.scanned);
-            if (buffered.truncated) setTruncated(true);
+            apply(buffered, handle.requestId);
           }
           const summary = await waitReceipt<WorkspaceSearchSummary>(client, handle.requestId, 30_000);
           if (generation !== generationRef.current) return;
           setScanned(summary.scannedFiles);
           if (summary.truncated) setTruncated(true);
+          // The Host always emits a final batch, even when nothing matched, so
+          // an empty result set is data — never "still waiting".
         } catch (caught) {
           if (generation === generationRef.current) setError(hostErrorMessage(caught, t("search.failed")));
         } finally {
@@ -338,7 +404,7 @@ export function SearchPanel({ client, workspaceId, targetId, projects, onSelectP
           }
         }
       })();
-    }, 250);
+    }, delay);
     return () => {
       window.clearTimeout(timer);
       if (generationRef.current === generation) {
@@ -346,7 +412,7 @@ export function SearchPanel({ client, workspaceId, targetId, projects, onSelectP
         cancelCurrent();
       }
     };
-  }, [query, matchCase, wholeWord, regex, fileMask, maskEnabled, directory, client, workspaceId, preview, zh, t, cancelCurrent]);
+  }, [query, matchCase, wholeWord, regex, fileMask, maskEnabled, directory, runToken, client, workspaceId, preview, zh, t, cancelCurrent]);
 
   const projectRows = useMemo(
     () => matchProjects(projects, query, matchCase),
@@ -405,6 +471,11 @@ export function SearchPanel({ client, workspaceId, targetId, projects, onSelectP
     window.requestAnimationFrame(() => maskInputRef.current?.focus());
   };
 
+  const rerun = (): void => {
+    immediateRef.current = true;
+    setRunToken(value => value + 1);
+  };
+
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -421,20 +492,27 @@ export function SearchPanel({ client, workspaceId, targetId, projects, onSelectP
     if (target?.dataset.searchMask !== undefined) {
       if (event.key === "Enter") {
         event.preventDefault();
-        inputRef.current?.focus();
+        rerun();
       }
       return;
     }
-    if (flat.length === 0) return;
     if (event.key === "ArrowDown") {
+      if (flat.length === 0) return;
       event.preventDefault();
       setSelected(index => Math.min(flat.length - 1, index + 1));
     } else if (event.key === "ArrowUp") {
+      if (flat.length === 0) return;
       event.preventDefault();
       setSelected(index => Math.max(0, index - 1));
     } else if (event.key === "Enter") {
       const row = flat[selected];
-      if (row === undefined) return;
+      // Enter opens the highlighted row; with nothing to open it re-runs the
+      // current query immediately instead of silently doing nothing.
+      if (row === undefined) {
+        event.preventDefault();
+        rerun();
+        return;
+      }
       event.preventDefault();
       openRow(row);
     }
