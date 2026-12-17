@@ -441,7 +441,9 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   }, [preview, applyPreview, loadOverview, workspaceId, loadProjects, loadIssues, loadAssignees, selectedId, openIssue]);
 
   const assigneeOptions = useMemo(() => [
-    ...members.map(member => ({ id: member.id, label: `${member.name} · ${copy("成员", "member")}`, group: copy("成员", "Members") })),
+    // Multica stores a person's user UUID on issue.assignee_id, not the
+    // per-workspace membership record id.
+    ...members.map(member => ({ id: member.userId ?? member.id, label: `${member.name} · ${copy("成员", "member")}`, group: copy("成员", "Members") })),
     ...agents.map(agent => ({ id: agent.id, label: `${agent.name} · ${copy("代理", "agent")}`, group: copy("代理", "Agents") })),
     ...squads.map(squad => ({ id: squad.id, label: `${squad.name} · ${copy("小队", "squad")}`, group: copy("小队", "Squads") })),
   ], [members, agents, squads, copy]);

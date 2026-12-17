@@ -102,7 +102,7 @@ function realClient(options: { commentsGate?: () => Promise<void> } = {}) {
         return { runs: [{ id: "r1", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:00:00+08:00", completedAt: null, error: null, output: "Run finished" }] };
       case "multica.agents.list": return { agents: [{ id: "a1", name: "Agent One", description: "", status: "idle", provider: "claude", runtimeId: null, visibility: "workspace" }] };
       case "multica.squads.list": return { squads: [] };
-      case "multica.members.list": return { members: [] };
+      case "multica.members.list": return { members: [{ id: "member-row-1", userId: "user-uuid-1", name: "Member One", role: "member" }] };
       default: throw new Error(`unexpected query ${name}`);
     }
   });
@@ -229,4 +229,24 @@ it("the assign start switch controls whether noStart is sent", async () => {
   await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", expect.objectContaining({
     kind: "issue.assign", issueId: "issue-1", assigneeId: "a1", noStart: false,
   })));
+});
+
+it("assigns a human member by user id, not the membership record id", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  await waitFor(() => expect(fake.counts["multica.members.list"] ?? 0).toBe(1), { timeout: 2000 });
+  const assigneeSelect = screen.getAllByRole("combobox").find(button => button.textContent?.includes("未指派"));
+  expect(assigneeSelect).toBeTruthy();
+  fireEvent.click(assigneeSelect!);
+  fireEvent.click(screen.getByRole("option", { name: /Member One/ }));
+  await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", expect.objectContaining({
+    kind: "issue.assign", issueId: "issue-1", assigneeId: "user-uuid-1",
+  })));
+  await waitFor(() => {
+    const select = screen.getAllByRole("combobox").find(button => button.textContent?.includes("Member One"));
+    expect(select).toBeTruthy();
+  });
 });

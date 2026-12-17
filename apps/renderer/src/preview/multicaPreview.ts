@@ -149,8 +149,8 @@ export const previewMulticaSquads: readonly MulticaSquad[] = [
 ];
 
 export const previewMulticaMembers: readonly MulticaMember[] = [
-  { id: "preview-member-1", name: "张洋", role: "owner" },
-  { id: "preview-member-2", name: "陈伟伟", role: "member" },
+  { id: "preview-member-row-1", userId: "preview-member-1", name: "张洋", role: "owner" },
+  { id: "preview-member-row-2", userId: "preview-member-2", name: "陈伟伟", role: "member" },
 ];
 
 export const previewMulticaRuns: readonly MulticaRun[] = [
