@@ -62,7 +62,7 @@ it("real mode reads the Host and explains a missing CLI", async () => {
 
 const REAL_ISSUE = {
   id: "issue-1", identifier: "DEMO-1", number: 1, title: "Real issue", status: "todo", priority: "none",
-  description: "Body", projectId: null, assigneeId: null, assigneeType: null, parentIssueId: null,
+  description: "Body", projectId: null as string | null, assigneeId: null as string | null, assigneeType: null as string | null, parentIssueId: null as string | null,
   createdAt: "2026-12-17T00:00:00+08:00", updatedAt: "2026-12-17T00:00:00+08:00",
   startDate: null, dueDate: null, labels: [], metadata: {},
 };
@@ -100,18 +100,21 @@ function realClient(options: { commentsGate?: () => Promise<void> } = {}) {
         return { items: [{ id: "c1", parentId: null, authorId: "user-1", authorType: "member", body: "First comment", createdAt: "2026-12-17T00:00:00+08:00", replyCount: 0 }] };
       case "multica.issues.runs":
         return { runs: [{ id: "r1", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:00:00+08:00", completedAt: null, error: null, output: "Run finished" }] };
-      case "multica.agents.list": return { agents: [] };
+      case "multica.agents.list": return { agents: [{ id: "a1", name: "Agent One", description: "", status: "idle", provider: "claude", runtimeId: null, visibility: "workspace" }] };
       case "multica.squads.list": return { squads: [] };
       case "multica.members.list": return { members: [] };
       default: throw new Error(`unexpected query ${name}`);
     }
   });
-  const command = vi.fn(async (name: string, input: { kind?: string; workspaceId?: string } = {}) => {
+  const command = vi.fn(async (name: string, input: { kind?: string; workspaceId?: string; assigneeId?: string; noStart?: boolean } = {}) => {
     const requestId = `req-${++sequence}`;
     let result: unknown;
     if (name === "multica.execute" && input.kind === "issue.comment.add") {
       issue = { ...issue, updatedAt: "2026-12-17T01:00:00+08:00" };
       result = { operation: "issue.comment.add", message: "Comment sent", issue };
+    } else if (name === "multica.execute" && input.kind === "issue.assign") {
+      issue = { ...issue, assigneeId: input.assigneeId ?? null, assigneeType: input.assigneeId === undefined ? null : "agent" };
+      result = { operation: "issue.assign", message: "Assigned", issue };
     } else if (name === "multica.settings.set") {
       settings = { ...settings, ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }) };
       result = settings;
@@ -207,4 +210,23 @@ it("switching workspace persists the setting and reloads the scoped list", async
   fireEvent.click(projectSelect!);
   expect(screen.getByRole("option", { name: "Project B" })).toBeTruthy();
   expect(screen.queryByRole("option", { name: "Project A" })).toBeNull();
+});
+
+it("the assign start switch controls whether noStart is sent", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  await waitFor(() => expect(fake.counts["multica.agents.list"] ?? 0).toBe(1), { timeout: 2000 });
+  const startSwitch = screen.getByRole("checkbox", { name: "指派后启动 Agent" });
+  expect((startSwitch as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(startSwitch);
+  const assigneeSelect = screen.getAllByRole("combobox").find(button => button.textContent?.includes("未指派"));
+  expect(assigneeSelect).toBeTruthy();
+  fireEvent.click(assigneeSelect!);
+  fireEvent.click(screen.getByRole("option", { name: /Agent One/ }));
+  await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", expect.objectContaining({
+    kind: "issue.assign", issueId: "issue-1", assigneeId: "a1", noStart: false,
+  })));
 });

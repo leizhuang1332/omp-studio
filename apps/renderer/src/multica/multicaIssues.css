@@ -12,6 +12,7 @@
   color: var(--text-2);
   font-size: var(--fs-12);
   line-height: 1.45;
+  container-type: inline-size;
 }
 
 /* ---------- Header ---------- */
@@ -137,6 +138,22 @@
 }
 
 .mi-check input { accent-color: var(--accent); }
+
+.mi-assign-option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.mi-assign-option input { flex: none; margin: 0; accent-color: var(--accent); }
+.mi-assign-option:has(input:checked) { color: var(--text-2); }
 
 .mi-hint {
   margin: var(--sp-4) var(--sp-12);
@@ -297,22 +314,37 @@
   letter-spacing: -0.01em;
 }
 
+/* Fixed 2×2 property grid: every cell is label-over-control and starts at the
+   same top edge, so a taller assignee cell never shifts its row neighbours. */
 .mi-props {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: var(--sp-8) var(--sp-12);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--sp-10) var(--sp-12);
   padding: 0 0 var(--sp-12);
   border-bottom: 1px solid var(--border-subtle, var(--border));
 }
 
-.mi-props label,
-.mi-prop-static {
+.mi-props > label,
+.mi-props > .mi-field,
+.mi-props > .mi-prop-static {
   display: grid;
+  align-content: start;
   gap: var(--sp-4);
   min-width: 0;
   color: var(--text-3);
   font-size: var(--fs-11);
 }
+
+.mi-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.mi-field-label { flex: none; line-height: 18px; }
 
 .mi-props .app-select { width: 100%; min-width: 0; }
 .mi-prop-static strong { color: var(--text); font-weight: var(--fw-medium); }
@@ -487,11 +519,19 @@
 .mi-state-icon { color: var(--text-3); }
 .mi-state strong { color: var(--text); font-size: var(--fs-14); font-weight: var(--fw-semibold); }
 
-@media (max-width: 720px) {
-  .mi-body { grid-template-columns: minmax(0, 1fr); }
+/* Narrow dock panel: stack list over detail instead of squeezing both columns. */
+@container (max-width: 560px) {
+  .mi-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 38%) minmax(0, 1fr);
+  }
   .mi-list {
-    max-height: 40%;
+    max-height: none;
     border-right: 0;
     border-bottom: 1px solid var(--border-subtle, var(--border));
   }
+}
+
+@container (max-width: 380px) {
+  .mi-props { grid-template-columns: minmax(0, 1fr); }
 }

@@ -34,6 +34,7 @@ import "./multicaIssues.css";
 
 const STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
+const ASSIGN_START_KEY = "omp.multica.assignStart";
 
 type StatusState = "loading" | "ready" | "error";
 
@@ -74,6 +75,9 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const [draftDescription, setDraftDescription] = useState("");
   const [draftPriority, setDraftPriority] = useState("none");
   const [draftAllowDuplicate, setDraftAllowDuplicate] = useState(false);
+  const [startOnAssign, setStartOnAssign] = useState(() => {
+    try { return localStorage.getItem(ASSIGN_START_KEY) === "1"; } catch { return false; }
+  });
   const generation = useRef(0);
   const detailGeneration = useRef(0);
   const loadOnce = useRef(false);
@@ -559,18 +563,31 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                 {[...new Set([...STATUSES, issue.status])].map(value => <option key={value} value={value}>{statusLabel(value, zh)}</option>)}
               </AppSelect>
             </label>
-            <label>{copy("指派", "Assignee")}
+            <div className="mi-field">
+              <div className="mi-field-head">
+                <span className="mi-field-label">{copy("指派", "Assignee")}</span>
+                <label className="mi-check mi-assign-option"
+                  data-tip={copy("开启后，指派给 Agent 会立即触发 Multica 直接运行；关闭时只改指派，不启动执行。", "On: assigning to an agent starts a direct Multica run immediately. Off: only changes the assignee.")}>
+                  <input type="checkbox" checked={startOnAssign} disabled={preview || busy}
+                    onChange={event => {
+                      const next = event.target.checked;
+                      setStartOnAssign(next);
+                      try { localStorage.setItem(ASSIGN_START_KEY, next ? "1" : "0"); } catch { /* storage unavailable */ }
+                    }} />
+                  {copy("指派后启动 Agent", "Start agent on assign")}
+                </label>
+              </div>
               <AppSelect value={issue.assigneeId ?? ""} disabled={preview || busy} onChange={event => {
                 const value = event.target.value;
                 void execute(value === "" ? { kind: "issue.assign", issueId: issue.id, unassign: true, noStart: true }
-                  : { kind: "issue.assign", issueId: issue.id, assigneeId: value, noStart: true });
+                  : { kind: "issue.assign", issueId: issue.id, assigneeId: value, noStart: !startOnAssign });
               }}>
                 <option value="">{copy("未指派", "Unassigned")}</option>
                 {assigneeOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
                 {issue.assigneeId !== null && !assigneeOptions.some(option => option.id === issue.assigneeId)
                   ? <option value={issue.assigneeId}>{assigneeName(issue.assigneeId)}</option> : null}
               </AppSelect>
-            </label>
+            </div>
             <span className="mi-prop-static"><span>{copy("优先级", "Priority")}</span><strong>{priorityLabel(issue.priority, zh)}</strong></span>
             <span className="mi-prop-static"><span>{copy("更新于", "Updated")}</span><strong>{issue.updatedAt.replace("T", " ").slice(0, 16)}</strong></span>
           </div>

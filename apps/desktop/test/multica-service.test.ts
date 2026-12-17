@@ -96,3 +96,19 @@ test("assigning without an assignee is rejected before any process runs", async 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("assign starts an agent run only when noStart is explicitly false", async () => {
+  const { root, runner, service } = await setup();
+  try {
+    await service.execute({ kind: "issue.assign", issueId: "issue-1", assigneeId: "agent-1", noStart: false }, "req-5" as never);
+    await service.execute({ kind: "issue.assign", issueId: "issue-1", assigneeId: "agent-1" }, "req-6" as never);
+    const assigns = runner.calls.filter(call => call.args.includes("assign"));
+    assert.equal(assigns.length, 2);
+    assert.equal(assigns[0]!.args.includes("--no-start"), false);
+    assert.ok(assigns[0]!.args.includes("--to-id"));
+    assert.ok(assigns[1]!.args.includes("--no-start"));
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
