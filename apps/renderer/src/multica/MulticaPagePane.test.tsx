@@ -5,7 +5,9 @@ import type { ManagedBrowserApi, ManagedBrowserCommand, ManagedBrowserEvent, Man
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
+import { activityHub } from "../notifications/activityStore";
 import { MulticaPagePane } from "./MulticaPagePane";
+import { requestMulticaIssue } from "./multicaNavigation";
 
 const EMPTY: ManagedBrowserState = {
   sessionId: "multica", pages: [], activePageId: null, spaces: [{ id: "shared", name: "Shared" }], control: "human",
@@ -27,6 +29,9 @@ function fakeBrowser() {
       if (command.action === "space-ensure") state = { ...state, spaces: [...state.spaces.filter(space => space.id !== command.spaceId), { id: command.spaceId, name: command.name }] };
       if (command.action === "create") {
         state = { ...state, pages: [{ id: "multica-page", sessionId: command.sessionId, spaceId: command.spaceId ?? "shared", title: command.url, url: command.url, status: "released", canGoBack: false, canGoForward: false, zoom: 1, devtools: false }], activePageId: "multica-page" };
+      }
+      if (command.action === "navigate") {
+        state = { ...state, pages: state.pages.map(page => page.id === command.pageId ? { ...page, url: command.url, title: command.url } : page) };
       }
       emit();
       return state;
@@ -70,4 +75,22 @@ it("explains a missing configuration instead of inventing an address", async () 
   render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled><MulticaPagePane client={client(null)} visible /></PreviewModeProvider></I18nProvider>);
   expect(await screen.findByText("未配置 Multica 地址")).toBeTruthy();
   expect(fake.commands).toHaveLength(0);
+});
+
+it("opens a requested issue inside the workbench page and switches to the Multica route", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = fakeBrowser();
+  vi.stubGlobal("ompStudioChrome", { managedBrowser: fake.api });
+  const routes: unknown[] = [];
+  const unregister = activityHub.registerNavigator({ navigate: target => routes.push(target) });
+  try {
+    requestMulticaIssue("https://multica.example/ws/issues/issue-1");
+    render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled><MulticaPagePane client={client("https://multica.example")} visible /></PreviewModeProvider></I18nProvider>);
+    await waitFor(() => expect(fake.commands.some(command => command.action === "create" && command.url === "https://multica.example/ws/issues/issue-1")).toBe(true));
+    expect(routes).toContainEqual({ route: "multica" });
+    requestMulticaIssue("https://multica.example/ws/issues/issue-2");
+    await waitFor(() => expect(fake.commands.some(command => command.action === "navigate" && command.url === "https://multica.example/ws/issues/issue-2")).toBe(true));
+  } finally {
+    unregister();
+  }
 });

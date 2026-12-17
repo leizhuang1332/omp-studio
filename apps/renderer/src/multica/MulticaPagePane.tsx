@@ -6,6 +6,7 @@ import { hostErrorMessage } from "../hostError";
 import { Icon } from "../icons";
 import { MulticaPagePreview } from "../preview/MulticaPagePreview";
 import { usePreviewMode } from "../preview/PreviewContext";
+import { MULTICA_OPEN_EVENT, consumePendingMulticaUrl } from "./multicaNavigation";
 import "./multica.css";
 
 /** Fixed identities: the panel always owns the same browser session and space. */
@@ -28,7 +29,18 @@ function MulticaBrowserPage({ client, visible }: { client: StudioClient; visible
   const { session, snap } = useChatBrowser(MULTICA_BROWSER_SESSION);
   const [appUrl, setAppUrl] = useState<AppUrlReadModel | undefined>(undefined);
   const [spaceReady, setSpaceReady] = useState(false);
+  const [targetUrl, setTargetUrl] = useState<string | null>(() => consumePendingMulticaUrl());
   const attempted = useRef<string | null>(null);
+
+  useEffect(() => {
+    const openIssue = (event: Event) => {
+      consumePendingMulticaUrl();
+      const url = (event as CustomEvent<{ url?: unknown }>).detail?.url;
+      if (typeof url === "string" && url !== "") setTargetUrl(url);
+    };
+    window.addEventListener(MULTICA_OPEN_EVENT, openIssue);
+    return () => window.removeEventListener(MULTICA_OPEN_EVENT, openIssue);
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -60,11 +72,26 @@ function MulticaBrowserPage({ client, visible }: { client: StudioClient; visible
 
   // One automatic open per resolved URL; a page the user closed stays closed.
   useEffect(() => {
-    if (!session || !url || !spaceReady || page || !snap.state) return;
+    if (!session || !url || !spaceReady || page || !snap.state || targetUrl !== null) return;
     if (attempted.current === url) return;
     attempted.current = url;
     void open();
-  }, [session, url, spaceReady, page, snap.state, snap.busy, open]);
+  }, [session, url, spaceReady, page, snap.state, snap.busy, open, targetUrl]);
+
+  // A request from the issue workbench lands on that issue in the same page.
+  useEffect(() => {
+    if (!session || !url || !spaceReady || targetUrl === null || snap.busy.length > 0) return;
+    if (!page && !snap.state) return;
+    const target = targetUrl;
+    if (page?.url === target) {
+      setTargetUrl(null);
+      return;
+    }
+    setTargetUrl(null);
+    attempted.current = url;
+    if (page) void session.execute({ action: "navigate", pageId: page.id, url: target });
+    else void session.create(target, { spaceId: MULTICA_SPACE_ID, app: "embedded" });
+  }, [session, url, spaceReady, targetUrl, page, snap.state, snap.busy.length]);
 
   // Keep the Multica page as the active tab of its session.
   useEffect(() => {

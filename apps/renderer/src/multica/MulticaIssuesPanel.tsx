@@ -40,6 +40,7 @@ import {
   previewMulticaSubscribers,
   previewMulticaWorkspaces,
 } from "../preview/multicaPreview";
+import { requestMulticaIssue } from "./multicaNavigation";
 import "./multicaIssues.css";
 
 const STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
@@ -627,6 +628,11 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const subscriberOptions = assigneeOptions.filter(option => !subscriberIds.has(option.id));
   const currentProject = projects.find(project => project.id === issue?.projectId);
   const appUrl = statusModel?.appUrl ?? undefined;
+  const issueWorkspaceSlug = workspaces.find(workspace => workspace.id === (issue?.workspaceId ?? workspaceId))?.slug
+    ?? workspaces.find(workspace => workspace.id === workspaceId)?.slug;
+  const issueUrl = appUrl !== undefined && issue !== undefined && issueWorkspaceSlug !== undefined && issueWorkspaceSlug !== ""
+    ? `${appUrl.replace(/\/$/u, "")}/${encodeURIComponent(issueWorkspaceSlug)}/issues/${encodeURIComponent(issue.id)}`
+    : undefined;
 
   return <div className="multica-issues">
     <header className="mi-head">
@@ -712,7 +718,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
             <StatusChip value={issue.status} zh={zh} />
             {detailLoading ? <span className="mi-hint">{copy("正在更新…", "Updating…")}</span> : null}
             <span className="mi-spacer" />
-            {appUrl !== undefined && !preview ? <button type="button" className="btn small outline" onClick={() => openExternalUrl(`${appUrl.replace(/\/$/u, "")}/issues/${encodeURIComponent(issue.identifier)}`)}><Icon name="external" extra="sm" />{copy("在 Multica 打开", "Open in Multica")}</button> : null}
+            {issueUrl !== undefined && !preview ? <button type="button" className="btn small outline" onClick={() => requestMulticaIssue(issueUrl)}><Icon name="external" extra="sm" />{copy("在 Multica 打开", "Open in Multica")}</button> : null}
             <button type="button" className="mi-icon" aria-label={copy("刷新详情", "Refresh detail")} data-tip={copy("刷新详情", "Refresh detail")} onClick={() => void openIssue(issue.id, { refresh: true })}><Icon name="refresh" extra="sm" /></button>
           </div>
           <h2 className="mi-detail-title">{issue.title}</h2>
