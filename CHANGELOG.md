@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 启动时可查看本地运行环境的安装、校验和恢复进度。等待超过 10 秒可展开步骤记录，进入工作台后可在标题栏继续查看。
+  Follow local runtime setup, verification and recovery during startup. Expand the step history after 10 seconds or follow unfinished work in the title bar.
+
+### Changed
+
+- 输入框不再标注模型选择来源。普通档位只显示模型名，其他档位在名称左侧显示图标，悬停可查看档位。
+  The composer no longer labels how the model was selected. Normal speed shows just the model name. Other speeds show an icon to its left, with the speed available on hover.
+- 归档等操作提示改在工作区顶部居中显示，不再遮挡底部输入框。
+  Toasts such as archive confirmations now appear at the top center of the workspace, clear of the composer.
+
+### Fixed
+
+- 登录 GitHub Copilot 等供应商时，模型设置会在倒计时旁显示设备码。点击「复制并打开登录页」即可继续，离开登录页会取消等待。
+  Model Settings shows the device code beside the countdown for GitHub Copilot and other providers. Choose “Copy and open sign-in page” to continue. Leaving the sign-in panel cancels the request.
+
 ## [0.2.18] - 2026-12-14
 
 ### Added

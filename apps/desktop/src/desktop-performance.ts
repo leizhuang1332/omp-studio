@@ -1,3 +1,4 @@
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { createCounterRegistry, createDiagnosticsSampler, createMemorySampleGate, formatMemorySampleLine, type MemorySample, type MemorySampleGateDecision } from "@omp-studio/studio-protocol";
 import type { StudioRuntimeSessionController } from "@omp-studio/studio-host";
 import { performanceSampleNumericFields, type HostLog } from "./host-log.js";
@@ -10,7 +11,6 @@ const readDiagnostics = new Set<() => Readonly<Record<string, number>>>();
 export function registerHostReadDiagnostics(read: () => Readonly<Record<string, number>>): () => void {
   readDiagnostics.add(read); return () => { readDiagnostics.delete(read); };
 }
-let sink: HostLog | undefined;
 let nextInstance = 0;
 export function registerPerformanceController(controller: StudioRuntimeSessionController): () => void {
   controllers.add(controller);
@@ -27,11 +27,22 @@ export function collectHostPerformanceCounters(): Readonly<Record<string, number
   }
   return result;
 }
-export function logRendererPerformance(sample: MemorySample, decision: MemorySampleGateDecision, instance: number): void {
-  sink?.write("info", "performance.sample", formatMemorySampleLine(sample, { prefix: { instance, seq: decision.seq, reason: decision.reason ?? "first" } }), performanceSampleNumericFields(sample));
+export function logRendererPerformance(sample: MemorySample, decision: MemorySampleGateDecision, instance: number, log: HostLog): void {
+  log.write("info", "performance.sample", formatMemorySampleLine(sample, { prefix: { instance, seq: decision.seq, reason: decision.reason ?? "first" } }), performanceSampleNumericFields(sample));
 }
+export function sampleEventLoop(log: HostLog, role: "main" | "host"): () => void {
+  const delay = monitorEventLoopDelay({ resolution: 10 });
+  delay.enable();
+  const report = setInterval(() => {
+    const ms = (nanos: number) => (nanos / 1e6).toFixed(2);
+    log.write("info", "performance.loop", `role=${role} p95Ms=${ms(delay.percentile(95))} maxMs=${ms(delay.max)}`);
+    delay.reset();
+  }, 60_000).unref();
+  return () => { clearInterval(report); delay.disable(); };
+}
+
 export function startHostPerformance(log: HostLog): () => void {
-  sink = log;
+  const stopLoop = sampleEventLoop(log, "host");
   const instance = ++nextInstance;
   const registry = createCounterRegistry();
   const unregister = registry.register("host", collectHostPerformanceCounters);
@@ -44,5 +55,5 @@ export function startHostPerformance(log: HostLog): () => void {
     onScheduled: (handle) => (handle as { unref?: () => void }).unref?.(),
   });
   sampler.start(); void sampler.tick();
-  return () => { sampler.dispose(); unregister(); if (sink === log) sink = undefined; };
+  return () => { stopLoop(); sampler.dispose(); unregister(); };
 }

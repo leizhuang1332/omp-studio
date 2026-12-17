@@ -1,15 +1,18 @@
-import { Fragment, useLayoutEffect, useRef } from "react";
-import type { ComposerMentionCategory, SessionKind } from "@omp-studio/studio-protocol";
+import { Fragment } from "react";
+import { CompletionList } from "./CompletionList";
+import type { SessionKind } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
 import { useRuntime195 } from "../client/Runtime195Context";
-import { isDeprecatedMentionQuery, composerMentionScopes, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates } from "./mentionScopes";
-import type { MentionCandidate } from "./types";
+import { LuxRise } from "../lux/LuxRise";
+import { isDeprecatedMentionQuery, composerMentionScopes, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates, scopedMentionQuery } from "./mentionScopes";
+import type { MentionCandidate, MentionScope } from "./types";
 import "./mentionMenu.css";
 
-const ICONS: Record<ComposerMentionCategory | "skills", IconName> = {
+const ICONS: Record<MentionScope, IconName> = {
   files: "file",
   models: "bot",
+  agents: "network",
   chat: "message",
   vcs: "branch",
   int: "plug",
@@ -36,35 +39,28 @@ export function localizeMentionStatus(status: string, zh: boolean): string {
   }
 }
 
-export function MentionMenu({ trigger, query, items, sessionKind = "agent", activeIndex, emptyHint, onSelect, onHover, onScope, onConvert, addedSkills, onRemoveSkill }: {
+export function MentionMenu({ trigger, query, items, sessionKind = "agent", activeIndex, keyboardActive, emptyHint, onSelect, onHover, onScope, onConvert, addedSkills, onRemoveSkill }: {
   trigger: "@" | "/" | "^";
   sessionKind?: SessionKind;
   query: string;
   items: readonly MentionCandidate[];
   activeIndex: number;
+  keyboardActive: boolean;
   emptyHint?: string;
   onSelect: (item: MentionCandidate) => void;
   addedSkills?: ReadonlySet<string>;
   onRemoveSkill?: (item: MentionCandidate) => void;
-  onHover: (index: number) => void;
-  onScope?: (scope: ComposerMentionCategory | undefined) => void;
+  onHover: (item: MentionCandidate) => void;
+  onScope?: (scope: MentionScope | undefined) => void;
   /** Rewrites a deprecated `@mcp:` query to `@int:` in place. */
   onConvert?: () => void;
 }) {
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const resultsRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const list = resultsRef.current;
-    const active = list?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!list || !active) return;
-    const bounds = list.getBoundingClientRect(), item = active.getBoundingClientRect();
-    if (item.top < bounds.top) list.scrollTop -= bounds.top - item.top;
-    else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
-  }, [activeIndex, items, query]);
-  const labels: Record<ComposerMentionCategory | "skills", string> = {
+  const labels: Record<MentionScope, string> = {
     files: zh ? "文件" : "Files",
     models: zh ? "模型" : "Models",
+    agents: zh ? "子代理" : "Subagents",
     chat: zh ? "会话" : "Chat",
     vcs: "Git",
     int: t("r195.mention.int"),
@@ -77,14 +73,19 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
   const picker = trigger === "/";
   const rawScope = picker ? "skills" : trigger === "^" ? "models" : mentionScope(query);
   const scope = rawScope === "int" && !modern ? "mcp" : rawScope;
-  const search = picker ? "/skill:" + query : mentionSearch(query);
+  const search = picker ? query : mentionSearch(query);
+  const selectedScope = scope ?? (sessionKind === "chat" ? "files" : undefined);
+  const prefixFor = (category?: MentionScope) => category && !(sessionKind === "chat" && category === "files")
+    ? "@" + scopedMentionQuery(category, "") : "@";
+  const scopes = composerMentionScopes(sessionKind);
+  const tabs = sessionKind === "chat" ? scopes : [undefined, ...scopes];
   const ordered = picker ? items : orderMentionCandidates(items);
   const active = ordered[activeIndex];
   const added = active?.kind === "skill" && addedSkills?.has(active.name ?? active.label);
   function skillRow(item: MentionCandidate, index: number) {
     const name = item.name ?? item.label;
     const selected = addedSkills?.has(name);
-    return <div className={"cm-skill-row" + (index === activeIndex ? " active" : "")} key={item.id} onMouseEnter={() => onHover(index)}>
+    return <div className={"cm-skill-row" + (index === activeIndex ? " active" : "")} key={item.id} onMouseMove={() => { if (index !== activeIndex) onHover(item); }}>
       <button type="button" role="option" aria-selected={index === activeIndex} className="cm-mention-item category-skills"
         onMouseDown={event => { event.preventDefault(); onSelect(item); }}>
         <Icon name="sparkles" extra="sm" />
@@ -98,7 +99,7 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
       </button>}
     </div>;
   }
-  const grouped: Array<{ category: ComposerMentionCategory | "skills"; entries: Array<{ item: MentionCandidate; index: number }> }> = [];
+  const grouped: Array<{ category: MentionScope; entries: Array<{ item: MentionCandidate; index: number }> }> = [];
   for (let index = 0; index < ordered.length; index += 1) {
     const item = ordered[index]!;
     const category = mentionCategory(item);
@@ -107,23 +108,36 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
     else grouped.push({ category, entries: [{ item, index }] });
   }
   return <div className={"cm-mention cm-mention-palette" + (picker ? " cm-skill-picker" : "")}>
+    <LuxRise tone={selectedScope ?? "all"} />
     {trigger === "@" ? <div className="cm-mention-scopes" role="tablist" aria-label={zh ? "引用分类" : "Mention categories"}>
-      {composerMentionScopes(sessionKind).map(item => !modern && item === "int" ? "mcp" as const : item).map(category => <button type="button" key={category} role="tab" aria-selected={(scope ?? "files") === category}
-        className={"cm-mention-scope category-" + category} onMouseDown={event => { event.preventDefault(); onScope?.(scope === category ? undefined : category); }}>
-        <Icon name={ICONS[category]} extra="xs" /><span>{labels[category]}</span>
-      </button>)}
+      {tabs.map(item => {
+        const category = !modern && item === "int" ? "mcp" : item;
+        const label = category ? labels[category] : zh ? "全部" : "All";
+        return <button type="button" key={category ?? "all"} role="tab" aria-selected={selectedScope === category}
+          data-tip={`${label}  ${prefixFor(category)}`} className="cm-mention-scope"
+          onMouseDown={event => { event.preventDefault(); onScope?.(category); }}>
+          {category ? <Icon name={ICONS[category]} /> : <span className="cm-mention-all" aria-hidden="true">ALL</span>}
+          <span className="sr-only">{label}</span>
+        </button>;
+      })}
     </div> : null}
     {trigger === "@" && sessionKind !== "chat" && modern && isDeprecatedMentionQuery(query) ? <div className="cm-mention-renamed" role="status">
       <Icon name="info" extra="xs" /><span>{t("r195.mention.renamed")}</span>
       <button type="button" className="btn tiny outline" onMouseDown={event => { event.preventDefault(); onConvert?.(); }}>{t("r195.mention.convert")}</button>
     </div> : null}
-    <div className="cm-mention-head"><span>{scope ? labels[scope] : zh ? "引用" : "Mention"}</span><span className="muted tiny">{search || (sessionKind === "chat" ? t("chatComposer.mentionSearch") : zh ? "搜索文件、会话和资源" : "Search files, chats and resources")}</span></div>
-    <div ref={resultsRef} className="cm-mention-results" role="listbox" aria-label={picker ? labels.skills : zh ? "引用搜索结果" : "Mention search results"}>
+    <div className="cm-mention-head">
+      <span>{trigger === "@" ? prefixFor(scope) : picker ? "/skill:" : "^"}</span>
+      <span className="muted tiny">{search || (scope === "int" ? (zh ? "浏览器、电脑操作和 MCP 资源" : "Browser, computer use and MCP resources")
+        : scope === "vcs" ? (zh ? "分支、提交、标签、差异、PR 和议题" : "Branches, commits, tags, diffs, PRs and issues")
+        : scope ? labels[scope] : sessionKind === "chat" ? t("chatComposer.mentionSearch") : zh ? "搜索所有引用" : "Search all references")}</span>
+    </div>
+    <CompletionList label={picker ? labels.skills : zh ? "引用搜索结果" : "Mention search results"}
+      search={trigger + query} keyboardIndex={keyboardActive ? activeIndex : undefined}>
       {ordered.length === 0 ? <div className="cm-mention-empty muted small">{emptyHint ?? (picker ? t("composer.skillEmpty") : zh ? "没有匹配项，继续输入或切换分类" : "No matches. Keep typing or switch categories.")}</div>
         : grouped.map(({ category, entries }) => <Fragment key={category}>
           {grouped.length > 1 ? <div className={"cm-mention-group category-" + category}><Icon name={ICONS[category]} extra="xs" />{labels[category]}<span>{entries.length}</span></div> : null}
           {entries.map(({ item, index }) => item.kind === "skill" ? skillRow(item, index) : <button key={item.id} type="button" role="option" aria-selected={index === activeIndex}
-            className={"cm-mention-item category-" + category + (index === activeIndex ? " active" : "")} onMouseEnter={() => onHover(index)}
+            className={"cm-mention-item category-" + category + (index === activeIndex ? " active" : "")} onMouseMove={() => { if (index !== activeIndex) onHover(item); }}
             onMouseDown={event => { event.preventDefault(); onSelect(item); }}>
             <Icon name={ICONS[category]} extra="sm" /><span className="cm-mention-label">{item.label}</span>
             {item.namespaceShortcut ? <kbd>Tab</kbd> : null}
@@ -131,7 +145,7 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
             {item.detail ? <span className="cm-mention-detail">{item.detail}</span> : null}
           </button>)}
         </Fragment>)}
-    </div>
+    </CompletionList>
     <div className="cm-mention-help muted tiny">{picker || added ? t("composer.skillKeys") : search ? (zh ? "↑↓ 选择 · Tab 插入 · Esc 关闭" : "↑↓ select · Tab insert · Esc close") : (zh ? "Tab / Shift+Tab 切换分类 · Backspace 返回" : "Tab / Shift+Tab switch categories · Backspace back")}{added && t("composer.skillRemoveKey")}</div>
   </div>;
 }

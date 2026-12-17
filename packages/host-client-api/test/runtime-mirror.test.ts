@@ -281,6 +281,14 @@ test("same-version Runtime recovery replays after a connection fence without low
     publishVersion(5);
     publishVersion(4);
     assert.equal(countSnapshots(), 4, "normal publications remain monotonic and deduped");
+    const row = { sessionId: snapshot.sessionId, workspaceId: "ws" as WorkspaceId,
+      phase: "waiting" as const, waitKind: "approval" as const, pendingMessages: 0, lastActivityAt: "same" };
+    const before = events.filter(event => event.kind === "residents.changed").length;
+    for (const id of ["approval1", "approval1", "approval2"]) {
+      wake({ generatedAt: "same", residents: [{ ...row, attention: { wait: { id, kind: "approval" } } }] });
+    }
+    assert.equal(events.filter(event => event.kind === "residents.changed").length - before, 2,
+      "a second approval is delivered even in the same millisecond");
   } finally { await facade.close(); }
 });
 
@@ -524,4 +532,73 @@ test("in-process and Web facade reject private media grants before dispatch", as
     await assert.rejects(facade.command({ commandName: "media.start", requestId: "media-private" as CommandRequestId, idempotencyKey: "media-private" as IdempotencyKey, input: { sessionId: "session-1", request: { type: "image", prompt: "mock" }, inputTransfers: [] } as never }), { code: "INVALID_ARGUMENT" });
     assert.deepEqual(calls, []);
   } finally { await facade.close(); }
+});
+
+test("residents.changed suppresses lastActivityAt-only churn and detects semantic outcome/error/kind changes", async () => {
+  let publishResidents: ((residents: ResidentsReadModel) => void) | undefined;
+  const baseRow = {
+    sessionId: "session-1" as SessionId,
+    workspaceId: "workspace-a" as WorkspaceId,
+    phase: "idle" as const,
+    pendingMessages: 0,
+    lastActivityAt: "2026-12-16T00:00:00.000Z",
+  };
+  const facade = new StudioHostClientFacade({
+    authority: { authorityId: "authority-1" as PublicAuthorityIdentity["authorityId"], authorityEpoch: 1 as PublicAuthorityIdentity["authorityEpoch"] },
+    platform: "win32",
+    arch: "x64",
+    backend: {} as HostBackend,
+    capabilityManifest: () => undefined,
+    commandManifest: () => undefined,
+    runtime: {
+      hello: () => ({ runtimeId: "runtime-1", runtimeEpoch: 1, classification: "managed" }),
+      snapshot: () => snapshot,
+    },
+    residents: {
+      list: () => ({ residents: [baseRow], generatedAt: "2026-12-16T00:00:00.000Z" }),
+      onChanged(listener) {
+        publishResidents = listener;
+        return () => { publishResidents = undefined; };
+      },
+    },
+    catalog: { list: () => [] },
+    diagnostics: createDefaultHostDiagnosticsFactory(),
+    install: async (): Promise<RuntimeInstallState> => ({ status: "installed", signature: "unknown" }),
+  });
+  const residentEvents: ResidentsReadModel[] = [];
+  const unsubscribe = facade.subscribe({ scope: "all" }, (event) => {
+    if (event.kind === "residents.changed") residentEvents.push(event.residents);
+  });
+  try {
+    await facade.bootstrap();
+    publishResidents?.({
+      residents: [{ ...baseRow, lastActivityAt: "2026-12-16T00:00:05.000Z" }],
+      generatedAt: "2026-12-16T00:00:05.000Z",
+    });
+    assert.equal(residentEvents.length, 0, "timestamp-only update must not emit residents.changed");
+
+    publishResidents?.({
+      residents: [{ ...baseRow, lastTurnOutcome: "completed", lastActivityAt: "2026-12-16T00:00:06.000Z" }],
+      generatedAt: "2026-12-16T00:00:06.000Z",
+    });
+    assert.equal(residentEvents.length, 1);
+    assert.equal(residentEvents[0]?.residents[0]?.lastTurnOutcome, "completed");
+
+    publishResidents?.({
+      residents: [{ ...baseRow, lastTurnOutcome: "completed", lastTurnError: true, lastActivityAt: "2026-12-16T00:00:07.000Z" }],
+      generatedAt: "2026-12-16T00:00:07.000Z",
+    });
+    assert.equal(residentEvents.length, 2);
+    assert.equal(residentEvents[1]?.residents[0]?.lastTurnError, true);
+
+    publishResidents?.({
+      residents: [{ ...baseRow, lastTurnOutcome: "completed", lastTurnError: true, sessionKind: "chat", lastActivityAt: "2026-12-16T00:00:08.000Z" }],
+      generatedAt: "2026-12-16T00:00:08.000Z",
+    });
+    assert.equal(residentEvents.length, 3);
+    assert.equal(residentEvents[2]?.residents[0]?.sessionKind, "chat");
+  } finally {
+    unsubscribe();
+    await facade.close();
+  }
 });

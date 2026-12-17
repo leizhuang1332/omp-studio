@@ -12,6 +12,7 @@
  * Runtime 把选择记到下一轮用户对话，当前请求和自动重试仍用原模型。
  */
 
+import { useComposerPopover } from "./composer/useComposerPopover";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
 import { beginConnectionDisplay, connectionDisplaySource, getConnectionCached } from "./conversationWorkspace/projectReads";
@@ -34,46 +35,16 @@ import { useI18n } from "./i18n";
 import { hostErrorMessage } from "./hostError";
 import { MODEL_THINKING } from "./models/config/modelOptions";
 import { usePreviewMode } from "./preview/PreviewContext";
-import { ModelPickCaps, ModelPickCopy, ModelThinkingBadge, ProviderGlyph, ROLE_ICONS, ROLE_TINTS, groupModelsByProvider, type ModelPickerCandidate } from "./models/modelPresentation";
+import { ModelPickCaps, ModelPickCopy, ModelThinkingBadge, ProviderGlyph, ROLE_ICONS, ROLE_TINTS, groupModelsByProvider } from "./models/modelPresentation";
 import { providerIconStore } from "./models/providerIcon/providerIconStore";
 import { ThinkingSliderPopover, ThinkingTrack } from "./composer/ThinkingSlider";
 import { AdvancedSampling } from "./composer/AdvancedSampling";
-import { resolveModelSelector } from "./models/modelSelector";
+import { configuredPickerCatalog, pickableModels, resolveModelSelector, type DraftPickerCatalog, type PickerCatalog } from "./models/modelSelector";
 
 type MenuKind = "none" | "model" | "thinking";
 
 const DRAFT_CATALOG = "models.picker.configured";
 const DRAFT_CATALOG_TTL = 5 * 60_000;
-
-/** Share only configured selectors and their role display metadata, never credentials or a verified roster. */
-function configuredPickerCatalog(data: ModelConfigReadModel) {
-  const unverified = data.availability?.status === "unverified";
-  const roleTargets = new Set(data.roles.map(role => role.primary));
-  const runnerKinds = new Map(data.availableModels.flatMap(model => model.kind && model.kind !== "chat" ? [[model.selector, model.kind] as const] : []));
-  const providers = data.providers.flatMap(({ id: provider, name, local, enabled, models }) => {
-    // Keep names and kinds for configured roles, but don't offer registry-only rows as a model list.
-    const configured = models.flatMap(model => {
-      const listed = unverified || model.source === "custom";
-      if (!listed && !roleTargets.has(model.selector)) return [];
-      const kind = runnerKinds.get(model.selector) ?? model.kind;
-      return [{ provider, id: model.id, selector: model.selector, name: model.name, listed,
-        ...(kind && { kind }), image: false, tools: false, reasoning: false }];
-    });
-    return configured.length ? [{ id: provider, name, local, enabled, models: configured }] : [];
-  });
-  const roles: readonly ModelRoleRecord[] = data.roles.map(({ issue: _runtimeIssue, ...role }) => role);
-  return { configuredOnly: true, providers, roles, availableModels: [], availability: { status: "unverified", source: "none" } } as const;
-}
-type DraftPickerCatalog = ReturnType<typeof configuredPickerCatalog>;
-type PickerCatalog = ModelConfigReadModel | DraftPickerCatalog;
-
-/** Configured models can be selected on an unbound draft, pending Runtime verification. */
-function pickableModels(data: PickerCatalog | null, allowConfigured: boolean): readonly ModelPickerCandidate[] {
-  if (!data) return [];
-  if (!allowConfigured || data.availability?.status !== "unverified") return data.availableModels;
-  return data.providers.filter(provider => provider.enabled).flatMap(provider =>
-    provider.models.map(model => ({ ...model, provider: provider.id })));
-}
 
 interface ComposerPick {
   readonly roleId: string | null;
@@ -199,7 +170,7 @@ export function ComposerModelMenu({
   const [flyoutSide, setFlyoutSide] = useState<FlyoutSide>("right");
   if (flyout === "sampling" && !sampling) setFlyout(null);
   const flyoutTimer = useRef<number | undefined>(undefined);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuRef = useComposerPopover(true, { align: placement === "down" ? "left" : "right", placement });
 
   useEffect(() => () => window.clearTimeout(flyoutTimer.current), []);
 
@@ -295,7 +266,7 @@ export function ComposerModelMenu({
     <>
       <div className="approval-menu-backdrop" onClick={onClose} />
       <div
-        className={`cmp-menu${placement === "down" ? " cmp-menu-down" : ""}`}
+        className="cmp-menu"
         role="menu"
         aria-label={t("composer.selectModel")}
         ref={menuRef}
@@ -606,7 +577,6 @@ export function ComposerModelPicker({
     onPlanModel(planRole ? { model: { selector: planRole.primary, roleId: "plan" }, ...(thinking && { thinking }) } : undefined);
   }, [onPlanModel, planRole?.primary, planRole?.thinking]);
   const automaticPlan = planSelected && !draftPreset?.model && planRole;
-  const source = draftPreset?.model ? (zh ? "手选" : "Manual") : automaticPlan ? (zh ? "Plan 角色" : "Plan role") : (zh ? "自动" : "Auto");
   const pick = useMemo(
     () => {
       if (preview) return previewPick;
@@ -655,6 +625,8 @@ export function ComposerModelPicker({
     ? selectedModel?.name ?? modelShortName(pick.selector)
     : "—";
   const modelSpeed = preview ? previewSpeed : snapshot?.model?.speed;
+  const specialSpeed = modelSpeed === "normal" ? undefined : modelSpeed;
+  const modelDescription = specialSpeed ? `${modelLabel} · ${t("sampling.currentSpeed")}: ${specialSpeed}` : modelLabel;
   const thinkingLabel = selectedModel?.thinkingConfig?.unverified ? (resolvedLanguage === "zh" ? "待探测" : "Awaiting probe") : thinking.items.find((item) => item.id === thinking.value)?.label ?? "—";
 
   const closeAll = () => {
@@ -789,10 +761,10 @@ export function ComposerModelPicker({
           aria-haspopup="menu"
           aria-expanded={menu === "model"}
           aria-label={t("composer.selectModel")}
-          aria-description={modelLabel}
+          aria-description={modelDescription}
           disabled={selecting || draftBusy || (preview && !previewData)}
           aria-busy={selecting || (preview && !previewData) || undefined}
-          data-tip={!modelReady ? t("common.notImplemented") : `${t("composer.model")}: ${modelLabel}`}
+          data-tip={!modelReady ? t("common.notImplemented") : `${t("composer.model")}: ${modelDescription}`}
           onClick={() => {
             if (menu === "model") {
               closeAll();
@@ -802,8 +774,15 @@ export function ComposerModelPicker({
           }}
         >
           <Icon name="cpu" extra="sm cmp-compact-icon" />
-          <span className="cmp-pill-label">{modelLabel}{!preview && (planSelected || draftPreset?.model) ? ` · ${source}` : ""}</span>
-          {modelSpeed ? <span className="chip gray xs" aria-label={t("sampling.currentSpeed")}>{modelSpeed}</span> : null}
+          <span className="cmp-pill-label">
+            {specialSpeed && (
+              <span className="cmp-model-speed" aria-hidden="true">
+                <Icon name={specialSpeed === "slow" ? "clock" : "zap"} extra="sm" />
+                {specialSpeed === "ultrafast" && <Icon name="zap" extra="sm" />}
+              </span>
+            )}
+            {modelLabel}
+          </span>
           {taskModel ? (
             <span
               className="cmp-task-dot"

@@ -1,18 +1,20 @@
-import type { ComposerMentionCategory, ComposerMentionItem, SessionKind, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
+import type { ComposerMentionItem, SessionKind, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { parseSessionUri } from "./sessionReference";
-import type { MentionCandidate } from "./types";
+import type { MentionCandidate, MentionScope } from "./types";
 
 /** `@mcp:` was renamed to `@int:` in v19.5.0; the old prefix still resolves to the same scope. */
-export const MENTION_SCOPES = ["files", "models", "chat", "vcs", "int", "ssh", "secrets"] as const;
+export const MENTION_SCOPES = ["files", "models", "agents", "skills", "chat", "vcs", "int", "ssh", "secrets"] as const;
 const CHAT_MENTION_SCOPES = ["files", "models", "chat", "secrets"] as const;
 
-export function composerMentionScopes(kind: SessionKind): readonly ComposerMentionCategory[] {
+export function composerMentionScopes(kind: SessionKind): readonly MentionScope[] {
   return kind === "chat" ? CHAT_MENTION_SCOPES : MENTION_SCOPES;
 }
 
-const NAMESPACE: Record<ComposerMentionCategory, string> = {
-  files: "",
+const NAMESPACE: Record<MentionScope, string> = {
+  files: "file:",
   models: "m:",
+  agents: "agent:",
+  skills: "skill:",
   chat: "chat:",
   vcs: "git:",
   int: "int:",
@@ -33,6 +35,7 @@ export function mentionShortcuts(query: string, modern: boolean, zh: boolean, ki
   const needle = query.toLowerCase();
   const scopes = composerMentionScopes(kind).map(scope => !modern && scope === "int" ? "mcp" as const : scope);
   return scopes.flatMap(category => {
+    if (kind === "chat" && category === "files") return [];
     const prefix = NAMESPACE[category];
     const legacy = category === "int" && DEPRECATED_MENTION_PREFIX.startsWith(needle);
     if (!legacy && !prefix.startsWith(needle)) return [];
@@ -50,7 +53,8 @@ export function canonicalMentionQuery(query: string): string {
   return isDeprecatedMentionQuery(query) ? `${NAMESPACE.int}${query.slice(DEPRECATED_MENTION_PREFIX.length)}` : query;
 }
 
-export function mentionScope(query: string): ComposerMentionCategory | undefined {
+export function mentionScope(query: string): MentionScope | undefined {
+  if (query.startsWith("file://")) return undefined;
   if (isDeprecatedMentionQuery(query)) return "int";
   return MENTION_SCOPES.find(scope => NAMESPACE[scope] && query.startsWith(NAMESPACE[scope]));
 }
@@ -61,18 +65,18 @@ export function mentionSearch(query: string): string {
   return scope ? query.slice(NAMESPACE[scope].length) : query;
 }
 
-export function scopedMentionQuery(scope: ComposerMentionCategory, query: string): string {
+export function scopedMentionQuery(scope: MentionScope, query: string): string {
   return `${NAMESPACE[scope]}${mentionSearch(query)}`;
 }
 
-export function mentionCategory(item: MentionCandidate): ComposerMentionCategory | "skills" {
-  return item.category ?? ({ model: "models", agent: "chat", session: "chat", secret: "secrets", skill: "skills", file: "files", dir: "files" } as const)[item.kind];
+export function mentionCategory(item: MentionCandidate): MentionScope {
+  return item.category ?? ({ model: "models", agent: "agents", session: "chat", secret: "secrets", skill: "skills", file: "files", dir: "files" } as const)[item.kind];
 }
 
 /** Group candidates by first-seen category so visual list order matches keyboard activeIndex. */
 export function orderMentionCandidates(items: readonly MentionCandidate[]): MentionCandidate[] {
   if (items.length <= 1) return [...items];
-  const buckets = new Map<ComposerMentionCategory | "skills", MentionCandidate[]>();
+  const buckets = new Map<MentionScope, MentionCandidate[]>();
   for (const item of items) {
     const category = mentionCategory(item);
     const list = buckets.get(category);
@@ -184,11 +188,12 @@ export function isAddressableLocalAgent(agent: StudioAgentSnapshot): boolean {
 
 export function localAgentMentions(agents: readonly StudioAgentSnapshot[], query: string): MentionCandidate[] {
   const needle = mentionSearch(query).toLowerCase();
+  const category = mentionScope(query) === "chat" ? "chat" : "agents";
   return agents
     .filter(agent => isAddressableLocalAgent(agent) && `${agent.displayName} ${agent.agentId}`.toLowerCase().includes(needle))
     .map(agent => ({
       kind: "agent",
-      category: "chat",
+      category,
       id: `local-agent:${agent.agentId}`,
       label: agent.displayName,
       status: agent.status,

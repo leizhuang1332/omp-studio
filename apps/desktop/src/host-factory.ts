@@ -32,6 +32,7 @@
  * surface; native values stay inside this module and the composition.
  */
 
+import { windowsJobs } from "./platform/windows-process.js";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, open, readFile, rm, unlink, writeFile, type FileHandle } from "node:fs/promises";
@@ -45,7 +46,7 @@ import type { Win32PlatformServices, Win32AuthorityLockServices, Win32EndpointPr
 import { Win32PlatformPort, Win32AuthorityLock, Win32PrivateEndpoint } from "@omp-studio/platform-win32";
 import type { DarwinPlatformServices, DarwinEndpointProviders } from "@omp-studio/platform-darwin";
 import { DarwinPlatformPort, DarwinPrivateEndpoint } from "@omp-studio/platform-darwin";
-import { CanvasProjectStore, WorkspaceRegistry, StudioHostError, createProcessProbe, ensurePrivateSocketDirectory, resolveCurrentWindowsUserSid, scanSessionCatalog, type RuntimeResolverEnvironment } from "@omp-studio/studio-host";
+import { CanvasProjectStore, SessionCatalogIndex, WorkspaceRegistry, StudioHostError, createProcessProbe, ensurePrivateSocketDirectory, resolveCurrentWindowsUserSid, scanSessionCatalog, workspacePathKey, type RuntimeResolverEnvironment } from "@omp-studio/studio-host";
 import { artifactLibraryForProfile } from "./artifact-library.js";
 import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
 import { startCanvasMedia } from "./canvas-media.js";
@@ -65,7 +66,7 @@ import { createDesktopGithubService } from "./github-service.js";
 import { DesktopGitLabService } from "./gitlab-service.js";
 import { createDesktopMulticaService } from "./multica-service.js";
 import { GitWriteQueue, HostProcessRunner } from "./git-process.js";
-import { createDesktopRuntimeSessionPort, isUsableWorkspaceDirectory, type DesktopRuntimeSessionPortOptions } from "./runtime-session.js";
+import { createDesktopRuntimeSessionPort, isUsableWorkspaceDirectory } from "./runtime-session.js";
 import type { MemoryCredentialProvider } from "./memory-credentials.js";
 import { createWorkspaceFileService } from "./workspace-files.js";
 import { createWorkspaceSearchService } from "./workspace-search.js";
@@ -76,6 +77,7 @@ import {
   packagedRuntimeInstallLayout,
   type DesktopManagedInstallOptions,
 } from "./runtime-install.js";
+import type { ReportStartup } from "./startup-progress-shared.js";
 import type { DesktopHostComposition, DesktopHostFactory } from "./types.js";
 import { desktopPaths, desktopSocketTmpRoot } from "./platform/desktop-paths.js";
 import type { LoginEnvironmentStatus } from "./platform/login-env.js";
@@ -287,9 +289,9 @@ function createProductionAuthorityLockServices(): Win32AuthorityLockServices {
     ? createWin32AuthorityLiveness()
     : createPosixAuthorityLiveness({
         // macOS has a per-user temp root; Linux shares /tmp and needs a uid scope.
-        socketDirectory: () => ensurePrivateSocketDirectory(
+        socketDirectory: async () => ensurePrivateSocketDirectory(
           process.platform === "linux" ? `authority-${process.getuid!()}` : "authority",
-          { tmpRoot: desktopSocketTmpRoot() },
+          { tmpRoot: await desktopSocketTmpRoot() },
         ),
       });
   return {
@@ -520,7 +522,7 @@ export interface ProductionDesktopHostFactory extends DesktopHostFactory {
  * Packaged builds keep the live `omp.exe` under `$INSTDIR\runtime`.
  */
 export interface ProductionHostOptions {
-  readonly onPtyInputWait?: DesktopRuntimeSessionPortOptions["onPtyInputWait"];
+  readonly reportStartup?: ReportStartup;
   readonly environmentKey?: string;
   readonly packaged?: boolean;
   readonly installLayout?: ReturnType<typeof packagedRuntimeInstallLayout>;
@@ -574,10 +576,27 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
       return (await registry.upsertByPath(chatCwd, undefined, "Chat", false, "chat")).canonicalPath;
     },
   };
+  const catalogIndex = new SessionCatalogIndex({
+    cacheDirectory: join(stateRoot, "cache"),
+    hasExclusiveAuthorityLock: true,
+    resolveWorkspaceId: (cwdKey) => {
+      if (workspacePathKey(chatWorkspace.cwd) === cwdKey) return CHAT_WORKSPACE_ID;
+      const match = registry.list().find((entry) => entry.managed !== "canvas" && workspacePathKey(entry.canonicalPath) === cwdKey);
+      return match?.workspaceId;
+    },
+    onDiagnostic: (info) => hostLog.write(info.level, info.event, info.detail),
+  });
   // Runtime 进程由 Host 生命周期管理；Worker 的停驻/唤醒由 OMP Runtime
   // 内部 AgentLifecycleManager 负责。桌面层不因空闲或容量淘汰 Runtime，
   // 避免后台切换时把 Worker 内存维护表现成 Bridge 断开。
-  const runtimeSession = createDesktopRuntimeSessionPort({ log: hostLog, workspaces: registry, chatWorkspace, ...(options.onPtyInputWait ? { onPtyInputWait: options.onPtyInputWait } : {}), ...(options?.managedBrowser ? { managedBrowser: true } : {}), ...(options?.memoryCredentials ? { memoryCredentials: options.memoryCredentials } : {}) });
+  const runtimeSession = createDesktopRuntimeSessionPort({
+    log: hostLog,
+    workspaces: registry,
+    chatWorkspace,
+    onCatalogMutated: hint => catalogIndex.notifyMutated(hint),
+    ...(options.managedBrowser ? { managedBrowser: true } : {}),
+    ...(options.memoryCredentials ? { memoryCredentials: options.memoryCredentials } : {}),
+  });
   const gitProcessRunner = new HostProcessRunner();
   if (options.cloneCredentialPrompt === true) gitProcessRunner.cloneCredentialPrompt = true; // [fork-seam] 克隆时允许凭据管理器弹登录框，见 doc/fork-seams.md
   const gitWriteQueue = new GitWriteQueue();
@@ -675,6 +694,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     },
   });
   const facade: DesktopFacadeSeams = {
+    ...(options.reportStartup === undefined ? {} : { reportStartup: options.reportStartup }),
     chatWorkspace,
     async resolveForkWorkspace(workspaceId) {
       await ensureRegistry();
@@ -730,6 +750,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
         return registry.get(workspaceId)?.canonicalPath;
       },
       async () => { await ensureRegistry(); return registry.list().filter(entry => entry.managed !== "canvas"); },
+      catalogIndex,
     ),
     ...(options?.openUrl === undefined ? {} : { openUrl: options.openUrl }),
     ...(options?.revealDirectory === undefined ? {} : { revealDirectory: options.revealDirectory }),
@@ -747,6 +768,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
       gitProcessRunner.cancelAll();
       git.dispose();
       multica.dispose();
+      void catalogIndex.dispose();
     },
     getWorkspaceCwd: () => workspaceCwd.current,
     onRuntimeWorkspaceChanged: workspace => { workspaceCwd.current = workspace.cwd; },
@@ -767,6 +789,9 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     authorityLockServices: createProductionAuthorityLockServices(),
     resolver: {
       probe: createProcessProbe({
+        ...(windowsJobs && { containment: windowsJobs }),
+        onLaunch: ({ kind, queueMs, createMs }) => hostLog.write("info", "runtime.create",
+          `kind=${kind} queueMs=${queueMs.toFixed(2)} createMs=${createMs.toFixed(2)}`),
         onOutput: (stream, text) => {
           for (const line of text.split(/\r?\n/u)) {
             if (line.trim().length > 0) hostLog.write("info", `runtime.probe.${stream}`, line);
@@ -799,21 +824,30 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
   return {
     log: hostLog,
     async create(): Promise<DesktopHostComposition> {
-      await awaitLoginEnvironment();
-      await options?.beforeCreate?.();
-      // The registry file is loaded once, before the first composition can
-      // serve any renderer query.
-      await ensureRegistry();
-      const activeId = registry.activeWorkspaceId;
-      if (activeId !== undefined) {
-        const stored = registry.list().find((entry) => entry.workspaceId === activeId);
-        if (stored !== undefined) workspaceCwd.current = stored.canonicalPath;
+      try {
+        await awaitLoginEnvironment();
+        await options.beforeCreate?.();
+        options.reportStartup?.("host");
+        // The registry file is loaded once, before the first composition can
+        // serve any renderer query.
+        await ensureRegistry();
+        const activeId = registry.activeWorkspaceId;
+        if (activeId !== undefined) {
+          const stored = registry.list().find((entry) => entry.workspaceId === activeId);
+          if (stored !== undefined) workspaceCwd.current = stored.canonicalPath;
+        }
+        let composition = await factory.create();
+        if (await options.afterCreate?.(composition, workspaceCwd.current !== undefined)) {
+          options.reportStartup?.("host");
+          composition = await factory.create();
+        }
+        activeComposition = composition;
+        stopPerformance ??= startHostPerformance(hostLog);
+        return composition;
+      } catch (error) {
+        options.reportStartup?.("failed");
+        throw error;
       }
-      let composition = await factory.create();
-      if (await options?.afterCreate?.(composition, workspaceCwd.current !== undefined)) composition = await factory.create();
-      activeComposition = composition;
-      stopPerformance ??= startHostPerformance(hostLog);
-      return composition;
     },
     async resolveWorkspaceCwd(workspaceId: string): Promise<string> {
       await ensureRegistry();

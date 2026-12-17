@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
-import type { ClientTransport } from "@omp-studio/client-contract";
+import { CLIENT_CONTRACT_VERSION, type ClientTransport } from "@omp-studio/client-contract";
 import {
   createProductionHostFactory,
   pendingRuntimeArtifact,
@@ -19,21 +19,27 @@ import { activeArtifactLibrary } from "../artifact-library.js";
 import type { RemotePeer } from "../remote/wire.js";
 import { TransientMemoryCredentials } from "../memory-credentials.js";
 import { desktopConversationViews } from "../desktop-performance.js";
+import { createStartupProgress } from "../startup-progress.js";
+import { windowsPrivateWorkingSets } from "../platform/windows-process-memory.js";
+import { watchProcess } from "./process-lifetime.js";
 import { readListenerConfig } from "./host-mode.js";
 
 export type SharedHostDesktopHooks = Pick<ProductionHostOptions,
-  "pickDirectory" | "openUrl" | "revealDirectory" | "systemFiles" | "onPtyInputWait" | "memoryCredentials"
->;
+  "pickDirectory" | "openUrl" | "revealDirectory" | "systemFiles" | "memoryCredentials"
+> & { startupProgress?: ReturnType<typeof createStartupProgress> };
 
 export async function startSharedHost(
   options: ProductionHostOptions & {
     rendererDirectory: string;
     port?: number;
+    /** Set only for a desktop-owned daemon. No network listener until explicit promotion. */
+    desktopPid?: number;
     bundleVersion?: string;
     desktopHooks?: SharedHostDesktopHooks;
   },
 ) {
   let desktop: RemotePeer | undefined;
+  const instanceId = randomUUID();
   const control = new HostControl();
   const syncedCredentials = options.desktopHooks?.memoryCredentials ? undefined : new TransientMemoryCredentials();
   syncedCredentials?.replace([]);
@@ -45,7 +51,6 @@ export async function startSharedHost(
     return desktop.request("host.call", { action, input });
   };
   const desktopHooks: SharedHostDesktopHooks = options.desktopHooks ?? {
-    onPtyInputWait: wait => { if (desktop) void desktopCall("ptyInputWait", wait).catch(() => {}); },
     pickDirectory: () => desktopCall("pickDirectory"),
     openUrl: async url => { if (desktop) await desktopCall("openUrl", url); },
     revealDirectory: (path) => desktopCall("revealDirectory", path),
@@ -54,9 +59,14 @@ export async function startSharedHost(
       trash: (path) => desktopCall("trash", path),
     },
   };
+  const startup = desktopHooks.startupProgress ?? createStartupProgress(snapshot => {
+    try { desktop?.publish({ kind: "startup.changed", snapshot }); }
+    catch { /* A detached desktop can read the current step on reconnect. */ }
+  });
   const factory = createProductionHostFactory({
     ...options,
     ...desktopHooks,
+    reportStartup: startup.report,
     ...(syncedCredentials ? { memoryCredentials: syncedCredentials } : {}),
     managedBrowser: true,
     openUrl: async url => {
@@ -65,6 +75,11 @@ export async function startSharedHost(
     },
   });
   const composition = await factory.create();
+  let currentOwner = control.state.owner?.id;
+  const offOwner = control.subscribe(state => {
+    if (currentOwner && currentOwner !== state.owner?.id) composition.pausePendingSubmissions?.();
+    currentOwner = state.owner?.id;
+  });
   const terminals = new SharedTerminals((id) =>
     factory.resolveWorkspaceCwd(id),
   );
@@ -79,35 +94,39 @@ export async function startSharedHost(
     stateDirectory,
     rendererDirectory: options.rendererDirectory,
   };
-  let local: Awaited<ReturnType<typeof startWebServer>>;
-  let lan: Awaited<ReturnType<typeof startWebServer>> | undefined;
-  try {
-    local = await startWebServer({ ...common, port: options.port ?? 8560 });
-  } catch (error) {
-    await terminals.close();
-    await composition.shutdown();
-    throw error;
-  }
+  type Listener = Awaited<ReturnType<typeof startWebServer>>;
   const configPath = join(stateDirectory, "web", "listener.json");
+  let local: Listener | undefined;
+  let lan: Listener | undefined;
+  let promoting: Promise<Listener> | undefined;
+  const enableWeb = async () => {
+    if (local) return local;
+    // Keep one AuthorityLock, pool and control version through the promotion.
+    promoting ??= startWebServer({ ...common, port: options.port ?? 8560 })
+      .then(server => local = server)
+      .finally(() => { promoting = undefined; });
+    return promoting;
+  };
   try {
-    const config = await readListenerConfig(configPath);
-    if (config.ip && lanAddresses().includes(config.ip))
-      lan = await startWebServer({
-        ...common,
-        ip: config.ip,
-        ...(config.port === undefined ? {} : { port: config.port }),
-      });
+    if (!options.desktopPid) {
+      await enableWeb();
+      const config = await readListenerConfig(configPath);
+      if (config.ip && lanAddresses().includes(config.ip)) {
+        lan = await startWebServer({ ...common, ip: config.ip,
+          ...(config.port === undefined ? {} : { port: config.port }) });
+      }
+    }
   } catch (error) {
-    await local.close();
+    await local?.close();
     await terminals.close();
     await composition.shutdown();
     throw error;
   }
   const status = (): WebStatus => ({
-    origin: local.origin,
+    origin: local?.origin ?? "",
     ...(lan ? { lanOrigin: lan.origin, fingerprint: lan.fingerprint! } : {}),
     addresses: lanAddresses(),
-    devices: [...local.adapter.devices(), ...(lan?.adapter.devices() ?? [])],
+    devices: [...(local?.adapter.devices() ?? []), ...(lan?.adapter.devices() ?? [])],
     control: control.state,
   });
   let closing: Promise<void> | undefined;
@@ -152,7 +171,7 @@ export async function startSharedHost(
       input,
       contextId,
       version,
-    }: HostCall): Promise<unknown> => {
+    }: HostCall, signal?: AbortSignal): Promise<unknown> => {
       if (stopping) throw new Error(desktopText("Host 正在停止", "Host is stopping"));
       const target = async () => {
         const transport = contextId
@@ -163,9 +182,24 @@ export async function startSharedHost(
       };
       switch (action) {
         case "desktop.attach":
+          if (!local && options.desktopPid !== input?.pid)
+            throw new Error(desktopText("另一桌面实例正在使用此 Host", "Another desktop owns this Host"));
           desktop = peer;
           desktopConversationViews.registerWindow(peer, true);
-          return;
+          return startup.current();
+        case "desktop.detach":
+          if (desktop !== peer) return { stopping: false };
+          if (promoting) await promoting.catch(() => {});
+          if (local) return { stopping: false };
+          await prepareStop({ force: true });
+          setImmediate(() => void close());
+          return { stopping: true };
+        case "confirmClose":
+          return composition.confirmClose?.() ?? true;
+        case "inputPreferences":
+          return composition.inputPreferences?.();
+        case "metrics.workingSets":
+          return [...await windowsPrivateWorkingSets(input.pids)];
         case "memory.credentials":
           syncedCredentials?.replace(input);
           return;
@@ -194,8 +228,13 @@ export async function startSharedHost(
             id,
             control: control.state,
             bundleVersion: options.bundleVersion,
+            contractVersion: CLIENT_CONTRACT_VERSION,
+            features: ["desktop.attach", "context.open", "language", "memory.credentials"],
+            pid: process.pid, instanceId, authorityEpoch: composition.authority!.authorityEpoch,
+            shared: Boolean(local),
           };
         case "control.take":
+          if (input?.onlyIfFree && (control.state.owner || version !== control.state.version)) return control.state;
           return control.take(
             id,
             typeof input?.name === "string" ? input.name : "Desktop",
@@ -204,25 +243,33 @@ export async function startSharedHost(
           control.release(id);
           return;
         case "status":
+          if (input?.waitForRuntime) await composition.whenRuntimeReady?.();
           return {
             ...status(),
             busy: composition.isBusy() || terminals.busy,
             scheduledPromptsCount: composition.scheduledPromptsCount?.() ?? 0,
             runtimeStatus: composition.status,
             cwd: factory.activeWorkspaceCwd(),
-            restartBlocker: factory.updateRestartBlocker(),
+            restartBlocker: terminals.busy
+              ? desktopText("请先关闭正在运行的终端，再重启更新。", "Close running terminals before restarting to update.")
+              : factory.updateRestartBlocker(),
           };
         case "bootstrap":
           return (await target()).bootstrap();
         case "query":
-          return (await target()).query(input);
+          return (await target()).query(input, signal);
         case "subscribe": {
           const key = contextId ?? "";
+          const acceptHistoryChanged = Boolean(
+            input && typeof input === "object" && "historyEvents" in input && input.historyEvents === true,
+          );
           subscriptions.get(key)?.();
           subscriptions.set(
             key,
-            (await target()).subscribe({ scope: "all" }, (event) =>
-              peer.publish({ kind: "host.event", contextId: key, event }),
+            (await target()).subscribe(
+              { scope: "all" },
+              (event) => peer.publish({ kind: "host.event", contextId: key, event }),
+              ...(acceptHistoryChanged ? [{ acceptHistoryChanged: true }] : []),
             ),
           );
           return { ok: true };
@@ -254,14 +301,17 @@ export async function startSharedHost(
           return terminals.list();
         case "terminals.recordingStatus":
           return terminals.record("status", input);
+        case "web.enable":
+          await enableWeb();
+          return status();
         case "web.pair":
-          return (lan ?? local).pair();
+          return (lan ?? await enableWeb()).pair();
         case "web.revoke":
-          await local.adapter.revokeDevice(input.id);
+          await local?.adapter.revokeDevice(input.id);
           await lan?.adapter.revokeDevice(input.id);
           return;
         case "web.rename": {
-          const adapter = local.adapter
+          const adapter = local?.adapter
             .devices()
             .some((row) => row.id === input.id)
             ? local.adapter
@@ -276,6 +326,7 @@ export async function startSharedHost(
             throw new Error(desktopText("网络访问正在切换，请稍候", "Network access is already changing"));
           changingListener = true;
           try {
+            if (input.ip) await enableWeb();
             const next = input.ip
               ? await startWebServer({
                   ...common,
@@ -352,21 +403,24 @@ export async function startSharedHost(
         case "runtime.artifact":
           pendingRuntimeArtifact.set(input);
           return;
-        case "confirmClose":
-          return composition.confirmClose?.() ?? true;
         default:
           throw new Error(`Unknown Host operation: ${action}`);
       }
     };
   }).catch(async (error) => {
     await lan?.close();
-    await local.close();
+    await local?.close();
     await terminals.close();
     await composition.shutdown();
     throw error;
   });
+  const owner = options.desktopPid ? watchProcess(options.desktopPid) : undefined;
+  const watch = owner ? setInterval(() => {
+    if (local) { owner.close(); clearInterval(watch); }
+    else if (!promoting && !owner.alive()) void close();
+  }, 1000).unref() : undefined;
   async function prepareStop(input?: { force?: boolean; update?: boolean }, onShutdownStarted?: () => void) {
-    if (!input?.force && (factory.updateRestartBlocker() || terminals.busy))
+    if (!input?.force && (factory.updateRestartBlocker() || composition.isBusy() || terminals.busy || changingListener || promoting))
       throw new Error(desktopText("任务、审批或终端仍在活动，请先完成，或显式使用 --force 停止。", "Tasks, approvals or terminals are active. Finish them or explicitly use --force."));
     stopping = true;
     try {
@@ -381,10 +435,18 @@ export async function startSharedHost(
   }
   function close(): Promise<void> {
     stopping = true;
+    if (!closing && desktop) {
+      try { desktop.publish({ kind: "host.stopping", instanceId }); }
+      catch { /* The desktop may have already detached. */ }
+    }
+    clearInterval(watch);
+    owner?.close();
     closing ??= (async () => {
+      await promoting?.catch(() => {});
       await lan?.close();
-      await local.close();
+      await local?.close();
       await terminals.close();
+      offOwner();
       await composition.shutdown();
       await channel.close();
     })();

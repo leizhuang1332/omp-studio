@@ -3,6 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { contractFixtures } from "@omp-studio/testkit";
 import { __resetAppSettingsForTests, updateAppSettings } from "./settings/appSettings";
 import { ConversationWorkspaceStore } from "./conversationWorkspace/store";
+import { insertPlainText } from "./composer/editorDom";
+import { __resetComposerDraftBooksForTests } from "./composer/draftStore";
+import { createPreviewModelConfig } from "./preview/modelConfigFixtures";
+import { createPreviewAgentDefinitions } from "./preview/subagentsPreview";
 
 import { host, mount, selector, closeConversationTestClients } from "./test/conversationHost";
 vi.setConfig({ testTimeout: 15_000 });
@@ -11,6 +15,7 @@ afterEach(async () => {
   cleanup();
   window.dispatchEvent(new Event("pagehide"));
   await closeConversationTestClients();
+  __resetComposerDraftBooksForTests();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   __resetAppSettingsForTests(null);
@@ -55,6 +60,57 @@ async function openColdComposer(h: ReturnType<typeof host>) {
   return document.querySelector<HTMLElement>('.cw-main-conversation [contenteditable="true"]')!;
 }
 
+it.each([false, true])("keeps the role search open across language changes (preview %s)", async preview => {
+  const h = host(undefined, true, undefined, { agentDefinitions: createPreviewAgentDefinitions() });
+  await mount(h.client, { language: "zh", preview });
+  const editor = document.querySelector<HTMLElement>('.chip-composer-editor[contenteditable="true"]')!;
+  editor.focus();
+  editor.textContent = "@agent:";
+  window.getSelection()!.collapse(editor.firstChild, editor.textContent.length);
+  fireEvent.input(editor);
+  for (const language of ["zh", "en", "zh"] as const) {
+    act(() => updateAppSettings({ language }));
+    const tab = await screen.findByRole("tab", { name: language === "zh" ? "子代理" : "Subagents" });
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    expect(await screen.findByRole("option", { name: preview ? /code-reviewer/ : /notes/ })).toBeTruthy();
+    expect(editor.textContent).toBe("@agent:");
+  }
+});
+
+it("mentions a configured subagent and another model before sending the first manual-model turn", async () => {
+  const base = createPreviewModelConfig(false);
+  const provider = base.providers[0]!;
+  const chat = { ...provider.models[0]!, kind: "chat" as const };
+  const h = host(undefined, true, undefined, {
+    agentDefinitions: createPreviewAgentDefinitions(),
+    models: { ...base, availableModels: [], availability: { status: "unverified", source: "none" },
+      providers: [{ ...provider, id: "test", enabled: true, models: [
+        { ...chat, id: "chosen", name: "Chosen model", selector },
+        { ...chat, id: "other", name: "Other model", selector: "test/other" },
+      ] }] },
+  });
+  const editor = await openColdComposer(h);
+  await chooseModel();
+  const type = (text: string) => {
+    act(() => insertPlainText(editor, text));
+    fireEvent.input(editor, { inputType: "insertText", data: text });
+  };
+  type("@");
+  fireEvent.mouseDown(await screen.findByRole("tab", { name: "Subagents" }));
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /notes/ }));
+  type("review with @other");
+  await screen.findByRole("option", { name: /Other model/ });
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Models" }));
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /Other model/ }));
+  expect(h.calls.some(call => ["session.create", "session.models.mentions"].includes(call.name))).toBe(false);
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(h.calls.find(call => call.name === "conversation.submit")?.input).toMatchObject({
+    preferences: { model: selector, manual: true },
+    prompt: { text: expect.stringContaining("@notes review with ^test/other"),
+      richText: expect.arrayContaining([expect.objectContaining({ type: "model", selector: "test/other" })]) },
+  }));
+});
+
 it("keeps the manual model ahead of an explicit Plan role and restores automatic selection", async () => {
   const h = host(undefined, true, undefined, { planModel: "test/planner" });
   const editor = await openColdComposer(h);
@@ -62,12 +118,12 @@ it("keeps the manual model ahead of an explicit Plan role and restores automatic
   fireEvent.click(screen.getByRole("button", { name: "Session Mode" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Plan\b/ }));
   const picker = screen.getByRole("button", { name: "Select Model" });
-  expect(picker.textContent).toContain("Manual");
+  expect(picker.textContent).toBe("Chosen model");
   expect(picker.getAttribute("aria-description")).toBe("Chosen model");
   expect(document.activeElement).toBe(editor);
   fireEvent.click(picker);
   fireEvent.click(await screen.findByRole("menuitemradio", { name: /Restore automatic selection/ }));
-  await waitFor(() => expect(picker.textContent).toContain("Plan role"));
+  await waitFor(() => expect(picker.textContent).toBe("planner"));
   expect(h.calls.some(call => ["session.model.set", "mode.plan.enter", "session.create"].includes(call.name))).toBe(false);
   editor.textContent = "inspect"; fireEvent.input(editor); fireEvent.keyDown(editor, { key: "Enter" });
   await waitFor(() => expect(h.calls.find(call => call.name === "conversation.submit")?.input.preferences)
@@ -250,8 +306,11 @@ describe("model selection in a cold conversation", () => {
     fireEvent.keyDown(editor, { key: "Enter" });
     await act(async () => {});
     expect(h.calls.filter(call => call.name === "session.create" || call.name === "core.prompt")).toHaveLength(0);
-    release();
+    expect(editor.textContent).toBe("");
+    expect(document.activeElement).toBe(editor);
+    expect(document.querySelector(".cw-main-conversation .ev-user .ev-body")?.textContent).toContain("first prompt typed");
     await waitFor(() => expect(h.calls.filter(call => call.name === "conversation.submit")).toHaveLength(1));
+    release();
     const prompt = h.calls.find(call => call.name === "conversation.submit")!;
     expect(prompt.input.prompt.text).toBe("first prompt typed before the context is ready");
     expect(prompt.input.draftId).toBeTruthy();

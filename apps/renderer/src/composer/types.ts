@@ -60,8 +60,11 @@ export type ComposerSnapshot = {
   readonly doc: ComposerDoc;
 };
 
+/** Studio resolves roles and skills locally, without extending the Runtime protocol. */
+export type MentionScope = import("@omp-studio/studio-protocol").ComposerMentionCategory | "agents" | "skills";
+
 export type MentionCandidate = {
-  readonly category?: import("@omp-studio/studio-protocol").ComposerMentionCategory | "skills";
+  readonly category?: MentionScope;
   readonly insertText?: string;
   readonly sessionReference?: SessionReference;
   readonly atom?: RichTextAtom;

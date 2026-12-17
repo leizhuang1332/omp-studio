@@ -36,6 +36,7 @@ import {
 } from "./terminal-shared.js";
 import { REMOTE_CHANNELS, type RemoteApi } from "./remote/shared.js";
 import { createOmpStudioChromeApi, subscribeChannel } from "./chrome-api.js";
+import { STARTUP_CHANNELS, type OmpStudioStartupApi } from "./startup-progress-shared.js";
 import { createPerfProfileApi } from "./perf-profile-shared.js";
 // [fork-seam] 仓库池私有桥（repo-pool-shared.ts）。
 import { REPO_POOL_CHANNELS, type RepoPoolApi } from "./repo-pool-shared.js";
@@ -86,7 +87,8 @@ const remoteApi: RemoteApi = {
   openContext: (id, scope) => ipcRenderer.invoke(REMOTE_CHANNELS.openContext, id, scope),
   closeContext: (id, contextId) => ipcRenderer.invoke(REMOTE_CHANNELS.closeContext, id, contextId),
   bootstrap: (id, contextId) => ipcRenderer.invoke(REMOTE_CHANNELS.bootstrap, id, contextId),
-  query: (id, request, contextId) => ipcRenderer.invoke(REMOTE_CHANNELS.query, id, request, contextId),
+  query: (id, request, contextId, readId) => ipcRenderer.invoke(REMOTE_CHANNELS.query, id, request, contextId, readId),
+  cancelQuery: readId => ipcRenderer.invoke(REMOTE_CHANNELS.cancelQuery, readId),
   command: async (id, request, contextId) => {
     const result = await ipcRenderer.invoke(REMOTE_CHANNELS.command, id, request, contextId);
     if (!result.ok) throw result.error;
@@ -126,6 +128,10 @@ contextBridge.exposeInMainWorld("ompStudioMobileAccess", Object.freeze({
   revoke: () => ipcRenderer.invoke(MOBILE_ACCESS_CHANNELS.revoke),
   exportCertificate: () => ipcRenderer.invoke(MOBILE_ACCESS_CHANNELS.exportCertificate),
 } satisfies MobileAccessApi));
+contextBridge.exposeInMainWorld("ompStudioStartup", Object.freeze<OmpStudioStartupApi>({
+  getSnapshot: () => ipcRenderer.invoke(STARTUP_CHANNELS.snapshot),
+  onChanged: listener => subscribeChannel(ipcRenderer, STARTUP_CHANNELS.changed, listener),
+}));
 // P0-6: read-only GPU/low-spec profile. `cached` is read synchronously at
 // preload time (sendSync) so the Renderer can pick its first-paint policy
 // without waiting for an IPC round-trip; there is no write method.

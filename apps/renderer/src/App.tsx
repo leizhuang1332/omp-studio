@@ -4,6 +4,7 @@ import { revealWorkbenchAfterPaint } from "./bootSplash";
 import { ConversationWorkspace } from "./conversationWorkspace/Workspace";
 import { useOwnerRef, useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
 import { initializeConversationClient, resyncConversationClient } from "./conversationWorkspace/client";
+import { recentHistoryPage } from "./conversationWorkspace/projectReads";
 import { isDraftInteractiveReady } from "./conversationWorkspace/model";
 import { ShellReadinessContext, useConversationView } from "./conversationWorkspace/Context";
 import { DockStore } from "./dock/store";
@@ -30,6 +31,7 @@ import { TerminalSessionsProvider } from "./terminalSessions";
 import { TipHost } from "./TipHost";
 import "./agents/agents.css";
 import { PreviewModeProvider, usePreviewMode } from "./preview/PreviewContext";
+import { setStartupPreview } from "./startupProgress";
 import { getAppSettings, writeLastRoute } from "./settings/appSettings";
 import { OnboardingHost } from "./onboarding/OnboardingHost";
 import { type Action, type ClientStateSource, type Route, type ViewState } from "./workbench/types";
@@ -47,8 +49,6 @@ export { AppMenu } from "./workbench/menus";
 
 export { Unavailable } from "./workbench/Titlebar";
 
-export { shouldOpenLiveProvisional } from "./workbench/sessionActions";
-
 export { RealFileTree } from "./sidebar/WorkspaceTree";
 
 export { AppSidebar } from "./sidebar/AppSidebar";
@@ -58,8 +58,14 @@ import { AppUpdateDialogHost } from "./AppUpdateDialogHost";
 import { DesktopShellBridge } from "./notifications/DesktopShellBridge";
 import { GlobalToastStack } from "./ToastHost";
 
+function StartupPreviewSync() {
+  const { preview } = usePreviewMode();
+  useEffect(() => setStartupPreview(preview), [preview]);
+  return null;
+}
+
 export function App({ client }: { readonly client: StudioClient }) {
-  return <PreviewModeProvider><FileCloseDialog /><ConversationWidthProvider><I18nProvider><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<DesktopShellBridge /><AppUpdateDialogHost /><GlobalToastStack /><WebAccess /><TipHost /><ConversationActionNoticeHost /></TerminalSessionsProvider></WebAccessProvider></I18nProvider></ConversationWidthProvider></PreviewModeProvider>;
+  return <PreviewModeProvider><StartupPreviewSync /><FileCloseDialog /><ConversationWidthProvider><I18nProvider><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<DesktopShellBridge /><AppUpdateDialogHost /><GlobalToastStack /><WebAccess /><TipHost /><ConversationActionNoticeHost /></TerminalSessionsProvider></WebAccessProvider></I18nProvider></ConversationWidthProvider></PreviewModeProvider>;
 }
 
 function renderConversationDocument(client: StudioClient) { return <TargetApp client={client} />; }
@@ -70,10 +76,13 @@ function LegacyWorkbench({ client }: { client: StudioClient }) {
 }
 
 function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
-  const { scope } = useSessionLifetime();
+  const { scope, isCurrent } = useSessionLifetime();
   const mdi = useConversationView();
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
+  const preview = usePreviewMode().preview;
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
   const tRef = useRef(t);
   tRef.current = t;
   const zhRef = useRef(zh);
@@ -106,8 +115,8 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
     const cached = mdi?.store.catalog(executionTarget.id);
     const workspaceId = mdi?.document.ref.workspaceId ?? cached?.activeWorkspaceId;
     const workspaces = cached && workspaceId ? { ...cached, activeWorkspaceId: workspaceId as WorkspaceId, workspaces: cached.workspaces.map(workspace => ({ ...workspace, active: workspace.workspaceId === workspaceId })) } : cached;
-    const history = mdi && workspaceId ? mdi.store.history(executionTarget.id).getProject(workspaceId as WorkspaceId)?.model : undefined;
-    return { loading: true, model: { ...(workspaces ? { workspaces } : {}), ...(history ? { history } : {}) }, events: [], route: "workbench" as const };
+    const history = mdi && !mdi.store.demo && workspaceId ? recentHistoryPage(client, workspaceId as WorkspaceId, resolvedLanguage).peek() : undefined;
+    return { loading: true, model: { ...(workspaces && { workspaces }), ...(history && { history }) }, events: [], route: "workbench" as const };
   });
   const dispatch = useCallback((action: Action) => setState(current => reduce(current, action)), [setState]);
   useEffect(() => {
@@ -172,7 +181,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   const changeWorkspaces = useCallback((workspaces: WorkspaceListReadModel) => dispatch({ type: "model", model: { workspaces } }), [dispatch]);
   const selectHistory = useCallback((entry: SessionHistoryEntry) => { if (navigate("workbench")) setSelectedHistoryId(entry.historyId); }, [setSelectedHistoryId, navigate]);
   const newThread = useCallback(() => setSelectedHistoryId(null), [setSelectedHistoryId]);
-  const modelLoader = useMemo(() => createShellModelLoader(client, { coalesce: true }), [client]);
+  const modelLoader = useMemo(() => createShellModelLoader(client, { coalesce: true, isCurrent }), [client, isCurrent]);
 
   const notifyContextRef = useRef<{
     zh: boolean;
@@ -203,7 +212,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   useEffect(() => {
     let cancelled = false;
     const offEvent = client.subscribe({ scope: "all" }, (event) => {
-      if (!mdi?.store.demo) notifyFromEvent(event, tRef.current, notifyContextRef.current);
+      if (!previewRef.current && !mdi?.store.demo) notifyFromEvent(event, tRef.current, notifyContextRef.current);
       if (!cancelled && shouldRecordShellEvent(event)) dispatch({ type: "event", event });
     });
     let lastShell: ClientState | undefined;
@@ -240,7 +249,6 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
     };
   }, [client]);
 
-  const preview = usePreviewMode().preview;
   const draftInteractiveReady = isDraftInteractiveReady(mdi?.document, preview, state.model.workspaces !== undefined);
   const startupReady = (!mdi || mdi.active) && (preview || !state.loading || draftInteractiveReady);
   useEffect(() => { if (startupReady) return revealWorkbenchAfterPaint(); }, [startupReady]);

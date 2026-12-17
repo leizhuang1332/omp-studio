@@ -34,7 +34,7 @@ import type {
 } from "./ids.js";
 import type { GitRepositoryChanged, OperationProgress } from "./git.js";
 import type { WorkspaceSearchBatch } from "./search.js";
-import type { ResidentsReadModel, RuntimeConnection } from "./read-models.js";
+import type { HistoryCatalogChange, ResidentsReadModel, RuntimeConnection } from "./read-models.js";
 import type {
   ClientCommandAccepted,
   ClientError,
@@ -244,6 +244,7 @@ export type ClientEvent =
   | (ClientEventBase & { readonly kind: "runtime.changed"; readonly connection: RuntimeConnection })
   | (ClientEventBase & { readonly kind: "resync.required"; readonly reason: string })
   | (ClientEventBase & { readonly kind: "diagnostics.changed" })
+  | (ClientEventBase & { readonly kind: "history.changed"; readonly change: HistoryCatalogChange })
   | (ClientEventBase & { readonly kind: "residents.changed"; readonly residents: ResidentsReadModel })
   | (ClientEventBase & { readonly kind: "operation.progress"; readonly progress: OperationProgress })
   | (ClientEventBase & { readonly kind: "workspace.search.changed"; readonly batch: WorkspaceSearchBatch })
