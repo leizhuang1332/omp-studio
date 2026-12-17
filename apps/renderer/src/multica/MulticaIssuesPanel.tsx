@@ -79,6 +79,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const loadOnce = useRef(false);
   const assigneesRequested = useRef(false);
   const assigneesToken = useRef(0);
+  const projectsToken = useRef(0);
   const prefetchedWorkspaces = useRef(new Set<string>());
   const [detailLoading, setDetailLoading] = useState(false);
   const [commentsLoading, setCommentsLoading] = useState(false);
@@ -126,10 +127,13 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   // `squad list` never delays the first issue list.
   const loadProjects = useCallback(async (workspace: string | undefined, refresh = false) => {
     if (!workspace) return;
+    const token = ++projectsToken.current;
     try {
       const projectPage = await client.query("multica.projects.list", { workspaceId: workspace, ...(refresh ? { refresh: true } : {}) });
-      setProjects(projectPage.projects);
+      if (projectsToken.current !== token) return;
+      setProjects(projectPage.projects.filter(project => project.workspaceId === workspace));
     } catch (cause) {
+      if (projectsToken.current !== token) return;
       setActionError(hostErrorMessage(cause, copy("项目列表读取失败", "Could not read projects")));
     }
   }, [client, copy]);
@@ -358,6 +362,13 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     if (preview || next === workspaceId) return;
     const previous = workspaceId;
     setWorkspaceId(next);
+    setProjects([]);
+    setIssues(undefined);
+    setIssuesLoading(true);
+    setAgents([]);
+    setSquads([]);
+    setMembers([]);
+    projectsToken.current += 1;
     setProjectId("");
     setStatusFilter("");
     setSearch("");

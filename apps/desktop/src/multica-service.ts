@@ -475,6 +475,10 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
         const projects: MulticaProject[] = (raw ?? []).flatMap(entry => {
           const id = optionalString(entry.id);
           if (id === undefined) return [];
+          const entryWorkspaceId = optionalString(entry.workspace_id) ?? ctx.workspaceId ?? "";
+          // Never let an unrelated workspace leak into the project picker even
+          // if the CLI stops filtering by the global workspace flag.
+          if (ctx.workspaceId !== undefined && entryWorkspaceId !== ctx.workspaceId) return [];
           return [{
             id,
             name: optionalString(entry.title) ?? id,
@@ -483,7 +487,7 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
             issueCount: typeof entry.issue_count === "number" ? entry.issue_count : 0,
             doneCount: typeof entry.done_count === "number" ? entry.done_count : 0,
             updatedAt: optionalString(entry.updated_at) ?? "",
-            workspaceId: optionalString(entry.workspace_id) ?? ctx.workspaceId ?? "",
+            workspaceId: entryWorkspaceId,
           }];
         });
         return { projects };

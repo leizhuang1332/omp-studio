@@ -84,8 +84,10 @@ function realClient(options: { commentsGate?: () => Promise<void> } = {}) {
         return settings;
       case "multica.workspaces.list":
         return { workspaces: [{ id: "ws", name: "Fixture workspace", slug: "ws" }, { id: "ws2", name: "Second workspace", slug: "ws2" }] };
-      case "multica.projects.list":
-        return { projects: [{ id: "p1", name: "Project", status: "", priority: "none", issueCount: 1, doneCount: 0, updatedAt: "", workspaceId: String(input.workspaceId ?? "ws") }] };
+      case "multica.projects.list": {
+        const workspace = String(input.workspaceId ?? "ws");
+        return { projects: [{ id: workspace === "ws" ? "p1" : "p2", name: workspace === "ws" ? "Project A" : "Project B", status: "", priority: "none", issueCount: 1, doneCount: 0, updatedAt: "", workspaceId: workspace }] };
+      }
       case "multica.issues.list": {
         const workspace = String(input.workspaceId ?? "ws");
         const item = workspace === "ws" ? issue : { ...issue, id: "issue-2", identifier: "DEMO-2", title: "Other workspace issue" };
@@ -200,4 +202,9 @@ it("switching workspace persists the setting and reloads the scoped list", async
   expect(fake.command).toHaveBeenCalledWith("multica.settings.set", { workspaceId: "ws2" });
   expect(fake.inputs.some(entry => entry.name === "multica.issues.list" && entry.input.workspaceId === "ws2")).toBe(true);
   expect(screen.queryByRole("heading", { name: "Real issue" })).toBeNull();
+  const projectSelect = screen.getAllByRole("combobox").find(button => button.textContent?.includes("全部项目"));
+  expect(projectSelect).toBeTruthy();
+  fireEvent.click(projectSelect!);
+  expect(screen.getByRole("option", { name: "Project B" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "Project A" })).toBeNull();
 });
