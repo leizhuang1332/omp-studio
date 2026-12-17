@@ -192,7 +192,6 @@ it("switching workspace persists the setting and reloads the scoped list", async
   renderReal(fake.client);
   fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
   expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "设置" }));
   const workspaceSelect = screen.getAllByRole("combobox").find(button => button.textContent?.includes("Fixture workspace"));
   expect(workspaceSelect).toBeTruthy();
   fireEvent.click(workspaceSelect!);

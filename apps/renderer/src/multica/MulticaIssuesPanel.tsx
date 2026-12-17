@@ -10,7 +10,6 @@ import type {
   MulticaOperationResult,
   MulticaProject,
   MulticaRun,
-  MulticaSettings,
   MulticaSquad,
   MulticaStatusReadModel,
   StudioClient,
@@ -27,7 +26,6 @@ import {
   previewMulticaMembers,
   previewMulticaProjects,
   previewMulticaRuns,
-  previewMulticaSettings,
   previewMulticaSquads,
   previewMulticaStatus,
   previewMulticaWorkspaces,
@@ -48,7 +46,6 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const [status, setStatus] = useState<StatusState>("loading");
   const [error, setError] = useState("");
   const [statusModel, setStatusModel] = useState<MulticaStatusReadModel | undefined>(undefined);
-  const [settings, setSettings] = useState<MulticaSettings | undefined>(undefined);
   const [workspaceId, setWorkspaceId] = useState<string | undefined>(undefined);
   const [workspaces, setWorkspaces] = useState<readonly import("@omp-studio/client-contract").MulticaWorkspace[]>([]);
   const [projects, setProjects] = useState<readonly MulticaProject[]>([]);
@@ -77,9 +74,6 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const [draftDescription, setDraftDescription] = useState("");
   const [draftPriority, setDraftPriority] = useState("none");
   const [draftAllowDuplicate, setDraftAllowDuplicate] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
-  const [cliPath, setCliPath] = useState("");
-  const [appUrl, setAppUrl] = useState("");
   const generation = useRef(0);
   const detailGeneration = useRef(0);
   const loadOnce = useRef(false);
@@ -94,7 +88,6 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
 
   const applyPreview = useCallback(() => {
     setStatusModel(previewMulticaStatus);
-    setSettings(previewMulticaSettings);
     setWorkspaces(previewMulticaWorkspaces);
     setWorkspaceId(previewMulticaWorkspaces[0]!.id);
     setProjects(previewMulticaProjects);
@@ -117,11 +110,8 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
       ]);
       const effective = nextSettings.workspaceId ?? nextStatus.workspaceId ?? workspaceList.workspaces[0]?.id;
       setStatusModel(nextStatus);
-      setSettings(nextSettings);
       setWorkspaces(workspaceList.workspaces);
       setWorkspaceId(effective);
-      setCliPath(nextSettings.cliPath ?? "");
-      setAppUrl(nextSettings.appUrl ?? "");
       setStatus("ready");
       if (!nextStatus.installed) {
         setError(nextStatus.error ?? copy("未安装 Multica CLI", "The Multica CLI is not installed"));
@@ -389,8 +379,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     setBusy(true);
     try {
       const handle = await client.command("multica.settings.set", next === undefined ? {} : { workspaceId: next });
-      const saved = await waitReceipt<MulticaSettings>(client, handle.requestId, 30_000);
-      setSettings(saved);
+      await waitReceipt(client, handle.requestId, 30_000);
     } catch (cause) {
       setWorkspaceId(previous);
       setActionError(hostErrorMessage(cause, copy("切换工作区失败", "Could not switch workspace")));
@@ -398,38 +387,6 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
       setBusy(false);
     }
   }, [client, copy, preview, workspaceId]);
-
-  const saveSettings = useCallback(async (patch: Partial<MulticaSettings>) => {
-    if (preview) {
-      setActionError(copy("演示数据不能写入；关闭预览后可用", "Demo data is read-only; turn preview off to write"));
-      return;
-    }
-    setBusy(true);
-    setActionError("");
-    try {
-      const handle = await client.command("multica.settings.set", patch);
-      const saved = await waitReceipt<MulticaSettings>(client, handle.requestId, 30_000);
-      const cliChanged = settings?.cliPath !== saved.cliPath;
-      setSettings(saved);
-      setNotice(copy("设置已保存", "Settings saved"));
-      if (cliChanged) {
-        // A new executable can change every resolved fact; drop reads and reload.
-        assigneesToken.current += 1;
-        assigneesRequested.current = false;
-        void loadOverview(true);
-        if (workspaceId !== undefined) {
-          void loadProjects(workspaceId, true);
-          void loadIssues(workspaceId, { refresh: true });
-          void loadAssignees();
-          if (selectedId !== undefined) void openIssue(selectedId, { refresh: true });
-        }
-      }
-    } catch (cause) {
-      setActionError(hostErrorMessage(cause, copy("设置保存失败", "Could not save settings")));
-    } finally {
-      setBusy(false);
-    }
-  }, [client, copy, preview, settings, workspaceId, selectedId, loadOverview, loadProjects, loadIssues, loadAssignees, openIssue]);
 
   const toggleRuns = useCallback(() => {
     if (issue === undefined) return;
@@ -488,7 +445,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   }
   if (statusModel !== undefined && !statusModel.installed) {
     return <State icon="alert" title={copy("未安装 Multica CLI", "The Multica CLI is not installed")}
-      detail={statusModel.error ?? copy("安装 multica 或在下方设置中指定可执行文件路径。", "Install multica or set its executable path below.")} />;
+      detail={statusModel.error ?? copy("请安装 multica 并确保它在 PATH 或 ~/.multica/bin 中。", "Install multica and make sure it is on PATH or in ~/.multica/bin.")} />;
   }
 
   const selectedComments = comments?.items ?? [];
@@ -498,14 +455,19 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   return <div className="multica-issues">
     <header className="mi-head">
       <span className="mi-title"><Icon name="issue" extra="sm" />{copy("Multica 工单", "Multica issues")}</span>
-      <span className="mi-head-meta">{statusModel?.user?.name ?? statusModel?.version ?? ""}</span>
+      <AppSelect className="mi-workspace" aria-label={copy("工作区", "Workspace")} value={workspaceId ?? ""}
+        disabled={preview || busy || workspaces.length === 0}
+        onChange={event => {
+          const next = event.target.value || undefined;
+          if (next !== workspaceId) void switchWorkspace(next);
+        }}>
+        {workspaces.map(workspace => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+      </AppSelect>
       {preview && marks ? <span className="mi-demo">{copy("演示", "Demo")}</span> : null}
       <button type="button" className="mi-icon" aria-label={copy("新建工单", "New issue")} data-tip={copy("新建工单", "New issue")}
         disabled={preview || busy} onClick={() => setCreating(value => !value)}><Icon name="plus" extra="sm" /></button>
       <button type="button" className="mi-icon" aria-label={copy("刷新", "Refresh")} data-tip={copy("刷新", "Refresh")}
         onClick={refreshAll}><Icon name="refresh" extra="sm" /></button>
-      <button type="button" className="mi-icon" aria-label={copy("设置", "Settings")} data-tip={copy("设置", "Settings")}
-        onClick={() => setShowSettings(value => !value)}><Icon name="settings" extra="sm" /></button>
     </header>
 
     {preview && marks ? <p className="mi-banner">{copy("演示数据只读；写入与刷新不会访问真实 Multica。", "Demo data is read-only; writes and refreshes never touch real Multica.")}</p> : null}
@@ -513,35 +475,9 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     {notice !== "" ? <p className="mi-banner mi-ok">{notice}</p> : null}
     {actionError !== "" ? <p className="mi-banner mi-error">{actionError}</p> : null}
 
-    {showSettings ? <section className="mi-settings" aria-label={copy("Multica 设置", "Multica settings")}>
-      <label>{copy("CLI 路径", "CLI path")}
-        <input value={cliPath} placeholder={copy("留空使用 PATH 或 ~/.multica/bin", "Empty uses PATH or ~/.multica/bin")} onChange={event => setCliPath(event.target.value)} />
-      </label>
-      <label>{copy("Multica 地址", "Multica URL")}
-        <input value={appUrl} placeholder="https://…" onChange={event => setAppUrl(event.target.value)} />
-      </label>
-      <label>{copy("工作区", "Workspace")}
-        <AppSelect value={workspaceId ?? ""} disabled={busy || preview} onChange={event => {
-          const next = event.target.value || undefined;
-          if (next !== workspaceId) void switchWorkspace(next);
-        }}>
-          {workspaces.map(workspace => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
-        </AppSelect>
-      </label>
-      <div className="mi-settings-actions">
-        <button type="button" className="btn small" disabled={busy || preview}
-          onClick={() => void saveSettings({
-            ...(cliPath.trim() === "" ? {} : { cliPath: cliPath.trim() }),
-            ...(appUrl.trim() === "" ? {} : { appUrl: appUrl.trim() }),
-            ...(workspaceId === undefined ? {} : { workspaceId }),
-          })}>{copy("保存设置", "Save settings")}</button>
-        <span className="mi-hint">{copy("认领与自动认领设置在认领 worker 落地后开放。", "Claim settings arrive with the claim worker.")}</span>
-      </div>
-    </section> : null}
-
     {creating ? <section className="mi-create" aria-label={copy("新建工单", "New issue")}>
-      <input className="mi-input" value={draftTitle} placeholder={copy("标题", "Title")} onChange={event => setDraftTitle(event.target.value)} autoFocus />
-      <textarea className="mi-input" value={draftDescription} placeholder={copy("描述（可选）", "Description (optional)")} rows={4} onChange={event => setDraftDescription(event.target.value)} />
+      <input className="input" value={draftTitle} placeholder={copy("标题", "Title")} onChange={event => setDraftTitle(event.target.value)} autoFocus />
+      <textarea className="input" value={draftDescription} placeholder={copy("描述（可选）", "Description (optional)")} rows={4} onChange={event => setDraftDescription(event.target.value)} />
       <div className="mi-create-row">
         <AppSelect value={projectId} onChange={event => setProjectId(event.target.value)}>
           <option value="">{copy("不归属项目", "No project")}</option>
@@ -570,7 +506,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     <div className="mi-body">
       <section className="mi-list" aria-label={copy("工单列表", "Issue list")}>
         <div className="mi-filters">
-          <input className="mi-input" value={search} placeholder={copy("搜索工单…", "Search issues…")} onChange={event => setSearch(event.target.value)} />
+          <input className="input" value={search} placeholder={copy("搜索工单…", "Search issues…")} onChange={event => setSearch(event.target.value)} />
           <AppSelect value={projectId} onChange={event => setProjectId(event.target.value)}>
             <option value="">{copy("全部项目", "All projects")}</option>
             {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
@@ -644,8 +580,8 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                   disabled={preview || busy} onClick={() => void execute({ kind: "issue.metadata.delete", issueId: issue.id, key })}><Icon name="trash" extra="sm" /></button>
               </li>)}</ul>}
             <div className="mi-inline">
-              <input className="mi-input" value={metadataKey} placeholder={copy("键", "Key")} onChange={event => setMetadataKey(event.target.value)} />
-              <input className="mi-input" value={metadataValue} placeholder={copy("值", "Value")} onChange={event => setMetadataValue(event.target.value)} />
+              <input className="input" value={metadataKey} placeholder={copy("键", "Key")} onChange={event => setMetadataKey(event.target.value)} />
+              <input className="input" value={metadataValue} placeholder={copy("值", "Value")} onChange={event => setMetadataValue(event.target.value)} />
               <button type="button" className="btn small outline" disabled={preview || busy || metadataKey.trim() === ""}
                 onClick={() => { void execute({ kind: "issue.metadata.set", issueId: issue.id, key: metadataKey.trim(), value: metadataValue }); setMetadataKey(""); setMetadataValue(""); }}>{copy("写入", "Set")}</button>
             </div>
@@ -675,7 +611,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                 }}>{copy(`展开 ${comment.replyCount} 条回复`, `Open ${comment.replyCount} replies`)}</button> : null}
               </li>)}</ul>}
             <div className="mi-comment-form">
-              <textarea className="mi-input" rows={3} value={commentDraft} placeholder={copy("写评论…", "Write a comment…")}
+              <textarea className="input" rows={3} value={commentDraft} placeholder={copy("写评论…", "Write a comment…")}
                 disabled={preview || busy} onChange={event => setCommentDraft(event.target.value)} />
               <button type="button" className="btn small" disabled={preview || busy || commentDraft.trim() === ""}
                 onClick={() => { void execute({ kind: "issue.comment.add", issueId: issue.id, body: commentDraft }).then(result => { if (result !== undefined) setCommentDraft(""); }); }}>
