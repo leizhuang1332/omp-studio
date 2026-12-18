@@ -15,13 +15,15 @@ export function gitClientDouble() {
   const listeners = new Map<string, ReceiptListener>();
   let sequence = 0;
   const command = vi.fn(async () => ({ requestId: `request-${++sequence}` }));
+  const query = vi.fn(async (_name: string, _input?: unknown) => ({ nodes: [] as unknown[] }));
   const subscribe = vi.fn((scope: { requestId: string }, listener: ReceiptListener) => {
     listeners.set(scope.requestId, listener);
     return () => { listeners.delete(scope.requestId); };
   });
   return {
-    client: { command, subscribe } as unknown as StudioClient,
+    client: { command, query, subscribe } as unknown as StudioClient,
     command,
+    query,
     listeners,
     /** Deliver a terminal receipt for a command that is waiting on it. */
     settle(receipt: TestReceipt) {

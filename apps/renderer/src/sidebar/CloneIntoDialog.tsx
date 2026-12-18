@@ -1,5 +1,7 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { WorkspaceFileNode } from "@omp-studio/client-contract";
 import type { RepoPoolEntry } from "../../../desktop/src/repo-pool-shared";
+import { hostErrorMessage } from "../hostError";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import type { I18nContextValue } from "../i18n/types";
@@ -20,6 +22,8 @@ export interface CloneIntoSubmit {
   readonly directoryName: string;
   readonly fromBranch: string;
   readonly toBranch: string;
+  /** 接收克隆的项目内目录（工作区相对路径）；undefined = 项目根。 */
+  readonly parentPath: string | undefined;
 }
 
 /** 克隆进度事件里与显示有关的部分；由 `operation.progress` 按 requestId 归到某一行。 */
@@ -75,13 +79,15 @@ const rowText = (row: CloneIntoRow, t: I18nContextValue["t"]): string => {
  * From / To 分支名，并写明会落到哪个目录；开始后逐行显示克隆进度。
  * 外壳、焦点圈定与 Esc 行为照 MoveProjectDialog；预览与真实模式共用。
  */
-export function CloneIntoDialog({ parentPath, rows, busy, error, onConfirm, onCancelClone, onClose }: {
+export function CloneIntoDialog({ parentPath, rows, busy, error, loadDirectories, onConfirm, onCancelClone, onClose }: {
   /** 文件树里选中的目录（工作区相对路径）；undefined = 项目根。 */
   parentPath: string | undefined;
   /** 批量克隆的逐行状态；undefined = 还没开始。 */
   rows: readonly CloneIntoRow[] | undefined;
   busy: boolean;
   error?: string | undefined;
+  /** 列出项目内某个目录（undefined = 项目根）的节点；预览与真实模式各注入一份。 */
+  loadDirectories: (path: string | undefined) => Promise<readonly WorkspaceFileNode[]>;
   onConfirm: (input: CloneIntoSubmit) => void;
   /** 中止在途的克隆；还有排队中的仓库时按钮写成「取消剩余的克隆」。 */
   onCancelClone: () => void;
@@ -95,6 +101,11 @@ export function CloneIntoDialog({ parentPath, rows, busy, error, onConfirm, onCa
   const [directoryName, setDirectoryName] = useState("");
   const [fromBranch, setFromBranch] = useState("");
   const [toBranch, setToBranch] = useState("");
+  const [destination, setDestination] = useState<string | undefined>(parentPath || undefined);
+  const [browsing, setBrowsing] = useState(false);
+  const [browsePath, setBrowsePath] = useState<string | undefined>(undefined);
+  const [directories, setDirectories] = useState<readonly WorkspaceFileNode[] | null>(null);
+  const [browseError, setBrowseError] = useState<string | undefined>(undefined);
   const picker = useRef<RepoPickerHandle>(null);
   const form = useRef<HTMLFormElement>(null);
   // 已选仓库时输入框只是筛选关键字，不再当成一个手输地址。
@@ -109,16 +120,41 @@ export function CloneIntoDialog({ parentPath, rows, busy, error, onConfirm, onCa
   // 窗口已经给了标题栏、Esc 和 Tab 圈定；内容只管字段和批量进度。
   useLayoutEffect(() => { picker.current?.focus(); }, []);
   useLayoutEffect(() => { if (busy) form.current?.focus(); }, [busy]);
+  useEffect(() => { if (locked) setBrowsing(false); }, [locked]);
+  useEffect(() => {
+    if (!browsing) return;
+    let current = true;
+    setDirectories(null);
+    setBrowseError(undefined);
+    loadDirectories(browsePath).then(
+      nodes => { if (current) setDirectories(nodes.filter(node => node.type === "dir")); },
+      error => { if (current) setBrowseError(hostErrorMessage(error, t("forkExt.cloneInto.destinationLoadFailed"))); },
+    );
+    return () => { current = false; };
+  }, [browsing, browsePath, loadDirectories, t]);
+  const openDestinationPicker = () => {
+    if (locked) return;
+    setBrowsePath(destination);
+    setBrowsing(true);
+  };
+  const pickDestination = () => {
+    setDestination(browsePath);
+    setBrowsing(false);
+  };
+  const destinationSegments = browsePath ? browsePath.split("/") : [];
+  const parentBrowsePath = destinationSegments.length ? destinationSegments.slice(0, -1).join("/") || undefined : undefined;
 
   return <form ref={form} tabIndex={-1} className="clone-into-dialog clone-into-content" aria-busy={busy}
       aria-labelledby={id + "-title"} aria-describedby={id + "-destination"}
       onSubmit={event => {
         event.preventDefault();
-        if (!locked && ready) onConfirm({ repositories, url: typedUrl, directoryName: directoryName.trim(), fromBranch: fromBranch.trim(), toBranch: toBranch.trim() });
+        if (!locked && ready) onConfirm({ repositories, url: typedUrl, directoryName: directoryName.trim(), fromBranch: fromBranch.trim(), toBranch: toBranch.trim(), parentPath: destination });
       }}
       onKeyDown={event => {
-        // 停靠层的 Esc 关窗口；忙的时候先中止在途克隆，不直接关掉。
         if (event.key !== "Escape") return;
+        // 先收起落点选择器，不关整个弹框。
+        if (browsing) { event.preventDefault(); event.stopPropagation(); setBrowsing(false); return; }
+        // 停靠层的 Esc 关窗口；忙的时候先中止在途克隆，不直接关掉。
         event.stopPropagation();
         if (busy) { event.preventDefault(); onCancelClone(); }
         else onClose();
@@ -127,7 +163,53 @@ export function CloneIntoDialog({ parentPath, rows, busy, error, onConfirm, onCa
         <span className="clone-into-icon" aria-hidden="true"><Icon name="branch" /></span>
         <div className="clone-into-title">
           <h2 id={id + "-title"}>{t("forkExt.cloneInto.dialogTitle")}</h2>
-          <p id={id + "-destination"} className="create-branch-sub">{t("forkExt.cloneInto.destination", { path: parentPath ?? t("forkExt.cloneInto.projectRoot") })}</p>
+          <div className="clone-into-destination-row">
+            <p id={id + "-destination"} className="create-branch-sub">{t("forkExt.cloneInto.destination", { path: destination ?? t("forkExt.cloneInto.projectRoot") })}</p>
+            <button type="button" className="btn outline clone-into-destination-change" disabled={locked} aria-expanded={browsing}
+              onClick={() => { if (browsing) setBrowsing(false); else openDestinationPicker(); }}>
+              <Icon name="folder" extra="sm" />{t("forkExt.cloneInto.destinationChange")}
+            </button>
+          </div>
+          {browsing ? (
+            <div className="clone-into-dest-picker" role="group" aria-label={t("forkExt.cloneInto.destinationPickerTitle")}>
+              <div className="clone-into-dest-bar">
+                <button type="button" className="btn outline clone-into-dest-up" disabled={browsePath === undefined}
+                  onClick={() => setBrowsePath(parentBrowsePath)}>
+                  {t("forkExt.cloneInto.destinationUp")}
+                </button>
+                <nav className="clone-into-dest-crumbs" aria-label={t("forkExt.cloneInto.destinationCrumbs")}>
+                  <button type="button" className="clone-into-dest-crumb" aria-current={browsePath === undefined ? "location" : undefined}
+                    onClick={() => setBrowsePath(undefined)}>{t("forkExt.cloneInto.destinationRoot")}</button>
+                  {destinationSegments.map((segment, index) => {
+                    const path = destinationSegments.slice(0, index + 1).join("/");
+                    return <span key={path} className="clone-into-dest-crumb-wrap">
+                      <span aria-hidden="true" className="clone-into-dest-sep">/</span>
+                      <button type="button" className="clone-into-dest-crumb" aria-current={path === browsePath ? "location" : undefined}
+                        onClick={() => setBrowsePath(path)}>{segment}</button>
+                    </span>;
+                  })}
+                </nav>
+              </div>
+              <ul className="clone-into-dest-list" aria-label={t("forkExt.cloneInto.destinationPickerTitle")}>
+                {directories === null && browseError === undefined ? <li className="clone-into-dest-note" role="status">{t("forkExt.cloneInto.destinationLoading")}</li> : null}
+                {browseError ? <li className="clone-into-dest-note clone-into-dest-error" role="alert"><Icon name="alert" extra="sm" />{browseError}</li> : null}
+                {directories?.map(node => (
+                  <li key={node.path}>
+                    <button type="button" className="clone-into-dest-row" onClick={() => setBrowsePath(node.path)}>
+                      <Icon name="folder" extra="sm" /><span>{node.name}</span>
+                    </button>
+                  </li>
+                ))}
+                {directories !== null && directories.length === 0 ? <li className="clone-into-dest-note">{t("forkExt.cloneInto.destinationEmpty")}</li> : null}
+              </ul>
+              <div className="clone-into-dest-foot">
+                <button type="button" className="btn outline" onClick={() => setBrowsing(false)}>{t("common.cancel")}</button>
+                <button type="button" className="btn solid primary" disabled={browseError !== undefined} onClick={pickDestination}>
+                  {t("forkExt.cloneInto.destinationSelect")}
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
       <div className="create-project-body">

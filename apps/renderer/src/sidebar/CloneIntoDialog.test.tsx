@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
+import type { WorkspaceFileNode } from "@omp-studio/client-contract";
 import type { RepoPoolApi, RepoPoolEntry } from "../../../desktop/src/repo-pool-shared";
 import { I18nProvider } from "../i18n";
 import { CloneIntoDialog, type CloneIntoRow } from "./CloneIntoDialog";
@@ -21,7 +22,7 @@ const bridge: RepoPoolApi = {
 afterEach(() => { cleanup(); globalThis.ompStudioRepoPool = undefined; });
 
 function tree(language: "zh" | "en", overrides: Partial<ComponentProps<typeof CloneIntoDialog>> = {}) {
-  return <I18nProvider forcedLanguage={language}><CloneIntoDialog parentPath="libs" rows={undefined} busy={false} onConfirm={() => {}} onCancelClone={() => {}} onClose={() => {}} {...overrides} /></I18nProvider>;
+  return <I18nProvider forcedLanguage={language}><CloneIntoDialog parentPath="libs" rows={undefined} busy={false} loadDirectories={async () => []} onConfirm={() => {}} onCancelClone={() => {}} onClose={() => {}} {...overrides} /></I18nProvider>;
 }
 
 const dialog = () => document.querySelector<HTMLElement>(".clone-into-content")!;
@@ -51,7 +52,42 @@ it("states the destination, needs a repository or a typed address, and keeps typ
   expect(button("Clone").disabled).toBe(false);
   fireEvent.click(button("Clone"));
   expect(confirm).toHaveBeenCalledTimes(1);
-  expect(confirm).toHaveBeenCalledWith({ repositories: [], url: "https://example.invalid/acme/widgets", directoryName: "shared widgets", fromBranch: "develop", toBranch: "feature/x" });
+  expect(confirm).toHaveBeenCalledWith({ repositories: [], url: "https://example.invalid/acme/widgets", directoryName: "shared widgets", fromBranch: "develop", toBranch: "feature/x", parentPath: "libs" });
+});
+
+it("lets the user reselect the destination folder inside the project and keeps it across a language switch", async () => {
+  const confirm = vi.fn();
+  const nodes: WorkspaceFileNode[] = [
+    { type: "dir", name: "libs", path: "libs" },
+    { type: "dir", name: "apps", path: "apps" },
+  ];
+  const loadDirectories = vi.fn(async (path: string | undefined): Promise<readonly WorkspaceFileNode[]> => {
+    if (path === undefined) return nodes;
+    if (path === "libs") return [{ type: "dir", name: "vendor", path: "libs/vendor" }];
+    return [];
+  });
+  const view = render(tree("zh", { loadDirectories, onConfirm: confirm }));
+  fireEvent.change(picker(), { target: { value: "https://example.invalid/acme/widgets.git" } });
+  fireEvent.click(button("更改"));
+  await waitFor(() => expect(loadDirectories).toHaveBeenCalledWith("libs"));
+  fireEvent.click(await screen.findByRole("button", { name: "vendor" }));
+  await waitFor(() => expect(loadDirectories).toHaveBeenCalledWith("libs/vendor"));
+  fireEvent.click(button("返回上级"));
+  await waitFor(() => expect(loadDirectories).toHaveBeenLastCalledWith("libs"));
+  // Esc 只收起目录选择器，不关整个弹框。
+  fireEvent.keyDown(dialog(), { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "选择此目录" })).toBeNull();
+  expect(button("克隆")).toBeTruthy();
+  fireEvent.click(button("更改"));
+  await screen.findByRole("button", { name: "vendor" });
+  fireEvent.click(button("vendor"));
+  await waitFor(() => expect(loadDirectories).toHaveBeenLastCalledWith("libs/vendor"));
+  fireEvent.click(button("选择此目录"));
+  expect(dialog().textContent).toContain("将克隆到：libs/vendor");
+  view.rerender(tree("en", { loadDirectories, onConfirm: confirm }));
+  expect(dialog().textContent).toContain("Clones into: libs/vendor");
+  fireEvent.click(screen.getByRole("button", { name: "Clone" }));
+  expect(confirm.mock.calls[0]?.[0]).toMatchObject({ parentPath: "libs/vendor" });
 });
 
 it("submits the repositories picked from the pool as a batch and drops the folder name", async () => {
@@ -67,7 +103,7 @@ it("submits the repositories picked from the pool as a batch and drops the folde
   expect(dialog().textContent).toContain("From 与「分支名」对每个选中的仓库生效。");
   fireEvent.click(button("克隆（2）"));
   expect(confirm).toHaveBeenCalledTimes(1);
-  expect(confirm.mock.calls[0]?.[0]).toEqual({ repositories: [POOL[0], POOL[1]], url: "", directoryName: "", fromBranch: "", toBranch: "" });
+  expect(confirm.mock.calls[0]?.[0]).toEqual({ repositories: [POOL[0], POOL[1]], url: "", directoryName: "", fromBranch: "", toBranch: "", parentPath: "libs" });
 });
 
 it("treats the typed text as a filter, not as another repository, once repositories are picked", async () => {
@@ -82,7 +118,7 @@ it("treats the typed text as a filter, not as another repository, once repositor
   expect(picker().placeholder).toBe("已选 1 个仓库，输入关键字可继续筛选");
   expect(button("克隆").disabled).toBe(false);
   fireEvent.click(button("克隆"));
-  expect(confirm.mock.calls[0]?.[0]).toEqual({ repositories: [POOL[0]], url: "", directoryName: "", fromBranch: "", toBranch: "" });
+  expect(confirm.mock.calls[0]?.[0]).toEqual({ repositories: [POOL[0]], url: "", directoryName: "", fromBranch: "", toBranch: "", parentPath: "libs" });
 });
 
 it("keeps the folder name for a single repository and passes it along", async () => {
@@ -94,7 +130,7 @@ it("keeps the folder name for a single repository and passes it along", async ()
   fireEvent.click(within(list).getByRole("option", { name: /order-center/ }));
   fireEvent.change(textbox("目录名"), { target: { value: "orders" } });
   fireEvent.click(button("克隆"));
-  expect(confirm.mock.calls[0]?.[0]).toEqual({ repositories: [POOL[0]], url: "", directoryName: "orders", fromBranch: "", toBranch: "" });
+  expect(confirm.mock.calls[0]?.[0]).toEqual({ repositories: [POOL[0]], url: "", directoryName: "orders", fromBranch: "", toBranch: "", parentPath: "libs" });
 });
 
 it("shows per-repository progress while busy, cancels instead of closing, and offers only Close after a failure", () => {

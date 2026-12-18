@@ -91,6 +91,35 @@ it("clones into the selected folder, then refreshes the tree and follows the new
   expect(onNotice).not.toHaveBeenCalled();
 });
 
+it("clones into the destination reselected inside the dialog", async () => {
+  const { client, command, query, settle, listeners } = gitClientDouble();
+  query.mockImplementation(async (_name: string, input?: unknown) => {
+    const parsed = input as { workspaceId: string; path?: string };
+    return {
+      workspaceId: parsed.workspaceId,
+      nodes: parsed.path === undefined
+        ? [{ type: "dir", name: "libs", path: "libs" }, { type: "dir", name: "apps", path: "apps" }]
+        : [{ type: "dir", name: "vendor", path: "libs/vendor" }],
+    };
+  });
+  mount(<ExplorerCloneInto client={client} workspaceId={workspaceId} parentPath="libs" onCreated={() => {}} />);
+  fireEvent.click(button("克隆到此处"));
+  flush(); flush();
+  fireEvent.change(picker(), { target: { value: "https://example.invalid/acme/widgets.git" } });
+  fireEvent.click(button("更改"));
+  await waitFor(() => expect(query).toHaveBeenCalledWith("workspace.fileTree", { workspaceId, path: "libs" }));
+  fireEvent.click(await screen.findByRole("button", { name: "vendor" }));
+  await waitFor(() => expect(query).toHaveBeenCalledWith("workspace.fileTree", { workspaceId, path: "libs/vendor" }));
+  fireEvent.click(button("选择此目录"));
+  fireEvent.click(button("克隆"));
+  await vi.waitFor(() => expect(listeners.size).toBe(1));
+  expect(command).toHaveBeenCalledWith("git.execute", {
+    workspaceId, operation: { kind: "cloneInto", url: "https://example.invalid/acme/widgets.git", parentPath: "libs/vendor" },
+  });
+  settle({ requestId: "request-1", status: "completed", result: { operation: "cloneInto", message: "Repository cloned", workspaceId, path: "libs/vendor/widgets" } });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
 it("sends the From and To branches with the clone", async () => {
   const { client, command, settle, listeners } = gitClientDouble();
   mount(<ExplorerCloneInto client={client} workspaceId={workspaceId} parentPath="libs" onCreated={() => {}} />);

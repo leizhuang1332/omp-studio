@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CommandRequestId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { CommandRequestId, StudioClient, WorkspaceFileNode, WorkspaceId } from "@omp-studio/client-contract";
 import { useConversationView } from "../conversationWorkspace/Context";
 import { useDockEngine } from "../dock/DockContext";
 import { locatePanel } from "../dock/model";
@@ -8,6 +8,7 @@ import { revealWorkspaceFile } from "../fileBrowser/fileBrowserLinks";
 import { hostErrorMessage } from "../hostError";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
+import { getPreviewFileTree, type PreviewFileNode } from "../preview/fixtures";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 import { CloneIntoDialog, type CloneIntoProgress, type CloneIntoRow, type CloneIntoSubmit } from "./CloneIntoDialog";
@@ -37,6 +38,26 @@ function sshHost(url: string | undefined): string | undefined {
   }
 }
 
+/** 预览模式下的目录列表：从演示文件树里只保留目录，结构对齐 `workspace.fileTree`。 */
+function previewDirectories(zh: boolean, path: string | undefined): readonly WorkspaceFileNode[] {
+  const convert = (nodes: readonly PreviewFileNode[], base: string): WorkspaceFileNode[] => nodes.flatMap(node => {
+    if (node.type !== "dir") return [];
+    const nodePath = base ? `${base}/${node.name}` : node.name;
+    return [{ type: "dir" as const, name: node.name, path: nodePath, ...(node.children ? { children: convert(node.children, nodePath) } : {}) }];
+  });
+  const find = (nodes: readonly WorkspaceFileNode[], target: string): WorkspaceFileNode | undefined => {
+    for (const node of nodes) {
+      if (node.path === target) return node;
+      const found = node.children ? find(node.children, target) : undefined;
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const root = convert(getPreviewFileTree(zh), "");
+  if (!path) return root;
+  return find(root, path)?.children ?? [];
+}
+
 /**
  * [fork] Explorer 工具栏「克隆到此处」：把远程仓库克隆到当前项目选中的目录下
  * （没选中目录 = 项目根）。落点与「新建文件 / 新建文件夹」一致，不注册成新项目。
@@ -57,7 +78,7 @@ export function ExplorerCloneInto({ client, workspaceId, parentPath, disabled, o
   /** 预览模式的演示提示；真实模式不使用。 */
   onNotice?: (message: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const { preview, marks } = usePreviewMode();
   const executionTarget = useExecutionTarget();
   const view = useConversationView();
@@ -86,6 +107,13 @@ export function ExplorerCloneInto({ client, workspaceId, parentPath, disabled, o
     store.dispatch({ type: "hide", panels: ["clone-into"] });
   };
   const close = () => { if (!busy) hide(); };
+  const loadDirectories = useCallback(async (path: string | undefined): Promise<readonly WorkspaceFileNode[]> => {
+    const currentWorkspaceId = workspaceId as WorkspaceId | undefined;
+    if (currentWorkspaceId === undefined) return [];
+    if (preview) return previewDirectories(resolvedLanguage === "zh", path);
+    const model = await client.query("workspace.fileTree", path ? { workspaceId: currentWorkspaceId, path } : { workspaceId: currentWorkspaceId });
+    return model.nodes;
+  }, [client, preview, resolvedLanguage, workspaceId]);
 
   /** 每个仓库一个命令、一个 requestId；一个结束就从队列补下一个，单个失败不影响其余。 */
   const cloneAll = async (items: CloneItem[], shared: { workspaceId: WorkspaceId; parentPath: string | undefined; fromBranch: string | undefined; toBranch: string | undefined }): Promise<void> => {
@@ -169,13 +197,14 @@ export function ExplorerCloneInto({ client, workspaceId, parentPath, disabled, o
   const confirm = async (input: CloneIntoSubmit): Promise<void> => {
     if (workspaceId === undefined) return;
     const count = input.repositories.length + (input.url ? 1 : 0);
+    const destination = input.parentPath || undefined;
     if (preview) {
       // 预览只改本地界面：有演示标记时提示一句落点（To 会新建分支时带上分支名），不调 Host。
       const created = input.toBranch && input.toBranch !== input.fromBranch ? t("forkExt.cloneInto.demoBranch", { branch: input.toBranch }) : "";
       if (marks) {
         const path = count > 1
-          ? parentPath ?? t("forkExt.cloneInto.projectRoot")
-          : [parentPath, input.directoryName || input.repositories[0]?.name || "repository"].filter(Boolean).join("/");
+          ? destination ?? t("forkExt.cloneInto.projectRoot")
+          : [destination, input.directoryName || input.repositories[0]?.name || "repository"].filter(Boolean).join("/");
         onNotice?.(count > 1 ? t("forkExt.cloneInto.demoBatch", { count, path }) : t("forkExt.cloneInto.demo", { path }) + created);
       }
       hide();
@@ -193,7 +222,7 @@ export function ExplorerCloneInto({ client, workspaceId, parentPath, disabled, o
     sshDownHosts.current.clear();
     setBusy(true);
     setError(undefined);
-    await cloneAll(items, { workspaceId: workspaceId as WorkspaceId, parentPath, fromBranch: input.fromBranch || undefined, toBranch: input.toBranch || undefined });
+    await cloneAll(items, { workspaceId: workspaceId as WorkspaceId, parentPath: destination, fromBranch: input.fromBranch || undefined, toBranch: input.toBranch || undefined });
   };
 
   const cancel = async (): Promise<void> => {
@@ -271,6 +300,7 @@ export function ExplorerCloneInto({ client, workspaceId, parentPath, disabled, o
       <PanelRegistration panels={{
         "clone-into": () => open && workspaceId !== undefined ? (
           <CloneIntoDialog key={openKey} parentPath={parentPath} rows={rows} busy={busy} error={error}
+            loadDirectories={loadDirectories}
             onConfirm={input => void confirm(input)} onCancelClone={() => void cancel()}
             onClose={close} />
         ) : null,
