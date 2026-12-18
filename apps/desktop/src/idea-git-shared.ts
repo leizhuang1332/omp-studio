@@ -242,30 +242,8 @@ export interface IdeaGitDiff {
   readonly truncated: boolean;
 }
 
-/** 一行的归属：它是哪次提交写下的。 */
-export interface IdeaGitBlameLine {
-  /** 行号，从 1 开始。 */
-  readonly number: number;
-  readonly text: string;
-  /** 写下这一行的提交；还没提交的行是 40 个 0。 */
-  readonly oid: string;
-  readonly author: string;
-  /** ISO 8601 的作者时间。 */
-  readonly authoredAt: string;
-  /** 那次提交的标题。 */
-  readonly summary: string;
-  /** 这一行在那次提交里的路径；之后改过名就不一样。 */
-  readonly path: string;
-}
-
-/** 一个文件在工作区或某个提交里的逐行归属。 */
-export interface IdeaGitBlame {
-  readonly lines: readonly IdeaGitBlameLine[];
-  /** 二进制文件，没有逐行归属。 */
-  readonly binary: boolean;
-  /** 文件太大，没有取到。 */
-  readonly truncated: boolean;
-}
+/** 工作区里的差异看哪一层：已暂存（index 相对 HEAD）、未暂存（工作区相对 index）或未跟踪文件。 */
+export type IdeaGitDiffScope = "staged" | "unstaged" | "untracked";
 
 export type IdeaGitRequest =
   | { readonly kind: "refs"; readonly requestId: string; readonly repositoryRoot: string }
@@ -292,9 +270,9 @@ export type IdeaGitRequest =
   | { readonly kind: "watch"; readonly requestId: string; readonly workspaceRoot: string; readonly units: readonly IdeaGitWatchUnit[] }
   | { readonly kind: "details"; readonly requestId: string; readonly repositoryRoot: string; readonly oid: string }
   /** 某个文件在这个提交里的差异。 */
-  | { readonly kind: "diff"; readonly requestId: string; readonly repositoryRoot: string; readonly oid: string; readonly path: string; readonly oldPath?: string | undefined }
-  /** 一个文件的逐行归属；不带 oid 就是工作区里的这个文件。 */
-  | { readonly kind: "blame"; readonly requestId: string; readonly repositoryRoot: string; readonly path: string; readonly oid?: string | undefined };
+  | { readonly kind: "diff"; readonly requestId: string; readonly repositoryRoot: string; readonly oid: string; readonly scope?: undefined; readonly path: string; readonly oldPath?: string | undefined }
+  /** 工作区里的某个文件当前未提交的差异。 */
+  | { readonly kind: "diff"; readonly requestId: string; readonly repositoryRoot: string; readonly oid?: undefined; readonly scope: IdeaGitDiffScope; readonly path: string; readonly oldPath?: string | undefined };
 
 export interface IdeaGitResponseMap {
   /** 目录不属于任何 Git 仓库时为 undefined。 */
@@ -305,7 +283,6 @@ export interface IdeaGitResponseMap {
   watch: { readonly watching: number };
   details: IdeaGitCommitDetails;
   diff: IdeaGitDiff;
-  blame: IdeaGitBlame;
 }
 
 export interface IdeaGitProgress {

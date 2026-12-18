@@ -229,9 +229,8 @@
 | `apps/desktop/src/idea-git-refs.ts` | 引擎：HEAD、分支、标签、远程 |
 | `apps/desktop/src/idea-git-log.ts`、`idea-git-graph.ts`、`idea-git-filter.ts` | 引擎：提交日志、四类过滤器的求值、提交图的排版 |
 | `apps/desktop/src/idea-git-index.ts` | 引擎：磁盘索引，位置 `stateRoot/idea-git/` |
-| `apps/desktop/src/idea-git-details.ts` | 引擎：提交详情和 Diff。差异从仓库顶层跑，路径相对顶层 |
-| `apps/desktop/src/idea-git-blame.ts` | 引擎：逐行归属。从仓库顶层跑，路径相对顶层 |
-| `apps/desktop/src/idea-git-toplevel.ts` | 引擎：一个目录所在仓库的顶层目录，按目录记住最近问过的几个。工作区根目录是仓库的子目录时，取差异、取归属靠它找对地方 |
+| `apps/desktop/src/idea-git-details.ts` | 引擎：提交详情和 Diff（提交内与工作区未提交）。差异从仓库顶层跑，路径相对顶层 |
+| `apps/desktop/src/idea-git-toplevel.ts` | 引擎：一个目录所在仓库的顶层目录，按目录记住最近问过的几个。工作区根目录是仓库的子目录时，取差异靠它找对地方 |
 | `apps/desktop/src/idea-git-repositories.ts` | 引擎：发现工作区里的仓库和 worktree（根目录自己不是仓库的根、却在某个仓库里面时让 git 往上找），按公共目录合并成日志单元，标出哪些 worktree 能写。IdeaGit 里唯一读目录的文件 |
 | `apps/desktop/src/idea-git-watch.ts` | 引擎：每个日志单元一套磁盘监视，防抖后通知。IdeaGit 里唯一做磁盘监视的文件，句柄一律 `unref()` |
 | `apps/desktop/src/idea-git-log-view.ts` | 引擎：合并时间线（各单元的历史拼起来排一次），按窗口出行。日志只有这一种看法，不分段 |
@@ -246,8 +245,7 @@
 | `apps/renderer/src/ideaGit/useIdeaGitWorkTrees.ts` | 各个仓库的上游读模型（`git.repository.get` 带 `repositoryPath`），给未提交的更改和写操作的对话框用 |
 | `apps/renderer/src/ideaGit/branches/{BranchesPane.tsx,branchTree.ts}` | 分支树；顶上按关键词筛选（匹配完整引用名，保留通向匹配项的目录）；右键一行给出针对它的操作（本地分支可以推送到它的上游所在的远程），双击一行让提交日志只看它能到达的提交，并把这一行标出来。右键分组的标题给出不针对某个具体引用的操作（本地分支：新建分支、贮藏三项；远程分支：抓取、拉取、添加远程；标签：新建标签），右键某个远程那一行给出只对它的抓取、改地址、删除；一个远程都没有时「远程分支」这一组也留着 |
 | `apps/renderer/src/ideaGit/log/*` | 提交日志：按窗口累加（`useIdeaGitLog.ts`，合并时间线一个窗口），摊成提交行（`logRows.ts`），虚拟列表和提交图 |
-| `apps/renderer/src/ideaGit/details/*` | 提交说明、变更文件树；点文件在停靠层的聚焦浮窗（`idea-git-diff` 面板）里看 Diff，提交说明和变更文件之间能拖动；没有选中提交时放未提交的更改，一个单元里能写的不止一个 worktree 时在上面换操作目标。`DiffDialog.tsx` 的工具栏照 IDEA 的 Repository Diff：上一个、下一个差异，比较上一个、下一个文件，并排、统一两种查看器；窗口本身用原生标题栏、拖动、缩放、Esc 和焦点循环。版面沿用 Changes 面板的 `.ch-toolbar`、`.ch-detail-head`、`.dl` 行和词级 `mark`；`DiffView.tsx` 画两种视图，`diffModel.ts` 把统一差异整理成一处处的差异和并排的行，`wordDiff.ts` 按词比出改动过的字。变更文件树按 IDEA 的紧凑目录树合并单链目录；日志表头每列可拖宽，宽度记在 `omp.ideaGit.layout` 的 `columns` 里 |
-| `apps/renderer/src/ideaGit/blame/BlameView.tsx` | 逐行归属视图。入口：未提交的更改每一行的「归属」 |
+| `apps/renderer/src/ideaGit/details/*` | 提交说明、变更文件树；点文件在停靠层的聚焦浮窗（`idea-git-diff` 面板）里看 Diff，提交说明和变更文件之间能拖动；没有选中提交时放未提交的更改，点文件同样在差异浮窗里看它当前的工作区差异，一个单元里能写的不止一个 worktree 时在上面换操作目标。`DiffDialog.tsx` 的工具栏照 IDEA 的 Repository Diff：上一个、下一个差异，比较上一个、下一个文件，并排、统一两种查看器；窗口本身用原生标题栏、拖动、缩放、Esc 和焦点循环。版面沿用 Changes 面板的 `.ch-toolbar`、`.ch-detail-head`、`.dl` 行和词级 `mark`；`DiffView.tsx` 画两种视图，`diffModel.ts` 把统一差异整理成一处处的差异和并排的行，`wordDiff.ts` 按词比出改动过的字。变更文件树按 IDEA 的紧凑目录树合并单链目录；日志表头每列可拖宽，宽度记在 `omp.ideaGit.layout` 的 `columns` 里 |
 | `apps/renderer/src/ideaGit/filters/*` | 过滤栏和过滤状态。仓库过滤的弹层最上面是「全选」，跟着各个仓库的复选框走（全勾、全不勾、勾了一部分是不定）；按住 Ctrl 单击一个仓库只留它一个。一个都不勾时三栏都写「没有勾选仓库」 |
 | `apps/renderer/src/ideaGit/actions/*` | 写操作：操作定义（`operations.ts`）、对话框（可能落在几个仓库上时先选仓库；一个单元里能写的不止一个 worktree 时选操作目标）、流程（`useGitAction.ts`，逐个仓库执行、逐个汇报）。`gitExecute.ts` 是唯一调用上游写入口的文件。入口在具体的分支、标签、提交上，也在左栏分组的标题和某个远程那一行的右键菜单里 |
 | `apps/renderer/src/ideaGit/changes/*` | 未提交的更改：暂存、取消暂存、丢弃、提交（可 amend） |

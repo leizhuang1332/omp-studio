@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import type { WorkspaceId } from "@omp-studio/client-contract";
+import type { GitFileChange, WorkspaceId } from "@omp-studio/client-contract";
 
-import type { IdeaGitChange, IdeaGitRepositoryUnit } from "../../../../desktop/src/idea-git-shared";
+import type { IdeaGitChange, IdeaGitChangeStatus, IdeaGitDiffScope, IdeaGitRepositoryUnit } from "../../../../desktop/src/idea-git-shared";
 import { AppSelect } from "../../AppSelect";
 import { useDockEngine } from "../../dock/DockContext";
 import { PanelRegistration } from "../../dock/PanelRegistration";
@@ -12,8 +12,7 @@ import type { ClientStateSource } from "../../workbench/types";
 import { ActionMenu } from "../actions/ActionMenu";
 import { useActions } from "../actions/ActionsContext";
 import type { ActionId } from "../actions/operations";
-import { BlameView } from "../blame/BlameView";
-import { ChangesPane } from "../changes/ChangesPane";
+import { ChangesPane, groupChanges, type ChangeGroupId } from "../changes/ChangesPane";
 import { commitDateLabel } from "../log/commitDate";
 import type { LogSelection } from "../log/logRows";
 import { CHANGES_MIN, MESSAGE_DEFAULT, MESSAGE_MIN, type DiffViewerMode } from "../layout";
@@ -23,7 +22,7 @@ import type { IdeaGitWorkTrees } from "../useIdeaGitWorkTrees";
 import { ChangesTree } from "./ChangesTree";
 import { changeRows } from "./fileTree";
 import { DiffDialog } from "./DiffDialog";
-import { readFailure, useIdeaGitBlame, useIdeaGitDetails } from "./useIdeaGitQuery";
+import { readFailure, useIdeaGitDetails } from "./useIdeaGitQuery";
 
 const CLOCK_LOCALE = { zh: "zh-CN", en: "en-US" } as const;
 const NO_CHANGES: readonly IdeaGitChange[] = [];
@@ -58,14 +57,33 @@ export interface DetailsPaneProps {
   readonly actionsEnabled: boolean;
   /** 一项写操作成功之后：刷新分支树、提交日志和未提交的更改。 */
   readonly onChanged: () => void;
-  /** 在归属里点了一行：日志跳到写下它的提交，带着它在哪个单元里。 */
-  readonly onSelectCommit: (selection: LogSelection) => void;
   /** 回到未提交的更改：日志里不再选中提交。 */
   readonly onShowChanges: () => void;
 }
 
 /** 选中的变更文件，记着它属于哪个提交和单元：差异按它读，换了提交或工作区就不再选中。 */
 type Picked = IdeaGitChange & { readonly oid: string; readonly repositoryRoot: string | undefined };
+const NO_UNCOMMITTED: readonly GitFileChange[] = [];
+const GROUP_SCOPE: Record<ChangeGroupId, IdeaGitDiffScope> = { staged: "staged", unstaged: "unstaged", untracked: "untracked" };
+
+/** 未提交变更的 GitFileChange 转成详情和差异窗口用的变更形状：按所在的组取暂存区或工作区的状态。 */
+function toIdeaChange(change: GitFileChange, group: ChangeGroupId): IdeaGitChange {
+  const state = group === "staged" ? change.index : change.worktree;
+  const status: IdeaGitChangeStatus = change.conflicted || state === "conflicted"
+    ? "unmerged"
+    : state === "untracked"
+      ? "added"
+      : state === "unmodified"
+        ? "unknown"
+        : state;
+  return { path: change.path, status, ...(change.originalPath === undefined ? {} : { oldPath: change.originalPath }) };
+}
+
+interface UncommittedPick {
+  readonly file: IdeaGitChange;
+  readonly group: ChangeGroupId;
+  readonly repositoryRoot: string | undefined;
+}
 
 interface UncommittedProps {
   readonly client: ClientStateSource;
@@ -78,27 +96,55 @@ interface UncommittedProps {
   /** 同上：选中的操作目标 worktree，和换一个。 */
   readonly target: string | undefined;
   readonly onTarget: (root: string) => void;
+  readonly viewer: DiffViewerMode;
+  readonly onViewer: (mode: DiffViewerMode) => void;
   readonly visible: boolean;
   readonly workTrees: IdeaGitWorkTrees;
   readonly actionsEnabled: boolean;
   readonly onChanged: () => void;
-  readonly onSelectCommit: (selection: LogSelection) => void;
 }
 
 /**
  * 没有选中提交时的右栏：某个仓库的未提交更改（adrs/007）。读写都针对选中的操作目标 worktree：
- * 读模型是 `git.repository.get` 带仓库目录，暂存、取消暂存、丢弃、提交和归属也都带着它。
- * 一个单元里能写的 worktree 不止一个时，在上面选（adrs/008）。换了仓库，看了一半的归属作废。
+ * 读模型是 `git.repository.get` 带仓库目录，暂存、取消暂存、丢弃、提交和差异也都带着它。
+ * 一个单元里能写的 worktree 不止一个时，在上面选（adrs/008）。换了仓库，看了一半的差异作废。
  */
-function UncommittedChanges({ client, workspaceId, unit, units, onChangesUnit, target, onTarget, visible, workTrees, actionsEnabled, onChanged, onSelectCommit }: UncommittedProps) {
+function UncommittedChanges({ client, workspaceId, unit, units, onChangesUnit, target, onTarget, viewer, onViewer, visible, workTrees, actionsEnabled, onChanged }: UncommittedProps) {
   const { t } = useI18n();
+  const { store } = useDockEngine();
   const names = useMemo(() => unitNames(units), [units]);
   const worktrees = useMemo(() => (unit === undefined ? [] : writableWorktrees(unit)), [unit]);
-  const [blamed, setBlamed] = useState<string | undefined>(undefined);
+  const [picked, setPicked] = useState<UncommittedPick | undefined>(undefined);
+  const [viewing, setViewing] = useState<UncommittedPick | undefined>(undefined);
   // 选中的操作目标；没选过就是单元自己的 `root`。
   const root = target ?? unit?.root;
   const workTree = root === undefined ? undefined : workTrees.get(root);
-  const blame = useIdeaGitBlame(root, blamed, undefined, visible && blamed !== undefined);
+  const changes = workTree?.repository?.changes ?? NO_UNCOMMITTED;
+  const groups = useMemo(() => groupChanges(changes), [changes]);
+  const listed = (pick: UncommittedPick | undefined): boolean =>
+    pick !== undefined
+    && pick.repositoryRoot === root
+    && (workTree?.repository === undefined || groups.some(([group, files]) => group === pick.group && files.some(change => change.path === pick.file.path)));
+  const pickedHere = listed(picked) ? picked : undefined;
+  const viewingHere = listed(viewing) ? viewing : undefined;
+  // 换了仓库、工作目标或文件不再是这个状态：窗口里的差异已经不属于它，关掉。
+  useEffect(() => {
+    if (viewing === undefined || viewingHere !== undefined) return;
+    setViewing(undefined);
+    setPicked(undefined);
+    store.dispatch({ type: "hide", panels: ["idea-git-diff"] });
+  }, [store, viewing, viewingHere]);
+  const viewingGroup = viewingHere?.group;
+  const files = useMemo(
+    () => (viewingGroup === undefined ? [] : (groups.find(([group]) => group === viewingGroup)?.[1] ?? []).map(change => toIdeaChange(change, viewingGroup))),
+    [groups, viewingGroup],
+  );
+  const openFile = (change: GitFileChange, group: ChangeGroupId) => {
+    const next: UncommittedPick = { file: toIdeaChange(change, group), group, repositoryRoot: root };
+    setPicked(next);
+    setViewing(next);
+    store.dispatch({ type: "open", panel: "idea-git-diff" });
+  };
   return (
     <div className="idea-git-details idea-git-uncommitted">
       {units.length > 1 || worktrees.length > 1 ? (
@@ -132,11 +178,25 @@ function UncommittedChanges({ client, workspaceId, unit, units, onChangesUnit, t
             failed={workTree?.state === "failed" ? workTree.error : undefined}
             enabled={actionsEnabled}
             onChanged={onChanged}
-            onBlame={setBlamed}
+            onOpenFile={openFile}
+            selected={pickedHere === undefined ? undefined : `${pickedHere.group}:${pickedHere.file.path}`}
           />
-          {blamed === undefined ? null : (
-            <BlameView path={blamed} blame={blame} onPickCommit={oid => onSelectCommit({ unit: unit.key, oid })} onClose={() => setBlamed(undefined)} />
-          )}
+          <PanelRegistration panels={{
+            "idea-git-diff": visibility => viewingHere === undefined ? null : (
+              <DiffDialog
+                key={`${viewingHere.group}:${viewingHere.file.path}`}
+                repositoryRoot={root}
+                oid={undefined}
+                scope={GROUP_SCOPE[viewingHere.group]}
+                file={viewingHere.file}
+                files={files}
+                onFile={next => { const moved = { ...viewingHere, file: next }; setPicked(moved); setViewing(moved); }}
+                viewer={viewer}
+                onViewer={onViewer}
+                visible={visibility.visible}
+              />
+            ),
+          }} />
         </>
       )}
     </div>
@@ -146,10 +206,10 @@ function UncommittedChanges({ client, workspaceId, unit, units, onChangesUnit, t
 /**
  * [fork] 右栏：选中提交的说明、变更文件和针对它的操作；点文件在 `idea-git-diff` 聚焦浮窗里看它的差异，说明和变更文件之间能拖动。
  * 选中的提交是「单元 + 提交号」：详情、差异都用那个单元的根目录去读（从哪个 worktree 读都一样），操作也只落在那个单元上。
- * 没有选中提交时是未提交的更改，每一行可以点「归属」。
+ * 没有选中提交时是未提交的更改，点文件同样在差异浮窗里看它的工作区差异。
  * 点开的文件记着是哪个提交：换了提交，窗口就关掉。关掉之后树里还选着最后看的那个文件。
  */
-export function DetailsPane({ client, workspaceId, units, selection, changesUnit, onChangesUnit, target, onTarget, messageHeight, onMessageHeight, viewer, onViewer, visible, workTrees, actionsEnabled, onChanged, onSelectCommit, onShowChanges }: DetailsPaneProps) {
+export function DetailsPane({ client, workspaceId, units, selection, changesUnit, onChangesUnit, target, onTarget, messageHeight, onMessageHeight, viewer, onViewer, visible, workTrees, actionsEnabled, onChanged, onShowChanges }: DetailsPaneProps) {
   const { t, resolvedLanguage } = useI18n();
   const actions = useActions();
   const { store } = useDockEngine();
@@ -187,11 +247,12 @@ export function DetailsPane({ client, workspaceId, units, selection, changesUnit
         onChangesUnit={onChangesUnit}
         target={target}
         onTarget={onTarget}
+        viewer={viewer}
+        onViewer={onViewer}
         visible={visible}
         workTrees={workTrees}
         actionsEnabled={actionsEnabled}
         onChanged={onChanged}
-        onSelectCommit={onSelectCommit}
       />
     );
   }

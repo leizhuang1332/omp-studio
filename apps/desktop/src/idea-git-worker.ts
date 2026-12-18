@@ -5,8 +5,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { CommandRequestId } from "@omp-studio/client-contract";
 
-import { readBlame } from "./idea-git-blame.js";
-import { readDetails, readDiff } from "./idea-git-details.js";
+import { readDetails, readDiff, readWorktreeDiff } from "./idea-git-details.js";
 import { IdeaGitIndex } from "./idea-git-index.js";
 import { IdeaGitLogCache } from "./idea-git-log.js";
 import { IdeaGitMergedGraphs, readLogView } from "./idea-git-log-view.js";
@@ -67,8 +66,9 @@ function run(request: IdeaGitRequest): Promise<unknown> {
       watching = request.units.length > 0 ? request.workspaceRoot : undefined;
       return Promise.resolve({ watching: request.units.length });
     case "details": return readDetails(git, request.repositoryRoot, request.oid, requestId);
-    case "diff": return readDiff(git, request.repositoryRoot, request.oid, request.path, request.oldPath, requestId);
-    case "blame": return readBlame(git, request.repositoryRoot, request.path, request.oid, requestId);
+    case "diff": return request.oid === undefined
+      ? readWorktreeDiff(git, request.repositoryRoot, request.scope, request.path, request.oldPath, requestId)
+      : readDiff(git, request.repositoryRoot, request.oid, request.path, request.oldPath, requestId);
   }
 }
 

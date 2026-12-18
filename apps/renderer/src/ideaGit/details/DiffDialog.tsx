@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps } from "react";
 
-import type { IdeaGitChange, IdeaGitDiff } from "../../../../desktop/src/idea-git-shared";
+import type { IdeaGitChange, IdeaGitDiff, IdeaGitDiffScope } from "../../../../desktop/src/idea-git-shared";
 import { ChangeDelta, DiffDisplayMode, FileStat } from "../../conversation/ChangesPanel";
 import { splitDisplayPath } from "../../conversation/toolMeta";
 import { useSurfaceDocument } from "../../dock/SurfaceContext";
@@ -27,7 +27,9 @@ export interface DiffBrowserHandle {
 interface DiffDialogProps {
   /** 选中提交所属单元的根目录：差异从它读（从哪个 worktree 读都一样）。 */
   readonly repositoryRoot: string | undefined;
-  readonly oid: string;
+  /** 提交里的文件要看提交号；工作区里的文件给范围（已暂存 / 未暂存 / 未跟踪），不看提交号。 */
+  readonly oid: string | undefined;
+  readonly scope?: IdeaGitDiffScope | undefined;
   /** 正在看的文件。 */
   readonly file: IdeaGitChange;
   /** 这个提交的全部变更文件，按树的顺序：比较上一个、下一个文件在它们之间走。 */
@@ -183,10 +185,10 @@ const DiffBrowser = forwardRef<DiffBrowserHandle, DiffBrowserProps>(function Dif
  * 拖动、缩放、Esc 关闭和焦点循环），这里只放内容。工具栏照 IDEA 的 Repository Diff（见 DiffBrowser）；
  * 差异跟着窗口读，关掉就不再取。
  */
-export function DiffDialog({ repositoryRoot, oid, file, files, onFile, viewer, onViewer, visible }: DiffDialogProps) {
+export function DiffDialog({ repositoryRoot, oid, scope, file, files, onFile, viewer, onViewer, visible }: DiffDialogProps) {
   const doc = useSurfaceDocument();
   const browser = useRef<DiffBrowserHandle>(null);
-  const diff = useIdeaGitDiff(repositoryRoot, oid, file.path, file.oldPath, visible);
+  const diff = useIdeaGitDiff(repositoryRoot, oid, file.path, file.oldPath, visible, scope);
   // 快捷键挂在窗口所在的文档上：标题栏的按钮拿焦点时也要管用。
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {

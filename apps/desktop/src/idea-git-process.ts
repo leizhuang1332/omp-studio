@@ -6,7 +6,7 @@ import type { CommandRequestId } from "@omp-studio/client-contract";
 
 import { HostProcessRunner, HostProcessError } from "./git-process.js";
 
-export const READ_ONLY_SUBCOMMANDS = ["blame", "cat-file", "describe", "diff", "diff-tree", "for-each-ref", "log", "ls-files", "ls-tree", "merge-base", "name-rev", "reflog", "rev-list", "rev-parse", "show", "status", "config"] as const;
+export const READ_ONLY_SUBCOMMANDS = ["cat-file", "describe", "diff", "diff-tree", "for-each-ref", "log", "ls-files", "ls-tree", "merge-base", "name-rev", "reflog", "rev-list", "rev-parse", "show", "status", "config"] as const;
 export type ReadOnlySubcommand = (typeof READ_ONLY_SUBCOMMANDS)[number];
 
 /** 显示提交或差异的命令才接受这三个选项；rev-parse、for-each-ref 等传了会报 unknown option。 */

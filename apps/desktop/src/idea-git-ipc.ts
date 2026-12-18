@@ -193,19 +193,22 @@ function parseRequest(value: unknown): IdeaGitRequest {
   const repositoryRoot = field(value, "repositoryRoot");
   if (!isDirectory(repositoryRoot)) throw new Error("IdeaGit repositoryRoot must be an absolute path");
   if (value.kind === "refs") return { kind: "refs", requestId, repositoryRoot };
-  if (value.kind === "details" || value.kind === "diff") {
+  if (value.kind === "details") {
     if (!("oid" in value) || typeof value.oid !== "string" || !COMMIT_OID.test(value.oid)) throw new Error("IdeaGit oid must be a full commit hash");
-    if (value.kind === "details") return { kind: "details", requestId, repositoryRoot, oid: value.oid };
+    return { kind: "details", requestId, repositoryRoot, oid: value.oid };
+  }
+  if (value.kind === "diff") {
     if (!("path" in value) || !isFilePath(value.path)) throw new Error("IdeaGit path must be a file path");
     const oldPath = "oldPath" in value && value.oldPath !== undefined ? value.oldPath : undefined;
     if (oldPath !== undefined && !isFilePath(oldPath)) throw new Error("IdeaGit oldPath must be a file path");
-    return { kind: "diff", requestId, repositoryRoot, oid: value.oid, path: value.path, ...(oldPath === undefined ? {} : { oldPath }) };
-  }
-  if (value.kind === "blame") {
-    if (!("path" in value) || !isFilePath(value.path)) throw new Error("IdeaGit path must be a file path");
     const oid = "oid" in value && value.oid !== undefined ? value.oid : undefined;
-    if (oid !== undefined && (typeof oid !== "string" || !COMMIT_OID.test(oid))) throw new Error("IdeaGit oid must be a full commit hash");
-    return { kind: "blame", requestId, repositoryRoot, path: value.path, ...(oid === undefined ? {} : { oid }) };
+    if (oid !== undefined) {
+      if (typeof oid !== "string" || !COMMIT_OID.test(oid)) throw new Error("IdeaGit oid must be a full commit hash");
+      return { kind: "diff", requestId, repositoryRoot, oid, path: value.path, ...(oldPath === undefined ? {} : { oldPath }) };
+    }
+    const scope = "scope" in value ? value.scope : undefined;
+    if (scope !== "staged" && scope !== "unstaged" && scope !== "untracked") throw new Error("IdeaGit scope must be staged, unstaged or untracked");
+    return { kind: "diff", requestId, repositoryRoot, scope, path: value.path, ...(oldPath === undefined ? {} : { oldPath }) };
   }
   throw new Error("Unknown IdeaGit request");
 }

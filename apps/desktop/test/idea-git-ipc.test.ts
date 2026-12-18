@@ -9,7 +9,6 @@ import { promisify } from "node:util";
 import { handleIdeaGitMessage, type IdeaGitSender } from "../src/idea-git-ipc.js";
 import {
   IDEA_GIT_CHANNELS,
-  type IdeaGitBlame,
   type IdeaGitCommitDetails,
   type IdeaGitLogResult,
   type IdeaGitRefs,
@@ -85,10 +84,12 @@ test("IdeaGit IPC answers through the engine thread and rejects malformed input"
     await assert.rejects(call({ kind: "details", requestId: "details-2", repositoryRoot: root, oid: "abc" }), /full commit hash/);
     await assert.rejects(call({ kind: "diff", requestId: "diff-1", repositoryRoot: root, oid: head, path: "" }), /file path/);
     await assert.rejects(call({ kind: "diff", requestId: "diff-2", repositoryRoot: root, oid: head, path: "a.txt", oldPath: "" }), /oldPath must be a file path/);
-    const blame = await call({ kind: "blame", requestId: "blame-1", repositoryRoot: root, path: "a.txt" }) as IdeaGitBlame;
-    assert.deepEqual(blame.lines.map(line => [line.number, line.text, line.author]), [[1, "one", "IdeaGit Test"]]);
-    await assert.rejects(call({ kind: "blame", requestId: "blame-2", repositoryRoot: root, path: "" }), /file path/);
-    await assert.rejects(call({ kind: "blame", requestId: "blame-3", repositoryRoot: root, path: "a.txt", oid: "abc" }), /full commit hash/);
+    await assert.rejects(call({ kind: "diff", requestId: "diff-3", repositoryRoot: root, path: "a.txt" }), /scope/);
+    await assert.rejects(call({ kind: "diff", requestId: "diff-4", repositoryRoot: root, scope: "all", path: "a.txt" }), /scope/);
+    // 工作区未暂存的差异：不带提交号，带范围。
+    await writeFile(join(root, "a.txt"), "one\ntwo\n");
+    const worktreeDiff = await call({ kind: "diff", requestId: "diff-work-1", repositoryRoot: root, scope: "unstaged", path: "a.txt" }) as { readonly text: string };
+    assert.equal(worktreeDiff.text, "@@ -1 +1,2 @@\n one\n+two\n");
 
     const filtered = await log({ window: { offset: 0, count: 5 }, filters: { text: "  second  " } }) as IdeaGitLogResult;
     assert.deepEqual(filtered.page.commits.map(commit => commit.subject), ["second"]);

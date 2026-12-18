@@ -8,7 +8,7 @@ import { DockProvider } from "../../dock/DockContext";
 import { DockFloatingLayer } from "../../dock/DockRegions";
 import { I18nProvider } from "../../i18n";
 import { WORKBENCH_PANELS } from "../../panels/registry";
-import { getPreviewIdeaGitBlame, getPreviewIdeaGitDiff, getPreviewIdeaGitDetails, getPreviewIdeaGitRefs, getPreviewIdeaGitRepositories, getPreviewIdeaGitWorkTree, previewHistoryOf } from "../../preview/ideaGitPreview";
+import { getPreviewIdeaGitDiff, getPreviewIdeaGitDetails, getPreviewIdeaGitRefs, getPreviewIdeaGitRepositories, getPreviewIdeaGitWorkTree, previewHistoryOf } from "../../preview/ideaGitPreview";
 import { gitClientFixture } from "../testing/gitClientFixture";
 import type { IdeaGitWorkTrees } from "../useIdeaGitWorkTrees";
 import { DetailsPane, type DetailsPaneProps } from "./DetailsPane";
@@ -46,8 +46,7 @@ function sizedViewport() {
 function stubBridge() {
   const request = vi.fn((request: IdeaGitRequest) => {
     if (request.kind === "details") return Promise.resolve(getPreviewIdeaGitDetails(request.oid));
-    if (request.kind === "diff") return Promise.resolve(getPreviewIdeaGitDiff(request.oid, request.path));
-    if (request.kind === "blame") return Promise.resolve(getPreviewIdeaGitBlame(request.path, request.oid));
+    if (request.kind === "diff") return Promise.resolve(getPreviewIdeaGitDiff(request.oid, request.path, request.scope));
     return Promise.resolve(undefined);
   });
   // 模拟的桥只按请求种类分流，对不上 request 的泛型签名，断言一次。
@@ -56,7 +55,7 @@ function stubBridge() {
   return request;
 }
 
-const props = (overrides: Partial<Omit<DetailsPaneProps, "onSelectCommit">> = {}): DetailsPaneProps => ({
+const props = (overrides: Partial<DetailsPaneProps> = {}): DetailsPaneProps => ({
   client: gitClientFixture(ok).client,
   workspaceId: "workspace" as WorkspaceId,
   units: [unit],
@@ -73,7 +72,6 @@ const props = (overrides: Partial<Omit<DetailsPaneProps, "onSelectCommit">> = {}
   workTrees,
   actionsEnabled: false,
   onChanged: vi.fn(),
-  onSelectCommit: vi.fn(),
   onShowChanges: vi.fn(),
   ...overrides,
 });
@@ -101,13 +99,11 @@ const diffText = () => document.querySelector(".idea-git-diff")?.textContent ?? 
 const current = () => [...document.querySelectorAll(".idea-git-diff-scroll .dl[data-current]")].map(line => line.getAttribute("data-kind"));
 const status = () => document.querySelector(".idea-git-diff-status")?.textContent;
 const fileShown = () => document.querySelector(".ch-detail-name")?.getAttribute("title");
-const blameMeta = () => screen.getAllByRole("listitem").map(row => row.querySelector(".idea-git-blame-meta")?.textContent);
-/** 未提交的更改里某一行的某个按钮。 */
-function changeButton(path: string, name: string): HTMLElement {
+/** 点未提交的更改里某一行的文件路径（不是行里的按钮）。 */
+function clickChange(path: string): void {
   const row = [...document.querySelectorAll<HTMLElement>(".idea-git-change-row")].find(element => element.querySelector(".idea-git-label")?.textContent === path);
-  const button = row === undefined ? undefined : [...row.querySelectorAll("button")].find(element => element.textContent === name);
-  if (button === undefined) throw new Error(`no button "${name}" in the row of ${path}`);
-  return button;
+  if (row === undefined) throw new Error(`no change row for ${path}`);
+  fireEvent.click(row.querySelector(".idea-git-label")!);
 }
 
 afterEach(() => { cleanup(); flush(); frame.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -122,7 +118,7 @@ it("shows the commit's message, author and changed files, and opens a file's dif
   expect(container.querySelector(".idea-git-details-message")?.textContent).toContain("冲突两处");
   // 详情、差异都从选中提交所属的那个单元读。
   expect(request.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ kind: "details", repositoryRoot: unit.root, oid: oidOf("main") }));
-  // 右栏里没有「差异」「归属」页签，也没有文件视图：还没有选文件时目录不能因为「都没有路径」被当成选中，也不为差异发请求。
+  // 右栏里没有「差异」页签，也没有文件视图：还没有选文件时目录不能因为「都没有路径」被当成选中，也不为差异发请求。
   expect(screen.queryAllByRole("tab")).toEqual([]);
   expect(document.querySelector(".idea-git-diff")).toBeNull();
   expect(screen.queryAllByRole("treeitem", { selected: true })).toEqual([]);
@@ -376,27 +372,6 @@ it("collapses a folder, and explains diffs that have no text", async () => {
   await waitFor(() => expect(diffText()).toBe("二进制文件，没有文本差异"));
 });
 
-it("blames a file of the uncommitted changes in the working tree, and cannot jump from an uncommitted line", async () => {
-  sizedViewport();
-  const request = stubBridge();
-  const onSelectCommit = vi.fn();
-  render(pane({ ...props({ selection: undefined }), onSelectCommit }));
-  await waitFor(() => expect(screen.getAllByRole("button", { name: "归属" })).toHaveLength(3));
-  expect(request).not.toHaveBeenCalled();
-
-  fireEvent.click(changeButton("package.json", "归属"));
-  await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(9));
-  // 不带提交号：读的是工作区里的文件。
-  expect(request.mock.calls.at(-1)?.[0]).toEqual({ kind: "blame", requestId: expect.any(String), repositoryRoot: unit.root, path: "package.json" });
-  expect(blameMeta()[7]).toBe("还没提交");
-  expect(screen.getByText(/return entry;/u).tagName).toBe("SPAN");
-
-  fireEvent.click(screen.getByRole("button", { name: /const entry = cache.get/u }));
-  expect(onSelectCommit).toHaveBeenCalledWith(pick(oidOf("main")));
-  fireEvent.click(screen.getByRole("button", { name: "关闭归属" }));
-  expect(screen.queryByRole("list")).toBeNull();
-});
-
 it("goes back to the uncommitted changes when asked", async () => {
   stubBridge();
   const onShowChanges = vi.fn();
@@ -432,7 +407,7 @@ it("lets the uncommitted changes move to another worktree of the repository that
   const models: IdeaGitWorkTrees = { get: repositoryPath => ({ state: "ready", repository: getPreviewIdeaGitWorkTree(repositoryPath), error: undefined }), invalidate: () => undefined };
   const onTarget = vi.fn();
   const view = render(pane({ ...props({ selection: undefined, workTrees: models }), onTarget }));
-  await waitFor(() => expect(screen.getAllByRole("button", { name: "归属" })).toHaveLength(3));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "暂存" })).toHaveLength(2));
 
   // 只列能写的 worktree（adrs/008）；没选过就是单元自己的那一个。
   const target = screen.getByRole("combobox", { name: "操作目标" });
@@ -441,16 +416,50 @@ it("lets the uncommitted changes move to another worktree of the repository that
   expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["omp-studio", "omp-studio-ui"]);
   fireEvent.click(screen.getByRole("option", { name: "omp-studio-ui" }));
   expect(onTarget).toHaveBeenCalledWith("/preview/omp-studio-ui");
-  // 换了操作目标：读模型、归属都落在选中的那个 worktree 上。
+  // 换了操作目标：读模型、差异都落在选中的那个 worktree 上。
   view.rerender(pane({ ...props({ selection: undefined, workTrees: models, target: "/preview/omp-studio-ui" }), onTarget }));
-  fireEvent.click(changeButton("package.json", "归属"));
-  await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toEqual({ kind: "blame", requestId: expect.any(String), repositoryRoot: "/preview/omp-studio-ui", path: "package.json" }));
+  clickChange("package.json");
+  await dialog();
+  flush();
+  await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ kind: "diff", repositoryRoot: "/preview/omp-studio-ui", scope: "unstaged", path: "package.json" })));
 });
 
 it("offers no worktree to pick when the repository has only one that can be written", async () => {
   stubBridge();
   const only = unit.worktrees[0]!;
   render(pane({ ...props({ selection: undefined }), units: [{ ...unit, worktrees: [only] }] }));
-  await waitFor(() => expect(screen.getAllByRole("button", { name: "归属" })).toHaveLength(3));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "暂存" })).toHaveLength(2));
   expect(screen.queryByRole("combobox")).toBeNull();
+});
+
+it("opens an uncommitted file's diff in the dialog with the scope of its group", async () => {
+  sizedViewport();
+  const request = stubBridge();
+  render(pane(props({ selection: undefined })));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "暂存" })).toHaveLength(2));
+
+  clickChange("package.json");
+  await dialog();
+  flush();
+  expect(fileShown()).toBe("package.json");
+  await waitFor(() => expect(diffText()).toContain("const entry = cache.get(source)"));
+  expect(request.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ kind: "diff", repositoryRoot: unit.root, scope: "unstaged", path: "package.json" }));
+  expect(request.mock.calls.at(-1)?.[0]).not.toHaveProperty("oid");
+  expect(document.querySelector(".idea-git-change-row[data-selected] .idea-git-label")?.textContent).toBe("package.json");
+
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  clickChange("apps/renderer/src/diagram/DiagramView.tsx");
+  await dialog();
+  flush();
+  await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ kind: "diff", repositoryRoot: unit.root, scope: "staged", path: "apps/renderer/src/diagram/DiagramView.tsx" })));
+
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  clickChange("notes/zoom.md");
+  await dialog();
+  flush();
+  await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ kind: "diff", repositoryRoot: unit.root, scope: "untracked", path: "notes/zoom.md" })));
 });

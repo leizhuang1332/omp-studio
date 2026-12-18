@@ -53,6 +53,6 @@
 
 ## 只读子命令
 
-`blame`、`cat-file`、`describe`、`diff`、`diff-tree`、`for-each-ref`、`log`、`ls-files`、`ls-tree`、`merge-base`、`name-rev`、`reflog`、`rev-list`、`rev-parse`、`show`、`status`、`config`（只带 `--get`）。
+`cat-file`、`describe`、`diff`、`diff-tree`、`for-each-ref`、`log`、`ls-files`、`ls-tree`、`merge-base`、`name-rev`、`reflog`、`rev-list`、`rev-parse`、`show`、`status`、`config`（只带 `--get`）。
 
 所有命令固定带 `-c core.quotepath=false`、`--encoding=UTF-8`、`--no-color`、`--no-ext-diff`，环境变量 `GIT_OPTIONAL_LOCKS=0`；路径参数一律按字面量匹配。

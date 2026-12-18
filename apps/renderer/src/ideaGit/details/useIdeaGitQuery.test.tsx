@@ -1,9 +1,9 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { IdeaGitApi, IdeaGitCommitDetails, IdeaGitRequest } from "../../../../desktop/src/idea-git-shared";
+import type { IdeaGitApi, IdeaGitCommitDetails, IdeaGitDiffScope, IdeaGitRequest } from "../../../../desktop/src/idea-git-shared";
 import { getPreviewIdeaGitDetails, getPreviewIdeaGitRefs } from "../../preview/ideaGitPreview";
-import { useIdeaGitBlame, useIdeaGitDetails, useIdeaGitDiff } from "./useIdeaGitQuery";
+import { useIdeaGitDetails, useIdeaGitDiff } from "./useIdeaGitQuery";
 
 const root = "C:/repos/app";
 const refs = getPreviewIdeaGitRefs();
@@ -78,31 +78,26 @@ it("is idle without a commit and reads nothing while the panel is hidden", () =>
   expect(setup.request).not.toHaveBeenCalled();
 });
 
-it("blames a file at a commit, or in the working tree when no commit is given, and stays idle without a file", async () => {
-  const blame = { lines: [], binary: false, truncated: false };
-  const setup = fixture(async request => (request.kind === "blame" ? blame : undefined));
+it("reads a working tree file's diff with its scope instead of a commit", async () => {
+  const diff = { binary: false, text: "@@ -1 +1,2 @@\n one\n+two\n", truncated: false };
+  const setup = fixture(async request => (request.kind === "diff" ? diff : undefined));
   vi.stubGlobal("ompStudioIdeaGit", setup.bridge);
-  const { result } = renderHook(() => ({
-    atCommit: useIdeaGitBlame(root, "src/a.ts", fix, true),
-    working: useIdeaGitBlame(root, "src/b.ts", undefined, true),
-    noFile: useIdeaGitBlame(root, undefined, fix, true),
-  }));
-  expect(result.current.noFile.state).toBe("idle");
-  await waitFor(() => expect(result.current.atCommit.state).toBe("ready"));
-  await waitFor(() => expect(result.current.working.state).toBe("ready"));
-  expect(result.current.atCommit.data).toEqual(blame);
+  const { result, rerender } = renderHook(({ scope }: { scope: IdeaGitDiffScope }) => useIdeaGitDiff(root, undefined, "src/a.ts", undefined, true, scope), { initialProps: { scope: "unstaged" } });
+  await waitFor(() => expect(result.current.state).toBe("ready"));
+  expect(result.current.data).toEqual(diff);
   expect(setup.request.mock.calls.map(call => call[0])).toEqual([
-    expect.objectContaining({ kind: "blame", repositoryRoot: root, oid: fix, path: "src/a.ts" }),
-    expect.objectContaining({ kind: "blame", repositoryRoot: root, path: "src/b.ts" }),
+    expect.objectContaining({ kind: "diff", repositoryRoot: root, scope: "unstaged", path: "src/a.ts" }),
   ]);
-  // 工作区的那次不带提交号。
-  expect("oid" in (setup.request.mock.calls[1]?.[0] ?? {})).toBe(false);
+  expect(setup.request.mock.calls[0]?.[0]).not.toHaveProperty("oid");
+  rerender({ scope: "staged" });
+  await waitFor(() => expect(setup.request.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ kind: "diff", repositoryRoot: root, scope: "staged", path: "src/a.ts" })));
+  expect(setup.request).toHaveBeenCalledTimes(2);
 });
 
 it("reports a desktop side that answers nothing as an older build", async () => {
   const setup = fixture(async () => undefined);
   vi.stubGlobal("ompStudioIdeaGit", setup.bridge);
-  const { result } = renderHook(() => useIdeaGitBlame(root, "src/a.ts", fix, true));
+  const { result } = renderHook(() => useIdeaGitDiff(root, fix, "src/a.ts", undefined, true));
   await waitFor(() => expect(result.current.state).toBe("failed"));
   // 是一个词典键：读取里不翻译，留给界面。
   expect(result.current.error).toBe("forkExt.ideaGit.readUnsupported");

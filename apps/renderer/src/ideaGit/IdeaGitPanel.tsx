@@ -144,12 +144,6 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
   // 写操作之后（做成的、停在半路的都算）：重读日志和未提交的更改（硬性要求 17）。发现不用重做：做成的命令完成时上游已经发过
   // `git.repository.changed`，发现跟着重做了一次；没做成的命令不改引用，日志的应答会点名变了的单元。
   const afterWrite = useCallback(() => { reloadLog(); invalidate(); }, [reloadLog, invalidate]);
-  // 在归属里点了一行：右栏换成那个提交；它不在已经取到的日志里（更早，或者被筛掉了）就按提交号筛出来。
-  const jumpTo = (selection: LogSelection) => {
-    update({ selection });
-    const loaded = log.result?.page.commits.some(commit => commit.oid === selection.oid && unitRefs[commit.repository]?.key === selection.unit) ?? false;
-    if (!loaded) { filter.clear(); filter.set("text", selection.oid.slice(0, 12)); }
-  };
 
   const message: Record<IdeaGitRepositoriesState, string> = {
     idle: t("forkExt.ideaGit.noRepositories"),
@@ -279,7 +273,6 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
                 workTrees={workTrees}
                 actionsEnabled={!preview}
                 onChanged={afterWrite}
-                onSelectCommit={jumpTo}
                 onShowChanges={() => update({ selection: undefined })}
               />
             </div>

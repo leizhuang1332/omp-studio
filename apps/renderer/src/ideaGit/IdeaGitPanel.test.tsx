@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import type { ClientEvent, GitFileChange, GitOperation, GitRepositoryReadModel, WorkspaceId } from "@omp-studio/client-contract";
-import type { IdeaGitApi, IdeaGitBlame, IdeaGitRequest, IdeaGitRepositoryUnit } from "../../../desktop/src/idea-git-shared";
+import type { IdeaGitApi, IdeaGitRequest, IdeaGitRepositoryUnit } from "../../../desktop/src/idea-git-shared";
 
 import { DockProvider } from "../dock/DockContext";
 import { DockFloatingLayer } from "../dock/DockRegions";
@@ -11,7 +11,7 @@ import { I18nProvider } from "../i18n";
 import { WORKBENCH_PANELS } from "../panels/registry";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { PreviewModeProvider } from "../preview/PreviewContext";
-import { getPreviewIdeaGitBlame, getPreviewIdeaGitDiff, getPreviewIdeaGitDetails, getPreviewIdeaGitLog, getPreviewIdeaGitRefs, getPreviewIdeaGitRepositories } from "../preview/ideaGitPreview";
+import { getPreviewIdeaGitDiff, getPreviewIdeaGitDetails, getPreviewIdeaGitLog, getPreviewIdeaGitRefs, getPreviewIdeaGitRepositories } from "../preview/ideaGitPreview";
 import type { ClientStateSource } from "../workbench/types";
 import { gitClientFixture } from "./testing/gitClientFixture";
 import { IdeaGitPanel } from "./IdeaGitPanel";
@@ -41,14 +41,13 @@ function sizedViewport() {
 }
 
 /** 桥直接拿演示数据回答，走的是真实的请求路径：发现只报根仓库，日志按窗口返回。 */
-function stubBridge(blame: (path: string, oid: string | undefined) => IdeaGitBlame = (path, oid) => getPreviewIdeaGitBlame(path, oid)) {
+function stubBridge() {
   const request = vi.fn((request: IdeaGitRequest) => {
     if (request.kind === "repositories") return Promise.resolve({ units: [unit], truncated: false, skipped: 0 });
     if (request.kind === "refs") return Promise.resolve(refs);
     if (request.kind === "log") return Promise.resolve(getPreviewIdeaGitLog(request.units, request.window, request.filters));
     if (request.kind === "details") return Promise.resolve(getPreviewIdeaGitDetails(request.oid));
-    if (request.kind === "diff") return Promise.resolve(getPreviewIdeaGitDiff(request.oid, request.path));
-    if (request.kind === "blame") return Promise.resolve(blame(request.path, request.oid));
+    if (request.kind === "diff") return Promise.resolve(getPreviewIdeaGitDiff(request.oid, request.path, request.scope));
     return Promise.resolve(undefined);
   });
   // 模拟的桥只按请求种类分流，对不上 request 的泛型签名，断言一次。
@@ -270,20 +269,6 @@ it("follows upstream's repository-changed event and offers to continue or abort 
   fireEvent.click(screen.getByRole("checkbox", { name: "我知道这个操作会丢东西，继续" }));
   fireEvent.click(confirmIn(dialog, "中止"));
   await waitFor(() => expect(setup.commands.map(entry => [entry.repositoryPath, entry.operation])).toEqual([[unit.root, { kind: "abort", operation: "rebase" }]]));
-}, 10_000);
-
-it("goes from a blamed line of the uncommitted changes to its commit, filtering the log to it when it is not loaded", async () => {
-  sizedViewport();
-  const outside = "f".repeat(40);
-  const request = stubBridge(path => ({ binary: false, truncated: false, lines: [{ number: 1, text: "old line", oid: outside, author: "Ann", authoredAt: "2026-01-01T00:00:00+08:00", summary: "ancient", path }] }));
-  render(zh(panel(gitClientFixture(ok, async () => workTree([modified])).client)));
-  fireEvent.click(await screen.findByRole("button", { name: "归属" }));
-  fireEvent.click(await screen.findByRole("button", { name: "old line" }));
-
-  // 右栏换成了那个提交，读的是它的详情。
-  await waitFor(() => expect(request.mock.calls.some(call => call[0].kind === "details" && call[0].oid === outside)).toBe(true));
-  // 它不在已经取到的日志里：清掉别的过滤器，按提交号把它筛出来。
-  await waitFor(() => expect(request.mock.calls.some(call => call[0].kind === "log" && call[0].filters?.text === outside.slice(0, 12))).toBe(true));
 }, 10_000);
 
 it("resizes the panes from the handles between them, and remembers the sizes", async () => {

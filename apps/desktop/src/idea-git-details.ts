@@ -6,7 +6,7 @@
 import type { CommandRequestId } from "@omp-studio/client-contract";
 
 import { IdeaGitGitError, type IdeaGitProcess, type IdeaGitRunOptions } from "./idea-git-process.js";
-import type { IdeaGitChange, IdeaGitChangeStatus, IdeaGitCommitDetails, IdeaGitDiff } from "./idea-git-shared.js";
+import type { IdeaGitChange, IdeaGitChangeStatus, IdeaGitCommitDetails, IdeaGitDiff, IdeaGitDiffScope } from "./idea-git-shared.js";
 import { toplevelOf } from "./idea-git-toplevel.js";
 
 const SHOW_FORMAT = ["%H", "%P", "%aI", "%an", "%ae", "%cI", "%cn", "%ce", "%B"].join("%x00");
@@ -61,6 +61,13 @@ export async function readDetails(git: IdeaGitProcess, repositoryRoot: string, o
   return { ...details, changes: changes.map((change, index) => ({ ...change, ...numbers[index] })) };
 }
 
+/** 只留 hunk。纯改名、只改了权限的文件没有 hunk。 */
+function finishDiff(text: string): IdeaGitDiff {
+  if (/^Binary files .* differ$/mu.test(text)) return { binary: true, text: "", truncated: false };
+  const start = text.search(/^@@/mu);
+  return { binary: false, text: start < 0 ? "" : text.slice(start), truncated: false };
+}
+
 /** `oldPath`：改名的文件把原路径一起交给 git，它才认得出这是一次改名；纯改名没有 hunk，`text` 是空串。 */
 export async function readDiff(git: IdeaGitProcess, repositoryRoot: string, oid: string, path: string, oldPath: string | undefined, requestId?: CommandRequestId): Promise<IdeaGitDiff> {
   const options: IdeaGitRunOptions = { ...(requestId === undefined ? {} : { requestId }), outputLimit: DIFF_LIMIT };
@@ -73,8 +80,31 @@ export async function readDiff(git: IdeaGitProcess, repositoryRoot: string, oid:
     if (error instanceof IdeaGitGitError && error.kind === "overflow") return { binary: false, text: "", truncated: true };
     throw error;
   }
-  if (/^Binary files .* differ$/mu.test(text)) return { binary: true, text: "", truncated: false };
-  // 只留 hunk。纯改名、只改了权限的文件没有 hunk。
-  const start = text.search(/^@@/mu);
-  return { binary: false, text: start < 0 ? "" : text.slice(start), truncated: false };
+  return finishDiff(text);
+}
+
+/** 工作区里一个文件当前的差异：已暂存看 index 相对 HEAD，未暂存看工作区相对 index，未跟踪看成新文件。 */
+export async function readWorktreeDiff(git: IdeaGitProcess, repositoryRoot: string, scope: IdeaGitDiffScope, path: string, oldPath: string | undefined, requestId?: CommandRequestId): Promise<IdeaGitDiff> {
+  const options: IdeaGitRunOptions = {
+    ...(requestId === undefined ? {} : { requestId }),
+    outputLimit: DIFF_LIMIT,
+    ...(scope === "untracked" ? { allowedExitCodes: [0, 1] } : {}),
+  };
+  let text: string;
+  try {
+    const top = await toplevelOf(git, repositoryRoot);
+    if (scope === "untracked") {
+      // 未跟踪文件不在 git 的跟踪范围里，--no-index 把 /dev/null 和它比，得到全新增的差异。
+      text = await git.git("diff", top, { ...options, args: ["--no-index", "--unified=3", "--", "/dev/null", path] });
+    } else {
+      text = await git.git("diff", top, {
+        ...options,
+        args: [...(scope === "staged" ? ["--cached"] : []), "-M", "--unified=3", "--", path, ...(oldPath === undefined ? [] : [oldPath])],
+      });
+    }
+  } catch (error) {
+    if (error instanceof IdeaGitGitError && error.kind === "overflow") return { binary: false, text: "", truncated: true };
+    throw error;
+  }
+  return finishDiff(text);
 }

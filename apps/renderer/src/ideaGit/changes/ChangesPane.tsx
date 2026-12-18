@@ -6,10 +6,10 @@ import { useI18n } from "../../i18n";
 import type { ClientStateSource } from "../../workbench/types";
 import { gitExecute } from "../actions/gitExecute";
 
-type ChangeGroupId = "staged" | "unstaged" | "untracked";
+export type ChangeGroupId = "staged" | "unstaged" | "untracked";
 
 /** 和上游 Git 面板一样的三组：已经暂存的、改了还没暂存的、还没跟踪的。 */
-function groupChanges(changes: readonly GitFileChange[]): readonly (readonly [id: ChangeGroupId, changes: readonly GitFileChange[]])[] {
+export function groupChanges(changes: readonly GitFileChange[]): readonly (readonly [id: ChangeGroupId, changes: readonly GitFileChange[]])[] {
   return [
     ["staged", changes.filter(change => change.index !== "unmodified")],
     ["unstaged", changes.filter(change => change.index === "unmodified" && change.worktree !== "unmodified" && change.worktree !== "untracked")],
@@ -29,8 +29,10 @@ interface ChangesPaneProps {
   readonly enabled: boolean;
   /** 一项写操作成功之后：刷新分支树、提交日志和这里。 */
   readonly onChanged: () => void;
-  /** 点了某一行的「归属」：把这个文件交给上面，在下面显示它的逐行归属。 */
-  readonly onBlame?: ((path: string) => void) | undefined;
+  /** 点了文件本身：在差异浮窗里打开它的差异。 */
+  readonly onOpenFile?: ((change: GitFileChange, group: ChangeGroupId) => void) | undefined;
+  /** 当前在差异浮窗里看的文件（`组:路径`），用来高亮这一行。 */
+  readonly selected?: string | undefined;
 }
 
 const EMPTY: readonly GitFileChange[] = [];
@@ -39,7 +41,7 @@ const EMPTY: readonly GitFileChange[] = [];
  * [fork] 未提交的更改：暂存、取消暂存、丢弃、提交（可以修改上一条提交）。
  * 全部经 actions/gitExecute.ts 交给上游；丢弃和上游一样带着工作区的版本号，仓库变了上游会拒绝。
  */
-export function ChangesPane({ client, workspaceId, repositoryPath, repository, failed, enabled, onChanged, onBlame }: ChangesPaneProps) {
+export function ChangesPane({ client, workspaceId, repositoryPath, repository, failed, enabled, onChanged, onOpenFile, selected }: ChangesPaneProps) {
   const { t } = useI18n();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -93,11 +95,15 @@ export function ChangesPane({ client, workspaceId, repositoryPath, repository, f
                 className="idea-git-change-row"
                 data-group={group}
                 data-conflicted={change.conflicted ? "" : undefined}
+                data-selected={selected === `${group}:${change.path}` ? "" : undefined}
+                data-clickable={onOpenFile === undefined ? undefined : ""}
                 title={change.originalPath === undefined ? change.path : `${change.originalPath} → ${change.path}`}
+                onClick={event => {
+                  if (onOpenFile !== undefined && !(event.target instanceof Element && event.target.closest("button") !== null)) onOpenFile(change, group);
+                }}
               >
                 <span className="idea-git-label">{change.path}</span>
                 {change.conflicted ? <span className="idea-git-detail">{t("forkExt.ideaGit.conflicted")}</span> : null}
-                <button type="button" className="btn small ghost" onClick={() => onBlame?.(change.path)}>{t("forkExt.ideaGit.blame")}</button>
                 {group === "staged"
                   ? <button type="button" className="btn small ghost" disabled={!enabled || busy} onClick={() => void run({ kind: "unstage", paths: [change.path] })}>{t("forkExt.ideaGit.unstage")}</button>
                   : (

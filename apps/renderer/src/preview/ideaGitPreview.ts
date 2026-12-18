@@ -1,6 +1,6 @@
 import type { GitFileChange, GitRepositoryReadModel } from "@omp-studio/client-contract";
 import type {
-  IdeaGitBlame, IdeaGitBlameLine, IdeaGitChange, IdeaGitChangeStatus, IdeaGitCommit, IdeaGitCommitDetails, IdeaGitDiff, IdeaGitFilters, IdeaGitGraphRow,
+  IdeaGitChange, IdeaGitChangeStatus, IdeaGitCommit, IdeaGitCommitDetails, IdeaGitDiff, IdeaGitDiffScope, IdeaGitFilters, IdeaGitGraphRow,
   IdeaGitLogPage, IdeaGitLogResult, IdeaGitLogWindow, IdeaGitRefs, IdeaGitRepositories, IdeaGitRepositoryUnit, IdeaGitUnitRef, IdeaGitWorktree,
 } from "../../../desktop/src/idea-git-shared";
 
@@ -417,32 +417,6 @@ export function getPreviewIdeaGitWorkTree(repositoryPath?: string): GitRepositor
   };
 }
 
-/** 演示的逐行归属：最早加入这个文件的提交写头尾几行，最后改过它的提交写中间几行；不带提交号（工作区里的文件）时有一行还没提交。 */
-export function getPreviewIdeaGitBlame(path: string, commitOid?: string): IdeaGitBlame {
-  const history = DEMO_UNITS.flatMap(unit => unit.commits.flatMap(number => (DEMO[number]?.changes.some(change => change.path === path) ? [{ oid: oid(number), demo: DEMO[number]! }] : [])))
-    .sort((left, right) => left.demo.authoredAt < right.demo.authoredAt ? 1 : left.demo.authoredAt > right.demo.authoredAt ? -1 : 0);
-  const first = history.at(-1) ?? { oid: oid(1), demo: DEMO[1]! };
-  const latest = history[0] ?? { oid: oid(12), demo: DEMO[12]! };
-  const line = (number: number, text: string, from: { readonly oid: string; readonly demo: DemoCommit } = first): IdeaGitBlameLine =>
-    ({ number, text, oid: from.oid, author: from.demo.author, authoredAt: from.demo.authoredAt, summary: from.demo.subject, path });
-  const uncommitted = { oid: "0".repeat(40), demo: { ...latest.demo, author: "Not Committed Yet", subject: `Version of ${path}` } };
-  return {
-    binary: false,
-    truncated: false,
-    lines: [
-      line(1, `// ${path.slice(path.lastIndexOf("/") + 1)}`),
-      line(2, 'import { readCache } from "./cache";'),
-      line(3, ""),
-      line(4, "export function render(source: string) {"),
-      line(5, "  const cache = readCache();"),
-      line(6, "  const entry = cache.get(source);", latest),
-      line(7, "  if (entry === undefined) return fallback(source);", latest),
-      line(8, "  return entry;", commitOid === undefined ? uncommitted : latest),
-      line(9, "}"),
-    ],
-  };
-}
-
 /** 三处差异：改了几行、只加了几行、只删了几行，差异对话框里上一个、下一个差异和三种连线都演示得到。 */
 const MODIFIED_DIFF = [
   "@@ -12,7 +12,9 @@ export function render(source: string) {",
@@ -477,8 +451,18 @@ const DELETED_DIFF = [
   "-export const ZOOM_MAX = 4;",
 ].join("\n");
 
-/** 演示的差异，按提交号在三个演示仓库里找：按文件的状态给一段像样的统一差异。纯改名没有内容变化；图片是二进制。 */
-export function getPreviewIdeaGitDiff(commitOid: string, path: string): IdeaGitDiff | undefined {
+/** 演示的差异，按提交号在三个演示仓库里找；没有提交号时按工作区的已暂存 / 未暂存 / 未跟踪找。纯改名没有内容变化；图片是二进制。 */
+export function getPreviewIdeaGitDiff(commitOid: string | undefined, path: string, scope?: IdeaGitDiffScope): IdeaGitDiff | undefined {
+  if (scope !== undefined) {
+    const change = DEMO_UNITS.flatMap(unit => unit.uncommitted).find(entry => entry.path === path);
+    if (change === undefined) return undefined;
+    if (/\.(?:png|jpe?g|gif|ico|webp|woff2?)$/u.test(path)) return { binary: true, text: "", truncated: false };
+    const state = scope === "staged" ? change.index : change.worktree;
+    if (state === "renamed" || state === "copied") return { binary: false, text: "", truncated: false };
+    const status = state === "untracked" ? "added" : state;
+    return { binary: false, text: status === "added" ? ADDED_DIFF : status === "deleted" ? DELETED_DIFF : MODIFIED_DIFF, truncated: false };
+  }
+  if (commitOid === undefined) return undefined;
   const number = numberIn(commitOid);
   const change = number === undefined ? undefined : DEMO[number]?.changes.find(entry => entry.path === path);
   if (change === undefined) return undefined;

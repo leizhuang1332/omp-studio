@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
-import { parseDetails, parseNameStatus, parseNumstat, readDetails, readDiff } from "../src/idea-git-details.js";
+import { parseDetails, parseNameStatus, parseNumstat, readDetails, readDiff, readWorktreeDiff } from "../src/idea-git-details.js";
 import { IdeaGitProcess } from "../src/idea-git-process.js";
 
 const execFileAsync = promisify(execFile);
@@ -125,6 +125,47 @@ test("IdeaGit reads a commit's diff from the top level of the repository, whiche
     assert.deepEqual(await readDiff(git, inside, repository.oids.second, "keep.txt", undefined), { binary: false, text: "@@ -1 +1,2 @@\n one\n+two\n", truncated: false });
     assert.deepEqual(await readDiff(git, inside, repository.oids.second, "dir with space/renamed.txt", "dir with space/name.txt"), { binary: false, text: "", truncated: false });
     assert.equal((await readDiff(git, inside, repository.oids.second, "src/old.txt", undefined)).text, "@@ -1,2 +0,0 @@\n-a\n-b\n");
+  } finally {
+    await repository.cleanup();
+  }
+});
+
+test("IdeaGit reads unstaged, staged and untracked working tree diffs", async (context) => {
+  if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
+  const repository = await createRepository();
+  const git = new IdeaGitProcess();
+  const runGit = async (...args: string[]) => (await execFileAsync("git", args, { cwd: repository.root })).stdout;
+  try {
+    // 已暂存的 looked at index vs HEAD；之后工作区再改，未暂存看工作区 vs index。
+    await writeFile(join(repository.root, "staged.txt"), "staged\n");
+    await runGit("add", "staged.txt");
+    await writeFile(join(repository.root, "staged.txt"), "staged\nworktree\n");
+    await writeFile(join(repository.root, "keep.txt"), "one\ntwo\nthree\n");
+    await writeFile(join(repository.root, "untracked.txt"), "hello\n");
+
+    assert.deepEqual(await readWorktreeDiff(git, repository.root, "staged", "staged.txt", undefined), {
+      binary: false, text: "@@ -0,0 +1 @@\n+staged\n", truncated: false,
+    });
+    assert.deepEqual(await readWorktreeDiff(git, repository.root, "unstaged", "staged.txt", undefined), {
+      binary: false, text: "@@ -1 +1,2 @@\n staged\n+worktree\n", truncated: false,
+    });
+    assert.deepEqual(await readWorktreeDiff(git, repository.root, "unstaged", "keep.txt", undefined), {
+      binary: false, text: "@@ -1,2 +1,3 @@\n one\n two\n+three\n", truncated: false,
+    });
+    assert.deepEqual(await readWorktreeDiff(git, repository.root, "untracked", "untracked.txt", undefined), {
+      binary: false, text: "@@ -0,0 +1 @@\n+hello\n", truncated: false,
+    });
+    // 从仓库子目录问也一样，路径仍相对仓库顶层。
+    const inside = join(repository.root, "src");
+    assert.deepEqual(await readWorktreeDiff(git, inside, "unstaged", "keep.txt", undefined), {
+      binary: false, text: "@@ -1,2 +1,3 @@\n one\n two\n+three\n", truncated: false,
+    });
+    assert.deepEqual(await readWorktreeDiff(git, inside, "untracked", "untracked.txt", undefined), {
+      binary: false, text: "@@ -0,0 +1 @@\n+hello\n", truncated: false,
+    });
+    // 未跟踪的二进制文件也认得出是二进制。
+    await writeFile(join(repository.root, "untracked.bin"), new Uint8Array([0, 1, 2, 0]));
+    assert.deepEqual(await readWorktreeDiff(git, repository.root, "untracked", "untracked.bin", undefined), { binary: true, text: "", truncated: false });
   } finally {
     await repository.cleanup();
   }

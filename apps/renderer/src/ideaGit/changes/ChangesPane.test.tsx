@@ -35,10 +35,10 @@ it("groups the working tree into staged, unstaged and untracked, each with the b
   const groups = [...container.querySelectorAll('[role="group"]')].map(group => `${group.getAttribute("aria-label")}:${[...group.querySelectorAll(".idea-git-label")].map(label => label.textContent).join(",")}`);
   expect(groups).toEqual(["已暂存:src/a.ts", "未暂存:package.json", "未跟踪:notes.md"]);
   const row = (path: string) => within(container.querySelector<HTMLElement>(`.idea-git-change-row[title="${path}"]`)!);
-  // 每一行都能看归属；已经暂存的只能取消暂存，另外两组的可以暂存，也可以丢弃。
-  expect(row("src/a.ts").getAllByRole("button").map(control => control.textContent)).toEqual(["归属", "取消暂存"]);
-  expect(row("package.json").getAllByRole("button").map(control => control.textContent)).toEqual(["归属", "暂存", "丢弃"]);
-  expect(row("notes.md").getAllByRole("button").map(control => control.textContent)).toEqual(["归属", "暂存", "丢弃"]);
+  // 已经暂存的只能取消暂存，另外两组的可以暂存，也可以丢弃。
+  expect(row("src/a.ts").getAllByRole("button").map(control => control.textContent)).toEqual(["取消暂存"]);
+  expect(row("package.json").getAllByRole("button").map(control => control.textContent)).toEqual(["暂存", "丢弃"]);
+  expect(row("notes.md").getAllByRole("button").map(control => control.textContent)).toEqual(["暂存", "丢弃"]);
 
   fireEvent.click(row("package.json").getByRole("button", { name: "暂存" }));
   // 暂存、取消暂存、丢弃、提交都带着这个仓库的目录（adrs/008）。
@@ -113,10 +113,9 @@ it("amends the last commit, which needs a commit to amend", async () => {
 it("says when the working tree is clean, and draws the buttons disabled where no host can run them", () => {
   const setup = gitClientFixture(ok);
   const disabled = view(setup.client, workTree([unstaged], { revision: "rev1" }), false);
-  // 写操作的按钮都不可按；「归属」只是读，照常可用。
+  // 写操作的按钮都不可按。
   const controls = screen.getAllByRole("button") as HTMLButtonElement[];
-  expect(controls.filter(control => control.textContent === "归属").every(control => !control.disabled)).toBe(true);
-  for (const control of controls.filter(entry => entry.textContent !== "归属")) expect(control.disabled).toBe(true);
+  expect(controls.every(control => control.disabled)).toBe(true);
   fireEvent.click(button("暂存"));
   expect(setup.commands).toEqual([]);
   disabled.unmount();
@@ -126,16 +125,24 @@ it("says when the working tree is clean, and draws the buttons disabled where no
   expect(screen.queryAllByRole("group")).toEqual([]);
 });
 
-it("hands a file to blame when its row asks for it", () => {
+it("opens a file's diff when its row is clicked, but not when a row button is clicked", () => {
   const setup = gitClientFixture(ok);
-  const onBlame = vi.fn();
-  render(
+  const onOpenFile = vi.fn();
+  const { container } = render(
     <I18nProvider forcedLanguage="zh">
-      <ChangesPane client={setup.client} workspaceId={workspaceId} repositoryPath="C:/ws" repository={workTree([unstaged])} failed={undefined} enabled={false} onChanged={vi.fn()} onBlame={onBlame} />
+      <ChangesPane client={setup.client} workspaceId={workspaceId} repositoryPath="C:/ws" repository={workTree([staged, unstaged, untracked])} failed={undefined} enabled={false} onChanged={vi.fn()} onOpenFile={onOpenFile} selected="unstaged:package.json" />
     </I18nProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "归属" }));
-  expect(onBlame).toHaveBeenCalledWith("package.json");
-  // 只是读，不发写操作。
+  const row = (path: string) => container.querySelector<HTMLElement>(`.idea-git-change-row[title="${path}"]`)!;
+  fireEvent.click(row("package.json").querySelector(".idea-git-label")!);
+  expect(onOpenFile).toHaveBeenCalledWith(unstaged, "unstaged");
+  fireEvent.click(row("src/a.ts").querySelector(".idea-git-label")!);
+  expect(onOpenFile).toHaveBeenLastCalledWith(staged, "staged");
+  fireEvent.click(row("notes.md").querySelector(".idea-git-label")!);
+  expect(onOpenFile).toHaveBeenLastCalledWith(untracked, "untracked");
+  onOpenFile.mockClear();
+  fireEvent.click(within(row("notes.md")).getByRole("button", { name: "暂存" }));
+  expect(onOpenFile).not.toHaveBeenCalled();
+  expect(row("package.json").getAttribute("data-selected")).toBe("");
   expect(setup.commands).toEqual([]);
 });

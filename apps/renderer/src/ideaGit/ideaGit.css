@@ -237,25 +237,17 @@
 .idea-git-change-list { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .idea-git-change-group { display: flex; flex-direction: column; gap: var(--sp-2); padding-bottom: var(--sp-8); }
 .idea-git-change-row { display: flex; align-items: center; gap: var(--sp-4); min-height: 24px; padding-inline-start: var(--sp-6); white-space: nowrap; }
+.idea-git-change-row[data-clickable] { cursor: pointer; }
+.idea-git-change-row[data-clickable]:hover { background: var(--surface-hover); }
+.idea-git-change-row[data-selected] { background: var(--selection); }
 .idea-git-change-row .idea-git-label { flex: 1 1 auto; min-width: 0; }
 .idea-git-change-row[data-group="staged"] .idea-git-label { color: var(--green); }
 .idea-git-change-row[data-group="untracked"] .idea-git-label { color: var(--amber); }
 .idea-git-change-row[data-conflicted] .idea-git-label { color: var(--red); }
 .idea-git-commit-message { flex: none; resize: vertical; min-height: 56px; font: inherit; }
 .idea-git-commit-actions { display: flex; gap: var(--sp-6); flex: none; }
-.idea-git-changes-pane { display: flex; flex-direction: column; gap: var(--sp-8); min-height: 0; }
+.idea-git-changes-pane { display: flex; flex: 1 1 0; flex-direction: column; gap: var(--sp-8); min-height: 0; overflow: hidden; }
 .idea-git-change-heading { margin: 0; padding-inline-start: var(--sp-6); color: var(--text-3); font-size: var(--fs-11); font-weight: 600; }
-
-/* 逐行归属（blame/BlameView.tsx）：行高 20px 写在 BlameView.tsx 里。标题和滚动区沿用差异的那套。 */
-.idea-git-blame { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; min-width: 0; padding-top: var(--sp-4); border-top: 1px solid var(--border-subtle); }
-.idea-git-blame .icon-btn { flex: none; margin-inline-start: auto; }
-.idea-git-blame-line { position: absolute; left: 0; display: flex; height: 20px; line-height: 20px; white-space: pre; }
-.idea-git-blame-line[data-first] { border-top: 1px solid var(--border-subtle); }
-.idea-git-blame-meta { flex: none; width: 240px; padding: 0 var(--sp-6); overflow: hidden; border: 0; background: none; color: var(--text-2); font-family: var(--font-ui); font-size: var(--fs-11); text-align: start; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.idea-git-blame-meta:not(button) { cursor: default; }
-.idea-git-blame-text { flex: none; padding: 0 var(--sp-4); border: 0; background: none; color: var(--text-1); font: inherit; text-align: start; white-space: pre; cursor: pointer; }
-.idea-git-blame-text:not(button) { cursor: default; }
-.idea-git-blame-line button:hover { background: var(--surface-hover); }
 
 /* 多仓库（adrs/007）：分支分组、扫描提示、仓库过滤的弹层。 */
 .idea-git-pane-head { display: flex; flex: none; align-items: center; gap: var(--sp-6); }
