@@ -132,7 +132,11 @@ export class HostProcessRunner {
       if (unavailable !== undefined) throw new HostProcessError(unavailable, null, "", "", "unavailable");
       if (options.requestId !== undefined) this.assertNotCancelled(options.requestId);
     }
-    const child = spawn(options.command, [...options.args], {
+    // Windows 上统一给 git 打开长路径：深目录 checkout 否则会报 Filename too long，且不依赖用户全局 core.longpaths。
+    const args = process.platform === "win32" && options.command === "git"
+      ? ["-c", "core.longpaths=true", ...options.args]
+      : options.args;
+    const child = spawn(options.command, [...args], {
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
       env,
       stdio: ["pipe", "pipe", "pipe"],
