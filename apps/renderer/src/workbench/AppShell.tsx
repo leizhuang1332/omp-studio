@@ -1402,26 +1402,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     setSearchFocus(value => value + 1);
   }, [scope, go, dock.store, setSearchFocus]);
 
-  /** 「展开更多」：该项目已展开条数 +10；已加载条目不够且总数未到时，
-   * 用更大的 limit 重查 history.list（model 是部分合并，只覆盖 history）。 */
-  const loadMoreThreads = (projectId: string) => {
-    const next = showMoreProjectThreads(sidebarProjectKey(projectId));
-    if (previewMode.preview) return;
-    const cached = projectHistoryCache[projectId];
-    if (cached?.model !== undefined && (next <= cached.requestedLimit || cached.model.entries.length >= cached.model.total)) return;
-    void sessionAction(() => loadProjectHistory(projectId as WorkspaceId, next).then((refreshed) => {
-      // Keep the legacy global model useful to Home/History consumers, but
-      // only mirror the currently active workspace; other cache keys stay
-      // independent and are rendered directly from projectHistories.
-      if (refreshed !== undefined && contextWorkspaceRef.current === projectId) onHistoryChange(refreshed);
-    }));
-  };
 
-  const showMoreProjectThreads = (key: string) => {
-    const next = Math.min(PROJECT_THREADS_QUERY_MAX, (projectList.snapshot().limits[key] ?? PROJECT_THREADS_INITIAL) + PROJECT_THREADS_PAGE);
-    projectList.setLimit(key, next);
-    return next;
-  };
 
   const executeArchive = (pending: ArchivePending) => {
     setArchivePending(null);

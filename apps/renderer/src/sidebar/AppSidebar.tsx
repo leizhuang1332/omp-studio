@@ -33,64 +33,12 @@ import { useGitRepository } from "../git/useGitRepository";
 import { buildGitStatusLookup } from "../git/treeStatus";
 import { type Route, type ShellChrome } from "../workbench/types";
 import { RealFileTree, type WorkspaceCreationKind } from "./WorkspaceTree";
+import { AppMenu } from "../workbench/menus";
 import { ExplorerCloneInto } from "./ExplorerCloneInto"; // [fork-seam] fork 自有，见 doc/fork-seams.md
 import { REPO_POOL_SETTINGS_EVENT } from "../repoPool/settingsIntent"; // [fork-seam] fork 自有「克隆到此处」打开仓库池设置，见 doc/fork-seams.md
-import { snapshotFrom } from "../workbench/shellState";
-import { AppMenu, ThreadActionMenuItems, ThreadRowMenu } from "../workbench/menus";
-import { CopySessionMenuItem } from "../composer/SessionReferences";
-import { useOutbox } from "../composer/outbox";
-import { useExecutionTarget } from "../workspaces/ExecutionTargets";
-import { RemoteTargetIcon } from "../workspaces/RemoteHostLabel";
-import { buildRemoteHostBadge, type RemoteHostBadgeInfo } from "../workspaces/remoteHostBadge";
-import { previewProjectHostBadge } from "../preview/remoteProjects";
-import { unifiedProjectKey, type UnifiedProjectItem } from "../workspaces/unifiedProjects";
-import { previewSessionId } from "../preview/fixtures";
-import { PROJECT_THREADS_INITIAL, PROJECT_THREADS_QUERY_MAX } from "../workbench/sessionSelection";
-import { usePreviewHistory } from "../preview/usePreviewHistory";
-import { TargetProjectHistory, type SidebarHistoryTargets } from "./TargetProjectHistory";
-import { fileManagerName } from "../platformCopy";
-import type { SelectedProject } from "../workbench/sessionSelection";
 
 const noSelectionSubscription = () => () => {};
 
-function ProjectHead({ name, badge, open, current, connecting, onClick, children }: {
-  name: string;
-  badge?: RemoteHostBadgeInfo | undefined;
-  open: boolean;
-  current: boolean;
-  connecting?: boolean;
-  onClick: () => void;
-  children?: ReactNode;
-}) {
-  return (
-    <button
-      className="project-head"
-      type="button"
-      aria-expanded={open}
-      aria-current={current ? "page" : undefined}
-      aria-description={badge?.tooltip}
-      data-tip={badge ? `${name} · ${badge.tooltip}` : undefined}
-      data-remote-tone={badge?.tone}
-      onClick={onClick}
-    >
-      <span className="tw" aria-hidden="true">
-        <span className="tw-folder">
-          {badge ? <RemoteTargetIcon icon={badge.icon} size="sm" /> : <Icon name={open ? "folder-open" : "folder"} extra="sm" />}
-        </span>
-        <span className="tw-chev"><Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" /></span>
-      </span>
-      <span className="p-label">
-        <span className="p-name ellipsis">{name}</span>
-        {badge ? <span className="p-host ellipsis">{badge.name}</span> : null}
-      </span>
-      <span className="project-flags">
-        {connecting || badge?.tone === "pulsing" ? <span className="spinner" aria-hidden="true" /> : null}
-        {badge?.tone === "degraded" ? <Icon name="alert" extra="sm" /> : null}
-        {children}
-      </span>
-    </button>
-  );
-}
 import { useShellProps } from "../conversationWorkspace/shellBridge";
 import { ConversationDirectory } from "./directory/ConversationDirectory";
 import type { DirectoryActions } from "./directory/view";

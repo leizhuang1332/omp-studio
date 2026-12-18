@@ -3651,7 +3651,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       <PanelRegistration panels={{
         "multica-issues": visibility => <MulticaIssuesPanel client={client} visible={visibility.visible} />,
         search: <SearchPanel client={client} workspaceId={workspaceId ? String(workspaceId) : undefined} targetId={executionTarget.id} projects={unifiedProjects ?? []} onSelectProject={onSelectProject} focusToken={searchFocus ?? 0} />,
-        "local-files": localFilesOpened && <LocalFilesPane key={resourceScope} client={client} sessionId={resourceSessionId} available={resourceAvailable} windowed initialName={localTarget?.name} requestId={localTarget?.serial} />,
         "local-files": localFilesOpened && <LocalFilesPane key={resourceScope} client={client} sessionId={resourceSessionId} available={resourceAvailable} windowed initialName={localTarget?.name} requestId={localTarget?.serial} onOpenResult={localTarget?.onOpenResult} />,
         "spill-output": spillOpened && (spillTarget
           ? <SpillReader key={spillTarget.serial} client={client} sessionId={resourceSessionId} available={resourceAvailable} initialUri={spillTarget.uri} />
