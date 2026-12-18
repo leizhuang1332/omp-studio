@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Multica 工单详情的描述、评论与回复改为 Markdown 预览；长内容默认折叠并可在原处展开或收起。
+  Multica issue descriptions, comments and replies now render as Markdown previews. Long bodies start folded and can be expanded or collapsed in place.
 - 输入框不再标注模型选择来源。普通档位只显示模型名，其他档位在名称左侧显示图标，悬停可查看档位。
   The composer no longer labels how the model was selected. Normal speed shows just the model name. Other speeds show an icon to its left, with the speed available on hover.
 - 归档等操作提示改在工作区顶部居中显示，不再遮挡底部输入框。
@@ -21,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Multica 工单的「发送评论」按钮改为主按钮样式，可发送状态更明确。
+  The Multica issue “Send comment” button now uses the primary button style so its sendable state is clear.
 - 登录 GitHub Copilot 等供应商时，模型设置会在倒计时旁显示设备码。点击「复制并打开登录页」即可继续，离开登录页会取消等待。
   Model Settings shows the device code beside the countdown for GitHub Copilot and other providers. Choose “Copy and open sign-in page” to continue. Leaving the sign-in panel cancels the request.
 

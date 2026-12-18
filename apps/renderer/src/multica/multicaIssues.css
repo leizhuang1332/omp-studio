@@ -369,6 +369,26 @@
   letter-spacing: 0.02em;
 }
 
+/* Section title that toggles its body, like the properties rail toggle. */
+.mi-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin: 0 0 var(--sp-8);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--fs-11);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.mi-section-toggle:hover { color: var(--text); }
+.mi-section-toggle[aria-expanded="false"] { margin-bottom: 0; }
+
 .mi-section-head {
   display: flex;
   align-items: center;
@@ -387,15 +407,49 @@
   letter-spacing: 0;
 }
 
-.mi-description,
-.mi-comment-body {
-  margin: 0;
+/* Description, comments and replies share the Studio Markdown blocks at panel text size. */
+.mi-markdown {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.mi-markdown .ev-body { min-width: 0; font-size: var(--fs-12); line-height: 1.6; color: var(--text); }
+.mi-markdown .convo-md > :first-child { margin-top: 0; }
+.mi-markdown .convo-md > :last-child { margin-bottom: 0; }
+
+.mi-markdown-clip { position: relative; min-width: 0; max-width: 100%; }
+
+/* Folded long bodies read as one quiet row, like a collapsed activity run. */
+.mi-markdown-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  width: 100%;
+  min-width: 0;
+  padding: var(--sp-4) 0;
+  border: 0;
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: var(--fs-12);
   line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mi-markdown-summary:hover { color: var(--text-2); }
+.mi-markdown-summary > .icon { flex: none; color: var(--text-3); }
+.mi-markdown-summary-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.mi-markdown-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin-top: var(--sp-4);
 }
 
 /* Linked PR */
@@ -469,7 +523,9 @@
 }
 
 .mi-agroup-head:hover { background: var(--surface-hover); }
-.mi-agroup-body { padding: 0 var(--sp-10) var(--sp-10); display: grid; gap: var(--sp-2); }
+/* minmax(0, 1fr): wide Markdown blocks scroll inside the card instead of
+   stretching the grid track past the activity group's clipped edge. */
+.mi-agroup-body { padding: 0 var(--sp-10) var(--sp-10); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
 
 .mi-aevent {
   display: flex;
@@ -608,6 +664,7 @@
 
 /* Comment cards */
 .mi-comment-card {
+  min-width: 0;
   margin: var(--sp-4) 0;
   padding: var(--sp-10);
   border: 1px solid var(--border-subtle, var(--border));

@@ -40,6 +40,7 @@ import {
   previewMulticaSubscribers,
   previewMulticaWorkspaces,
 } from "../preview/multicaPreview";
+import { CollapsibleDescription, CollapsibleMarkdown } from "./CollapsibleMarkdown";
 import { requestMulticaIssue } from "./multicaNavigation";
 import "./multicaIssues.css";
 
@@ -725,11 +726,8 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
 
           <div className="mi-detail-grid">
             <div className="mi-detail-main">
-              <section className="mi-section" aria-label={copy("描述", "Description")}>
-                <h3>{copy("描述", "Description")}</h3>
-                {issue.description === null || issue.description === "" ? <p className="mi-empty">{copy("没有描述。", "No description.")}</p>
-                  : <pre className="mi-description">{issue.description}</pre>}
-              </section>
+              {/* Keyed per issue: reopening one starts from the expanded default. */}
+              <CollapsibleDescription key={issue.id} text={issue.description} />
 
               <section className="mi-section" aria-label={copy("关联 PR", "Linked pull requests")}>
                 <div className="mi-section-head"><h3>{copy("关联 PR", "Linked pull requests")} <span className="mi-section-meta">{pullRequests?.length ?? 0}</span></h3></div>
@@ -837,7 +835,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                           {comment.authorType !== "" ? <span className="mi-comment-role">{comment.authorType}</span> : null}
                           <span className="mi-comment-time" title={formatDateTime(comment.createdAt)}>{relativeTime(comment.createdAt, zh)}</span>
                         </div>
-                        <pre className="mi-comment-body">{comment.body}</pre>
+                        <CollapsibleMarkdown key={issue.id} text={comment.body} />
                         <div className="mi-comment-foot">
                           {(comment.reactions ?? []).map((reaction, index) => <span key={`${reaction.emoji}-${index}`} className="mi-reaction">{reaction.emoji} {reaction.count}</span>)}
                           {comment.resolved ? <span className="mi-resolved-flag"><Icon name="check" extra="sm" />{copy("已解决", "Resolved")}{resolver === "" ? "" : ` · ${resolver}`}</span> : null}
@@ -857,7 +855,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                                 {reply.authorType !== "" ? <span className="mi-comment-role">{reply.authorType}</span> : null}
                                 <span className="mi-comment-time" title={formatDateTime(reply.createdAt)}>{relativeTime(reply.createdAt, zh)}</span>
                               </div>
-                              <pre className="mi-comment-body">{reply.body}</pre>
+                              <CollapsibleMarkdown text={reply.body} />
                             </div>;
                           })}
                         </div> : null}
@@ -870,7 +868,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                 <div className="mi-comment-form">
                   <textarea className="input" rows={3} value={commentDraft} placeholder={copy("写评论…", "Write a comment…")}
                     disabled={preview || busy} onChange={event => setCommentDraft(event.target.value)} />
-                  <button type="button" className="btn small" disabled={preview || busy || commentDraft.trim() === ""}
+                  <button type="button" className="btn small primary" disabled={preview || busy || commentDraft.trim() === ""}
                     onClick={() => { void execute({ kind: "issue.comment.add", issueId: issue.id, body: commentDraft }).then(result => { if (result !== undefined) setCommentDraft(""); }); }}>
                     {copy("发送评论", "Send comment")}
                   </button>

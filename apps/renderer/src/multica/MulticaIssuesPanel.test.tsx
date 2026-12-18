@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
@@ -43,6 +43,59 @@ it("preview keeps write surfaces disabled with an honest reason", async () => {
   const deletes = screen.getAllByRole("button", { name: "删除" });
   expect(deletes.length).toBeGreaterThan(0);
   expect(deletes.every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+});
+
+it("renders issue prose as Markdown, folds long comment bodies, and keeps fold state across a language switch", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const view = render(previewPanel("zh"));
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-12/ }));
+  expect(await screen.findByRole("heading", { name: "Reconcile bank statement import failures" })).toBeTruthy();
+  const description = () => document.querySelector<HTMLElement>(".mi-detail-main > .mi-section:first-child")!;
+  const descriptionToggle = () => within(description()).getByRole("button", { name: "描述" });
+
+  // Description starts expanded and toggles from its title row.
+  expect(descriptionToggle().getAttribute("aria-expanded")).toBe("true");
+  expect(Array.from(description().querySelectorAll("strong"), node => node.textContent))
+    .toEqual(["Import history", "stored with its parser error"]);
+  expect(description().querySelector("table")).toBeTruthy();
+  fireEvent.click(descriptionToggle());
+  expect(descriptionToggle().getAttribute("aria-expanded")).toBe("false");
+  expect(description().querySelector("table")).toBeNull();
+  expect(description().querySelector("strong")).toBeNull();
+  fireEvent.click(descriptionToggle());
+  expect(descriptionToggle().getAttribute("aria-expanded")).toBe("true");
+  expect(description().querySelector("table")).toBeTruthy();
+
+  const comment = document.getElementById("mi-comment-preview-comment-1")!;
+  expect(comment.querySelector(".mi-markdown strong")?.textContent).toBe("empty");
+  expect(within(comment).getByRole("link", { name: "import log" }).getAttribute("href")).toBe("https://multica.example/logs/BATCH-2026-1216-04");
+  expect(within(comment).queryByRole("button", { name: "展开全文" })).toBeNull();
+  fireEvent.click(within(comment).getByRole("button", { name: "展开 1 条回复" }));
+  // A long reply folds to one plain summary line; opening it renders Markdown.
+  const fold = await within(comment).findByRole("button", { name: "展开全文" });
+  expect(fold.textContent).toContain("Checked the parser");
+  expect(fold.textContent).not.toContain("**");
+  expect(within(comment).queryByText("before")).toBeNull();
+  fireEvent.click(fold);
+  expect((await within(comment).findByText("before")).tagName).toBe("STRONG");
+  expect(within(comment).getByRole("button", { name: "收起" }).getAttribute("aria-expanded")).toBe("true");
+
+  // Description collapsed state survives the language switch; labels follow the locale.
+  fireEvent.click(descriptionToggle());
+  view.rerender(previewPanel("en"));
+  expect(await screen.findByText("Multica issues")).toBeTruthy();
+  expect(within(description()).getByRole("button", { name: "Description" }).getAttribute("aria-expanded")).toBe("false");
+  expect(within(comment).getByRole("button", { name: "Show less" }).getAttribute("aria-expanded")).toBe("true");
+  view.rerender(previewPanel("zh"));
+  expect(await screen.findByText("Multica 工单")).toBeTruthy();
+  expect(within(description()).getByRole("button", { name: "描述" }).getAttribute("aria-expanded")).toBe("false");
+  expect(within(comment).getByRole("button", { name: "收起" }).getAttribute("aria-expanded")).toBe("true");
+
+  // Reopening an issue starts expanded again.
+  const rows = within(document.querySelector<HTMLElement>(".mi-rows")!);
+  fireEvent.click(rows.getByRole("button", { name: /DEMO-11/ }));
+  fireEvent.click(await rows.findByRole("button", { name: /DEMO-12/ }));
+  expect((await within(description()).findByRole("button", { name: "描述" })).getAttribute("aria-expanded")).toBe("true");
 });
 
 it("real mode reads the Host and explains a missing CLI", async () => {

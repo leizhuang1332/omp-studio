@@ -65,7 +65,7 @@ it("prevents tool, user, file and forge content from inheriting terminal privile
   const run = vi.fn();
   const text = "ultrathink\n\n```bash\necho stable\n```";
   const view = render(<CommandExecutionContext.Provider value={{ run }}>
-    {(["main-conversation", "user-message", "tool-output", "plan-review", "resource-viewer", "file-preview", "forge-content", "static-preview"] as const)
+    {(["main-conversation", "user-message", "tool-output", "plan-review", "resource-viewer", "file-preview", "forge-content", "multica-content", "static-preview"] as const)
       .map(preset => <ContentView key={preset} text={text} preset={preset} />)}
   </CommandExecutionContext.Provider>);
   expect(view.container.querySelectorAll(".md-command-run")).toHaveLength(1);

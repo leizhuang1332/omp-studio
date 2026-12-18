@@ -56,7 +56,7 @@ it("keeps editing, task and session navigation out of read-only or third-party p
   const routes = targets();
   const source = "[local](local://log.md) · session://123 · `agent://bot` · skill://deploy · [pr](pr://owner/repo/1)";
   const view = render(<InternalResourceRouter.Provider value={routes}>
-    {(["tool-output", "resource-viewer", "file-preview", "forge-content", "static-preview"] as const)
+    {(["tool-output", "resource-viewer", "file-preview", "forge-content", "multica-content", "static-preview"] as const)
       .map(preset => <ContentView key={preset} preset={preset} text={source} />)}
   </InternalResourceRouter.Provider>);
   for (const link of screen.getAllByRole("button", { name: /^(local|session:\/\/123)$/ })) fireEvent.click(link);

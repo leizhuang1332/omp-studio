@@ -18,6 +18,7 @@ export const contentPolicies = {
   "file-preview": readOnly,
   "forge-content": { ...restricted, mergeRequestLinks: true, automaticImages: false },
   "mcp-content": { ...restricted, automaticImages: false },
+  "multica-content": restricted,
   "static-preview": { ...restricted, interactive: false },
   "demo-preview": model,
 } as const satisfies Record<string, ContentPolicy>;
