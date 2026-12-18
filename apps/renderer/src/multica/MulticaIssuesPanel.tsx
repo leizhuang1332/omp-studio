@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type {
   MulticaAgent,
   MulticaComment,
@@ -41,6 +41,9 @@ import {
   previewMulticaWorkspaces,
 } from "../preview/multicaPreview";
 import { CollapsibleDescription, CollapsibleMarkdown } from "./CollapsibleMarkdown";
+import { MulticaCommentEditor, type MulticaCommentEditorHandle } from "./MulticaCommentEditor";
+import { MulticaMentionMenu, type MentionOption } from "./MulticaMentionMenu";
+import { parseMentions, uniqueAgentMentions } from "./mentionToken";
 import { requestMulticaIssue } from "./multicaNavigation";
 import "./multicaIssues.css";
 
@@ -100,6 +103,13 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
   const [commentDraft, setCommentDraft] = useState("");
+  const [mentionQuery, setMentionQuery] = useState<string | undefined>(undefined);
+  const mentionQueryRef = useRef<string | undefined>(undefined);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionLoading, setMentionLoading] = useState(false);
+  const [mentionStart, setMentionStart] = useState<Readonly<Record<string, boolean>>>({});
+  const [startMenuKey, setStartMenuKey] = useState<string | undefined>(undefined);
+  const commentRef = useRef<MulticaCommentEditorHandle | null>(null);
   const [metadataKey, setMetadataKey] = useState("");
   const [metadataValue, setMetadataValue] = useState("");
   const [creating, setCreating] = useState(false);
@@ -597,6 +607,89 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     return assigneeOptions.find(option => option.id === id)?.label ?? id;
   }, [agents, squads, members, statusModel, assigneeOptions]);
 
+  const ensureMentionCatalogs = useCallback(() => {
+    if (preview || assigneesRequested.current) return;
+    setMentionLoading(true);
+    void loadAssignees().finally(() => setMentionLoading(false));
+  }, [loadAssignees, preview]);
+
+  const onMentionQuery = useCallback((query: string | undefined) => {
+    if (mentionQueryRef.current !== query) {
+      mentionQueryRef.current = query;
+      setMentionIndex(0);
+    }
+    setMentionQuery(query);
+    if (query !== undefined) ensureMentionCatalogs();
+  }, [ensureMentionCatalogs]);
+
+  const pruneMentionStart = useCallback((text: string) => {
+    const alive = new Set(parseMentions(text).filter(mention => mention.kind === "agent").map(mention => `agent:${mention.id}`));
+    setMentionStart(previous => {
+      const keys = Object.keys(previous);
+      const remaining = keys.filter(key => alive.has(key));
+      if (remaining.length === keys.length) return previous;
+      return Object.fromEntries(remaining.map(key => [key, previous[key]!]));
+    });
+  }, []);
+
+  const onCommentChange = useCallback((markdown: string) => {
+    setCommentDraft(markdown);
+    pruneMentionStart(markdown);
+  }, [pruneMentionStart]);
+
+  const mentionOptions = useMemo<readonly MentionOption[]>(() => {
+    const query = mentionQuery?.trim().toLowerCase() ?? "";
+    const match = (name: string) => query === "" || name.toLowerCase().includes(query);
+    return [
+      ...agents.filter(agent => match(agent.name)).map(agent => ({ kind: "agent" as const, id: agent.id, name: agent.name, status: agent.status })),
+      ...squads.filter(squad => match(squad.name)).map(squad => ({ kind: "squad" as const, id: squad.id, name: squad.name })),
+      ...members.flatMap(member => {
+        if (member.userId === undefined || !match(member.name)) return [];
+        return [{ kind: "member" as const, id: member.userId, name: member.name, role: member.role }];
+      }),
+    ];
+  }, [agents, members, mentionQuery, squads]);
+
+  const draftAgentMentions = useMemo(() => uniqueAgentMentions(commentDraft), [commentDraft]);
+  const suppressSupported = statusModel?.capabilities?.suppressAgentRun === true;
+
+  const insertMentionOption = useCallback((option: MentionOption) => {
+    commentRef.current?.insertMention({ kind: option.kind, id: option.id, name: option.name });
+  }, []);
+
+  const onCommentKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (mentionQuery === undefined) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (mentionOptions.length === 0) return;
+      event.preventDefault();
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      setMentionIndex(current => (current + delta + mentionOptions.length) % mentionOptions.length);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onMentionQuery(undefined);
+      return;
+    }
+    if (event.key === "Enter" || event.key === "Tab") {
+      const chosen = mentionOptions[mentionIndex] ?? mentionOptions[0];
+      if (chosen === undefined) return;
+      event.preventDefault();
+      insertMentionOption(chosen);
+    }
+  };
+
+  useEffect(() => {
+    if (startMenuKey === undefined) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest("[data-mi-mention-menu]") !== null) return;
+      setStartMenuKey(undefined);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [startMenuKey]);
+
   const assigneeName = (id: string | null): string => {
     if (id === null) return "";
     return resolveName(id, issue?.assigneeType) || id;
@@ -866,10 +959,75 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                 </div>
 
                 <div className="mi-comment-form">
-                  <textarea className="input" rows={3} value={commentDraft} placeholder={copy("写评论…", "Write a comment…")}
-                    disabled={preview || busy} onChange={event => setCommentDraft(event.target.value)} />
+                  <div className="mi-comment-input">
+                    <MulticaCommentEditor ref={commentRef} disabled={preview || busy} placeholder={copy("写评论…", "Write a comment…")}
+                      menuOpen={mentionQuery !== undefined}
+                      activeOptionId={mentionQuery !== undefined && mentionOptions.length > 0 ? `mi-mention-list-opt-${mentionIndex}` : undefined}
+                      onChange={onCommentChange} onQuery={onMentionQuery} onKeyDown={onCommentKeyDown}
+                      onBlur={() => onMentionQuery(undefined)} />
+                    {mentionQuery !== undefined ? <MulticaMentionMenu id="mi-mention-list" options={mentionOptions} activeIndex={mentionIndex}
+                      loading={mentionLoading} zh={zh}
+                      emptyText={copy("没有匹配的智能体、小队或成员", "No matching agents, squads, or members")}
+                      hint={copy("提及智能体或小队后，发送评论会启动对应运行", "Mentioning an agent or squad starts a run when the comment is sent")}
+                      onSelect={insertMentionOption} onHover={setMentionIndex} /> : null}
+                  </div>
+                  {draftAgentMentions.length > 0 ? <div className="mi-mention-bar">
+                    <span className="mi-mention-summary"><Icon name="bot" extra="sm" />
+                      {copy(`${draftAgentMentions.length} 个智能体会收到`, `${draftAgentMentions.length} agent${draftAgentMentions.length === 1 ? "" : "s"} will be notified`)}
+                    </span>
+                    <div className="mi-mention-chips">
+                      {draftAgentMentions.map(mention => {
+                        const key = `agent:${mention.id}`;
+                        const name = mention.label || agents.find(agent => agent.id === mention.id)?.name || mention.id;
+                        const start = mentionStart[key] !== false;
+                        const open = startMenuKey === key;
+                        return <div key={key} className="mi-mention-chip-wrap" data-mi-mention-menu>
+                          <button type="button" className="mi-mention-chip" aria-haspopup="menu" aria-expanded={open}
+                            disabled={preview || busy} onClick={() => setStartMenuKey(current => current === key ? undefined : key)}>
+                            <Icon name="bot" extra="sm" />
+                            <span className="mi-mention-chip-name">{name}</span>
+                            <span className="mi-mention-chip-state">{start ? copy("发送后开始工作", "Start on send") : copy("本次不会开始", "No start this time")}</span>
+                            <Icon name="chevron-d" extra="sm" />
+                          </button>
+                          {open ? <div className="mi-mention-menu" role="menu">
+                            <button type="button" role="menuitemradio" aria-checked={start}
+                              className={`mi-mention-menu-item${start ? " is-checked" : ""}`}
+                              onClick={() => { setMentionStart(previous => ({ ...previous, [key]: true })); setStartMenuKey(undefined); }}>
+                              <span className="mi-mention-menu-main">{copy("发送后开始工作", "Start on send")}
+                                <span className="mi-mention-menu-sub">{copy("立即开始。", "Starts immediately.")}</span></span>
+                              {start ? <Icon name="check" extra="sm" /> : null}
+                            </button>
+                            <button type="button" role="menuitemradio" aria-checked={!start} disabled={!suppressSupported}
+                              className={`mi-mention-menu-item${!start ? " is-checked" : ""}`}
+                              onClick={() => { setMentionStart(previous => ({ ...previous, [key]: false })); setStartMenuKey(undefined); }}>
+                              <span className="mi-mention-menu-main">{copy("本次不会开始", "Do not start this time")}
+                                {suppressSupported ? null : <span className="mi-mention-menu-sub">{copy("当前 Multica CLI 不支持，升级后可用", "Requires a newer Multica CLI")}</span>}</span>
+                              {!start ? <Icon name="check" extra="sm" /> : null}
+                            </button>
+                          </div> : null}
+                        </div>;
+                      })}
+                    </div>
+                  </div> : null}
                   <button type="button" className="btn small primary" disabled={preview || busy || commentDraft.trim() === ""}
-                    onClick={() => { void execute({ kind: "issue.comment.add", issueId: issue.id, body: commentDraft }).then(result => { if (result !== undefined) setCommentDraft(""); }); }}>
+                    onClick={() => {
+                      const suppressAgentIds = suppressSupported
+                        ? draftAgentMentions.filter(mention => mentionStart[`agent:${mention.id}`] === false).map(mention => mention.id)
+                        : [];
+                      void execute({
+                        kind: "issue.comment.add",
+                        issueId: issue.id,
+                        body: commentDraft,
+                        ...(suppressAgentIds.length === 0 ? {} : { suppressAgentIds }),
+                      }).then(result => {
+                        if (result === undefined) return;
+                        commentRef.current?.clear();
+                        setCommentDraft("");
+                        onMentionQuery(undefined);
+                        setMentionStart({});
+                        setStartMenuKey(undefined);
+                      });
+                    }}>
                     {copy("发送评论", "Send comment")}
                   </button>
                 </div>

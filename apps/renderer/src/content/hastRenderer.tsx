@@ -7,6 +7,7 @@ import { TableBlockView } from "./blocks/TableBlockView";
 import { FileLink } from "../files/fileLinks";
 import { parseFileReference } from "../files/fileTypes";
 import { useI18n } from "../i18n";
+import { Icon } from "../icons";
 import { NoteContext } from "./ContentContext";
 import { CodeBlockView } from "./blocks/CodeBlockView";
 import { CalloutBlockView } from "./blocks/CalloutBlockView";
@@ -29,6 +30,13 @@ export function isSafeMarkdownUrl(value: string, image = false): boolean {
 function MarkdownLink({ href, children, policy }: { href: string; children: ReactNode; policy: ContentPolicy }) {
   if (!policy.interactive) return <span className="md-static-link">{children}</span>;
   if (href.startsWith("#")) return <a href={href}>{children}</a>;
+  if (href.startsWith("mention://")) {
+    const kind = href.slice("mention://".length).split("/")[0] ?? "";
+    return <span className="md-mention-tag" data-mention-kind={kind}>
+      <Icon name={kind === "agent" ? "bot" : kind === "squad" ? "network" : "user"} extra="sm" />
+      <span className="md-mention-tag-label">{children}</span>
+    </span>;
+  }
   // Explicit MR links in Forge output can open the read-only viewer. Local
   // paths, general Studio resources and terminal controls stay unavailable.
   if (policy.mergeRequestLinks && parseMergeRequestLink(href)) return <OmpResourceChip uri={href} readOnly>{children}</OmpResourceChip>;

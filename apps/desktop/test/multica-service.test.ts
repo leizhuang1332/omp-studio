@@ -18,8 +18,10 @@ const ISSUE = {
 
 class FakeRunner {
   readonly calls: ProcessRunOptions[] = [];
+  constructor(private readonly commentAddHelp = "") {}
   async run(options: ProcessRunOptions): Promise<ProcessRunResult> {
     this.calls.push(options);
+    if (options.args.includes("--help")) return { stdout: this.commentAddHelp, stderr: "", exitCode: 0 };
     const stdout = options.args.includes("get") || options.args.includes("create") ? JSON.stringify(ISSUE)
       : options.args.includes("add") ? JSON.stringify({ id: "comment-1" })
       : "{}";
@@ -29,9 +31,9 @@ class FakeRunner {
   cancel(): boolean { return false; }
 }
 
-async function setup(): Promise<{ root: string; runner: FakeRunner; service: ReturnType<typeof createDesktopMulticaService> }> {
+async function setup(options: { commentAddHelp?: string } = {}): Promise<{ root: string; runner: FakeRunner; service: ReturnType<typeof createDesktopMulticaService> }> {
   const root = await mkdtemp(join(tmpdir(), "multica-service-"));
-  const runner = new FakeRunner();
+  const runner = new FakeRunner(options.commentAddHelp);
   const service = createDesktopMulticaService({ stateRoot: root, runner: runner as unknown as HostProcessRunner, env: {}, home: root });
   return { root, runner, service };
 }
@@ -148,6 +150,34 @@ test("assign starts an agent run only when noStart is explicitly false", async (
     assert.equal(assigns[0]!.args.includes("--no-start"), false);
     assert.ok(assigns[0]!.args.includes("--to-id"));
     assert.ok(assigns[1]!.args.includes("--no-start"));
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("comment add forwards --suppress-agent per suppressed agent and status reports the capability", async () => {
+  const { root, runner, service } = await setup({ commentAddHelp: "FLAGS\n      --suppress-agent strings   Skip starting these mentioned agents" });
+  try {
+    const status = await service.status({});
+    assert.equal(status.capabilities?.suppressAgentRun, true);
+    await service.execute({ kind: "issue.comment.add", issueId: "issue-1", body: "hi", suppressAgentIds: ["a1", "a2"] }, "req-10" as never);
+    const write = runner.calls.find(call => call.args.includes("comment") && call.args.includes("add"))!;
+    assert.deepEqual(write.args, [
+      "issue", "comment", "add", "issue-1", "--content-file", write.args[write.args.indexOf("--content-file") + 1],
+      "--suppress-agent", "a1", "--suppress-agent", "a2", "--output", "json",
+    ]);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("status reports no suppression capability for a CLI without the flag", async () => {
+  const { root, service } = await setup();
+  try {
+    const status = await service.status({});
+    assert.equal(status.capabilities?.suppressAgentRun, false);
   } finally {
     service.dispose();
     await rm(root, { recursive: true, force: true });

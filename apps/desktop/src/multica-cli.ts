@@ -104,6 +104,25 @@ export class MulticaCli {
     }
   }
 
+  /** Raw `--help` text for one command; used to feature-detect optional flags. */
+  async help(args: ReadonlyArray<string>): Promise<string> {
+    const command = await this.executable();
+    await mkdir(this.#workDir, { recursive: true, mode: 0o700 });
+    try {
+      const result = await this.#runner.run({
+        command,
+        args: [...args, "--help"],
+        cwd: this.#workDir,
+        env: this.#env,
+        timeoutMs: READ_TIMEOUT,
+        domain: "multica",
+      });
+      return result.stdout;
+    } catch (error) {
+      throw this.#mapError(error, false);
+    }
+  }
+
   async json<T>(args: ReadonlyArray<string>, options: MulticaRunOptions = {}): Promise<T> {
     const stdout = await this.run(args, options);
     try {

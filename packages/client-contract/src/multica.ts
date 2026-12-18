@@ -19,6 +19,12 @@ export interface MulticaUserRef {
   readonly name: string;
 }
 
+/** Optional CLI features probed from `--help`, so the panel can gate controls honestly. */
+export interface MulticaCapabilities {
+  /** `issue comment add --suppress-agent` exists: a mentioned agent can skip starting. */
+  readonly suppressAgentRun: boolean;
+}
+
 /** CLI installation and login facts. Reads local config and two read-only CLI commands. */
 export interface MulticaStatusReadModel {
   readonly installed: boolean;
@@ -27,6 +33,7 @@ export interface MulticaStatusReadModel {
   readonly appUrl?: string;
   readonly workspaceId?: string;
   readonly user?: MulticaUserRef;
+  readonly capabilities?: MulticaCapabilities;
   /** Reason the status is incomplete; the panel still renders what was resolved. */
   readonly error?: string;
 }
@@ -260,7 +267,14 @@ export type MulticaOperation =
       readonly unassign?: boolean;
       readonly noStart?: boolean;
     }
-  | { readonly kind: "issue.comment.add"; readonly issueId: string; readonly body: string; readonly parentId?: string }
+  | {
+      readonly kind: "issue.comment.add";
+      readonly issueId: string;
+      readonly body: string;
+      readonly parentId?: string;
+      /** Mentioned agent ids that must not start a run for this comment. */
+      readonly suppressAgentIds?: readonly string[];
+    }
   | { readonly kind: "issue.metadata.set"; readonly issueId: string; readonly key: string; readonly value: string }
   | { readonly kind: "issue.metadata.delete"; readonly issueId: string; readonly key: string }
   | { readonly kind: "issue.label.add"; readonly issueId: string; readonly labelId: string }

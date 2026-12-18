@@ -500,9 +500,10 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
         ...(appUrl === null || appUrl === undefined ? {} : { appUrl }),
         ...(workspaceId === undefined ? {} : { workspaceId }),
       };
-      const [versionResult, profileResult] = await Promise.allSettled([
+      const [versionResult, profileResult, suppressHelpResult] = await Promise.allSettled([
         cli.json<{ version?: unknown }>(["version"]),
         cli.json<{ id?: unknown; name?: unknown }>(["user", "profile", "get"]),
+        cli.help(["issue", "comment", "add"]),
       ]);
       const versionError = versionResult.status === "rejected" ? versionResult.reason : undefined;
       if (versionError instanceof StudioHostError && versionError.code === "CAPABILITY_UNAVAILABLE") {
@@ -519,6 +520,9 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
         ...(version === undefined ? {} : { version }),
         ...base,
         ...(userId === undefined ? {} : { user: { id: userId, name: userName ?? userId } }),
+        capabilities: {
+          suppressAgentRun: suppressHelpResult.status === "fulfilled" && suppressHelpResult.value.includes("--suppress-agent"),
+        },
         ...(failure === undefined ? {} : { error: failure instanceof Error ? failure.message : desktopText("Multica 状态读取失败", "Could not read the Multica status") }),
       };
     }),
@@ -895,6 +899,7 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
           const add = async (name: string): Promise<void> => {
             const args = ["issue", "comment", "add", operation.issueId, "--content-file", name];
             if (operation.parentId !== undefined) args.push("--parent", operation.parentId);
+            for (const agentId of operation.suppressAgentIds ?? []) args.push("--suppress-agent", agentId);
             await writable(args, "adding-comment");
           };
           await cli.withContentFile(operation.body, add);

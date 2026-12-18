@@ -419,3 +419,26 @@ a:is(:hover, :focus-visible) > .external-image-card { border-color: var(--accent
 }
 .md-document-text.is-wrapped { white-space: pre-wrap; overflow-wrap: anywhere; }
 .md-document.is-maximized .md-document-text { border-radius: 0; }
+
+.md-mention-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  height: 20px;
+  margin: 0 1px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--r-full);
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  line-height: 1;
+  vertical-align: -4px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.md-mention-tag .icon { width: 12px; height: 12px; display: block; flex: none; }
+.md-mention-tag-label { overflow: hidden; text-overflow: ellipsis; }
+.md-mention-tag[data-mention-kind="squad"] { background: var(--blue-soft); color: var(--blue); }
+.md-mention-tag[data-mention-kind="member"] { background: var(--surface-2); color: var(--text-2); }

@@ -39,7 +39,7 @@ it("preview keeps write surfaces disabled with an honest reason", async () => {
   expect(await screen.findByRole("heading", { name: "Reconcile bank statement import failures" })).toBeTruthy();
   const create = screen.getByRole("button", { name: "新建工单" });
   expect(create).toHaveProperty("disabled", true);
-  expect(screen.getByPlaceholderText("写评论…")).toHaveProperty("disabled", true);
+  expect(screen.getByRole("textbox", { name: "写评论…" }).getAttribute("aria-disabled")).toBe("true");
   const deletes = screen.getAllByRole("button", { name: "删除" });
   expect(deletes.length).toBeGreaterThan(0);
   expect(deletes.every(button => (button as HTMLButtonElement).disabled)).toBe(true);
@@ -122,7 +122,7 @@ const REAL_ISSUE = {
   position: 0, workspaceId: "ws",
 };
 
-function realClient(options: { commentsGate?: () => Promise<void> } = {}) {
+function realClient(options: { commentsGate?: () => Promise<void>; suppressAgentRun?: boolean } = {}) {
   const counts: Record<string, number> = {};
   const inputs: Array<{ name: string; input: Record<string, unknown> }> = [];
   const listeners = new Set<(event: unknown) => void>();
@@ -134,7 +134,10 @@ function realClient(options: { commentsGate?: () => Promise<void> } = {}) {
     inputs.push({ name, input });
     switch (name) {
       case "multica.status.get":
-        return { installed: true, version: "fixture", user: { id: "user-1", name: "Fixture user" } };
+        return {
+          installed: true, version: "fixture", user: { id: "user-1", name: "Fixture user" },
+          capabilities: { suppressAgentRun: options.suppressAgentRun !== false },
+        };
       case "multica.settings.get":
         return settings;
       case "multica.workspaces.list":
@@ -152,7 +155,10 @@ function realClient(options: { commentsGate?: () => Promise<void> } = {}) {
         return { issue };
       case "multica.issues.comments.list":
         if (input.threadId === undefined && options.commentsGate !== undefined) await options.commentsGate();
-        return { items: [{ id: "c1", parentId: null, authorId: "user-1", authorType: "member", body: "First comment", createdAt: "2026-12-17T00:00:00+08:00", updatedAt: "2026-12-17T00:00:00+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] }] };
+        return { items: [
+          { id: "c1", parentId: null, authorId: "user-1", authorType: "member", body: "First comment", createdAt: "2026-12-17T00:00:00+08:00", updatedAt: "2026-12-17T00:00:00+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] },
+          { id: "c2", parentId: null, authorId: "user-1", authorType: "member", body: "See [@Agent One](mention://agent/a1)", createdAt: "2026-12-17T00:00:01+08:00", updatedAt: "2026-12-17T00:00:01+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] },
+        ] };
       case "multica.issues.runs":
         return { runs: [{ id: "r1", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:00:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null, output: "Run finished", attempt: 1, maxAttempts: 2, kind: "comment", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: null, triggerSummary: null, runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws" }] };
       case "multica.issues.labels.list": return { labels: [] };
@@ -162,7 +168,7 @@ function realClient(options: { commentsGate?: () => Promise<void> } = {}) {
       case "multica.labels.list": return { labels: [] };
       case "multica.runtimes.list": return { runtimes: [] };
       case "multica.agents.list": return { agents: [{ id: "a1", name: "Agent One", description: "", status: "idle", provider: "claude", runtimeId: null, visibility: "workspace" }] };
-      case "multica.squads.list": return { squads: [] };
+      case "multica.squads.list": return { squads: [{ id: "s1", name: "Squad One" }] };
       case "multica.members.list": return { members: [{ id: "member-row-1", userId: "user-uuid-1", name: "Member One", role: "member" }] };
       default: throw new Error(`unexpected query ${name}`);
     }
@@ -207,6 +213,32 @@ function renderReal(client: StudioClient) {
   return render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
     <MulticaIssuesPanel client={client} visible />
   </PreviewModeProvider></I18nProvider>);
+}
+
+function commentEditor(): HTMLElement {
+  return screen.getByRole("textbox", { name: "写评论…" });
+}
+
+function placeCaret(node: Node, offset: number): void {
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function typeComment(editor: HTMLElement, text: string): void {
+  editor.replaceChildren(document.createTextNode(text));
+  placeCaret(editor.firstChild!, text.length);
+  fireEvent.input(editor);
+}
+
+function appendCommentText(editor: HTMLElement, text: string): void {
+  const node = document.createTextNode(text);
+  editor.appendChild(node);
+  placeCaret(node, text.length);
+  fireEvent.input(editor);
 }
 
 it("loads the issue list once on mount and defers slow catalogs", async () => {
@@ -264,7 +296,7 @@ it("a comment write reuses the returned issue instead of re-fetching detail", as
   expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
   await waitFor(() => expect(fake.counts["multica.issues.comments.list"]).toBe(1));
   expect(fake.counts["multica.issues.get"]).toBe(1);
-  fireEvent.change(screen.getByPlaceholderText("写评论…"), { target: { value: "New comment" } });
+  typeComment(commentEditor(), "New comment");
   fireEvent.click(screen.getByRole("button", { name: "发送评论" }));
   expect(await screen.findByText("Comment sent")).toBeTruthy();
   expect(fake.command).toHaveBeenCalledWith("multica.execute", { kind: "issue.comment.add", issueId: "issue-1", body: "New comment" });
@@ -330,4 +362,79 @@ it("assigns a human member by user id, not the membership record id", async () =
     const select = screen.getAllByRole("combobox").find(button => button.textContent?.includes("Member One"));
     expect(select).toBeTruthy();
   });
+});
+
+it("opens the @ picker mid-line, renders chips in the editor, and renders sent mentions as tags", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  await waitFor(() => expect(fake.counts["multica.agents.list"] ?? 0).toBe(1), { timeout: 2000 });
+  const tag = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>(".md-mention-tag");
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  expect(tag.textContent).toBe("@Agent One");
+  const editor = commentEditor();
+
+  typeComment(editor, "hello @");
+  const list = await screen.findByRole("listbox");
+  expect(within(list).getByText("Agent One")).toBeTruthy();
+  expect(within(list).getByText("Squad One")).toBeTruthy();
+  expect(within(list).getByText("Member One")).toBeTruthy();
+
+  fireEvent.keyDown(editor, { key: "ArrowDown" });
+  fireEvent.keyUp(editor, { key: "ArrowDown" });
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain("Squad One");
+
+  typeComment(editor, "hello @Agent");
+  expect(within(screen.getByRole("listbox")).queryByText("Squad One")).toBeNull();
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(editor.querySelector('[data-mention-chip="agent:a1"]')).toBeTruthy());
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(editor.textContent).toBe("hello @Agent One ");
+
+  appendCommentText(editor, "@Member");
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(editor.querySelector('[data-mention-chip="member:user-uuid-1"]')).toBeTruthy());
+  expect(editor.textContent).toBe("hello @Agent One @Member One ");
+
+  const chip = screen.getByRole("button", { name: /Agent One.*发送后开始工作/ });
+  fireEvent.click(chip);
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /本次不会开始/ }));
+  expect(screen.getByRole("button", { name: /Agent One.*本次不会开始/ })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "发送评论" }));
+  await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", expect.objectContaining({
+    kind: "issue.comment.add",
+    issueId: "issue-1",
+    body: "hello [@Agent One](mention://agent/a1) [@Member One](mention://member/user-uuid-1) ",
+    suppressAgentIds: ["a1"],
+  })));
+  await waitFor(() => expect(editor.textContent).toBe(""));
+});
+
+it("closes the picker on Escape and disables the no-start option when the CLI cannot suppress runs", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient({ suppressAgentRun: false });
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  await waitFor(() => expect(fake.counts["multica.agents.list"] ?? 0).toBe(1), { timeout: 2000 });
+  const editor = commentEditor();
+
+  typeComment(editor, "@");
+  expect(await screen.findByRole("listbox")).toBeTruthy();
+  fireEvent.keyDown(editor, { key: "Escape" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+
+  typeComment(editor, "@Agent");
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(editor.querySelector('[data-mention-chip="agent:a1"]')).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: /Agent One.*发送后开始工作/ }));
+  const skip = screen.getByRole("menuitemradio", { name: /本次不会开始/ }) as HTMLButtonElement;
+  expect(skip.disabled).toBe(true);
+  expect(screen.getByText("当前 Multica CLI 不支持，升级后可用")).toBeTruthy();
 });
