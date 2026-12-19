@@ -21,7 +21,7 @@ import { currentUnit, unitNames, worktreeName, writableWorktrees } from "../unit
 import type { IdeaGitWorkTrees } from "../useIdeaGitWorkTrees";
 import { ChangesTree } from "./ChangesTree";
 import { changeRows } from "./fileTree";
-import { DiffDialog } from "./DiffDialog";
+import { DiffDialog, type DiffFile } from "./DiffDialog";
 import { readFailure, useIdeaGitDetails } from "./useIdeaGitQuery";
 
 const CLOCK_LOCALE = { zh: "zh-CN", en: "en-US" } as const;
@@ -79,9 +79,14 @@ function toIdeaChange(change: GitFileChange, group: ChangeGroupId): IdeaGitChang
   return { path: change.path, status, ...(change.originalPath === undefined ? {} : { oldPath: change.originalPath }) };
 }
 
+/** 未提交更改里能看差异的文件：带着所在的组。差异窗口里换了文件，组和读取范围跟着换。 */
+type UncommittedFile = DiffFile & { readonly group: ChangeGroupId };
+
+const uncommittedFile = (change: GitFileChange, group: ChangeGroupId): UncommittedFile =>
+  ({ ...toIdeaChange(change, group), scope: GROUP_SCOPE[group], group });
+
 interface UncommittedPick {
-  readonly file: IdeaGitChange;
-  readonly group: ChangeGroupId;
+  readonly file: UncommittedFile;
   readonly repositoryRoot: string | undefined;
 }
 
@@ -124,7 +129,7 @@ function UncommittedChanges({ client, workspaceId, unit, units, onChangesUnit, t
   const listed = (pick: UncommittedPick | undefined): boolean =>
     pick !== undefined
     && pick.repositoryRoot === root
-    && (workTree?.repository === undefined || groups.some(([group, files]) => group === pick.group && files.some(change => change.path === pick.file.path)));
+    && (workTree?.repository === undefined || groups.some(([group, groupFiles]) => group === pick.file.group && groupFiles.some(change => change.path === pick.file.path)));
   const pickedHere = listed(picked) ? picked : undefined;
   const viewingHere = listed(viewing) ? viewing : undefined;
   // 换了仓库、工作目标或文件不再是这个状态：窗口里的差异已经不属于它，关掉。
@@ -134,13 +139,10 @@ function UncommittedChanges({ client, workspaceId, unit, units, onChangesUnit, t
     setPicked(undefined);
     store.dispatch({ type: "hide", panels: ["idea-git-diff"] });
   }, [store, viewing, viewingHere]);
-  const viewingGroup = viewingHere?.group;
-  const files = useMemo(
-    () => (viewingGroup === undefined ? [] : (groups.find(([group]) => group === viewingGroup)?.[1] ?? []).map(change => toIdeaChange(change, viewingGroup))),
-    [groups, viewingGroup],
-  );
+  // 差异窗口里比较上一个、下一个文件按这个顺序走：已暂存、未提交的更改、未跟踪，一组走完接着下一组。
+  const files = useMemo(() => groups.flatMap(([group, changes]) => changes.map(change => uncommittedFile(change, group))), [groups]);
   const openFile = (change: GitFileChange, group: ChangeGroupId) => {
-    const next: UncommittedPick = { file: toIdeaChange(change, group), group, repositoryRoot: root };
+    const next: UncommittedPick = { file: uncommittedFile(change, group), repositoryRoot: root };
     setPicked(next);
     setViewing(next);
     store.dispatch({ type: "open", panel: "idea-git-diff" });
@@ -179,17 +181,17 @@ function UncommittedChanges({ client, workspaceId, unit, units, onChangesUnit, t
             enabled={actionsEnabled}
             onChanged={onChanged}
             onOpenFile={openFile}
-            selected={pickedHere === undefined ? undefined : `${pickedHere.group}:${pickedHere.file.path}`}
+            selected={pickedHere === undefined ? undefined : `${pickedHere.file.group}:${pickedHere.file.path}`}
           />
           <PanelRegistration panels={{
             "idea-git-diff": visibility => viewingHere === undefined ? null : (
               <DiffDialog
-                key={`${viewingHere.group}:${viewingHere.file.path}`}
+                key={`${viewingHere.file.group}:${viewingHere.file.path}`}
                 repositoryRoot={root}
                 oid={undefined}
-                scope={GROUP_SCOPE[viewingHere.group]}
                 file={viewingHere.file}
                 files={files}
+                // 换到别的组的文件：组和读取范围都在文件上，跟着一起换；窗口不关。
                 onFile={next => { const moved = { ...viewingHere, file: next }; setPicked(moved); setViewing(moved); }}
                 viewer={viewer}
                 onViewer={onViewer}

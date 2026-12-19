@@ -463,3 +463,33 @@ it("opens an uncommitted file's diff in the dialog with the scope of its group",
   flush();
   await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ kind: "diff", repositoryRoot: unit.root, scope: "untracked", path: "notes/zoom.md" })));
 });
+
+it("moves between files across the staged, unstaged and untracked groups, reading each with the scope of its own group", async () => {
+  sizedViewport();
+  const request = stubBridge();
+  render(pane(props({ selection: undefined })));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "暂存" })).toHaveLength(2));
+
+  clickChange("package.json");
+  await dialog();
+  flush();
+  await waitFor(() => expect(diffText()).toContain("const entry = cache.get(source)"));
+  // 三组按已暂存、未提交的更改、未跟踪连成一串，窗口里写的是在这一串里的位置。
+  expect(document.querySelector(".ch-detail-position")?.textContent).toBe("2 / 3");
+
+  // 一组走完接着下一组：未跟踪的文件按未跟踪的范围读，还是不带提交号。
+  fireEvent.click(button("比较下一个文件"));
+  await waitFor(() => expect(fileShown()).toBe("notes/zoom.md"));
+  await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ kind: "diff", repositoryRoot: unit.root, scope: "untracked", path: "notes/zoom.md" })));
+  expect(request.mock.calls.at(-1)?.[0]).not.toHaveProperty("oid");
+  expect(button("比较下一个文件").disabled).toBe(true);
+  // 未提交的更改里选中的行跟着窗口走。
+  expect(document.querySelector(".idea-git-change-row[data-selected] .idea-git-label")?.textContent).toBe("notes/zoom.md");
+
+  fireEvent.click(button("比较上一个文件"));
+  await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ kind: "diff", repositoryRoot: unit.root, scope: "unstaged", path: "package.json" })));
+  fireEvent.click(button("比较上一个文件"));
+  await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ kind: "diff", repositoryRoot: unit.root, scope: "staged", path: "apps/renderer/src/diagram/DiagramView.tsx" })));
+  expect(fileShown()).toBe("apps/renderer/src/diagram/DiagramView.tsx");
+  expect(button("比较上一个文件").disabled).toBe(true);
+});

@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps, type Ref } from "react";
 
 import type { IdeaGitChange, IdeaGitDiff, IdeaGitDiffScope } from "../../../../desktop/src/idea-git-shared";
 import { ChangeDelta, DiffDisplayMode, FileStat } from "../../conversation/ChangesPanel";
@@ -17,6 +17,12 @@ type Direction = -1 | 1;
 /** 换到另一个文件时从哪一头看起：下一处差异过来的看第一处，上一处过来的看最后一处（IDEA 的 ScrollToPolicy）。 */
 type Enter = "first" | "last";
 
+/**
+ * 差异窗口里走的文件。提交里的按提交号读；未提交的更改里每个文件带着自己那组的范围（已暂存 / 未暂存 / 未跟踪），
+ * 窗口里换了文件，读取范围跟着换。
+ */
+export type DiffFile = IdeaGitChange & { readonly scope?: IdeaGitDiffScope | undefined };
+
 export interface DiffBrowserHandle {
   /** 上一个、下一个差异（F7 / Shift+F7）。 */
   readonly step: (direction: Direction) => void;
@@ -24,31 +30,31 @@ export interface DiffBrowserHandle {
   readonly goFile: (direction: Direction) => void;
 }
 
-interface DiffDialogProps {
+interface DiffDialogProps<T extends DiffFile> {
   /** 选中提交所属单元的根目录：差异从它读（从哪个 worktree 读都一样）。 */
   readonly repositoryRoot: string | undefined;
-  /** 提交里的文件要看提交号；工作区里的文件给范围（已暂存 / 未暂存 / 未跟踪），不看提交号。 */
+  /** 提交里的文件要看提交号；工作区里的文件不看提交号，范围在文件上。 */
   readonly oid: string | undefined;
-  readonly scope?: IdeaGitDiffScope | undefined;
   /** 正在看的文件。 */
-  readonly file: IdeaGitChange;
-  /** 这个提交的全部变更文件，按树的顺序：比较上一个、下一个文件在它们之间走。 */
-  readonly files: readonly IdeaGitChange[];
-  /** 换一个文件看：窗口不关。 */
-  readonly onFile: (file: IdeaGitChange) => void;
+  readonly file: T;
+  /** 能走的全部文件，按顺序：比较上一个、下一个文件在它们之间走。提交里是这个提交的全部变更文件；未提交的更改是三组连起来。 */
+  readonly files: readonly T[];
+  /** 换一个文件看，交回来的就是 `files` 里的一项：窗口不关。 */
+  readonly onFile: (file: T) => void;
   readonly viewer: DiffViewerMode;
   readonly onViewer: (mode: DiffViewerMode) => void;
   /** 窗口打开着才读；关掉就不再取。 */
   readonly visible: boolean;
 }
 
-interface DiffBrowserProps {
+interface DiffBrowserProps<T extends DiffFile> {
   readonly diff: IdeaGitQueryRead<IdeaGitDiff>;
-  readonly file: IdeaGitChange;
-  readonly files: readonly IdeaGitChange[];
-  readonly onFile: (file: IdeaGitChange) => void;
+  readonly file: T;
+  readonly files: readonly T[];
+  readonly onFile: (file: T) => void;
   readonly viewer: DiffViewerMode;
   readonly onViewer: (mode: DiffViewerMode) => void;
+  readonly ref?: Ref<DiffBrowserHandle> | undefined;
 }
 
 /** IDEA 默认键位：F7 / Shift+F7 换差异；Alt+Shift+←/→ 换文件（macOS 是 Ctrl+Shift）。 */
@@ -85,7 +91,7 @@ function treeStatus(status: IdeaGitChange["status"]): FileStatStatus {
  * - 换了文件：从「比较下一个文件」来的看第一处差异，按差异走过来的是下一处看第一处、上一处看最后一处。
  * 版面沿用 Changes 面板：同样的 `.ch-toolbar`、`.ch-detail-head`、`.dl` 行和分段式查看器，不另起一套 diff 外观。
  */
-const DiffBrowser = forwardRef<DiffBrowserHandle, DiffBrowserProps>(function DiffBrowser({ diff, file, files, onFile, viewer, onViewer }, ref) {
+function DiffBrowser<T extends DiffFile>({ diff, file, files, onFile, viewer, onViewer, ref }: DiffBrowserProps<T>) {
   const { t } = useI18n();
   const doc = useSurfaceDocument();
   const model = useMemo(() => (diff.data !== undefined && !diff.data.truncated && !diff.data.binary ? buildDiffModel(diff.data.text) : undefined), [diff.data]);
@@ -178,17 +184,17 @@ const DiffBrowser = forwardRef<DiffBrowserHandle, DiffBrowserProps>(function Dif
       )}
     </div>
   );
-});
+}
 
 /**
  * [fork] 选中提交里一个文件的差异。窗口由停靠层给（`idea-git-diff` 面板是聚焦浮窗，带原生标题栏、
  * 拖动、缩放、Esc 关闭和焦点循环），这里只放内容。工具栏照 IDEA 的 Repository Diff（见 DiffBrowser）；
  * 差异跟着窗口读，关掉就不再取。
  */
-export function DiffDialog({ repositoryRoot, oid, scope, file, files, onFile, viewer, onViewer, visible }: DiffDialogProps) {
+export function DiffDialog<T extends DiffFile>({ repositoryRoot, oid, file, files, onFile, viewer, onViewer, visible }: DiffDialogProps<T>) {
   const doc = useSurfaceDocument();
   const browser = useRef<DiffBrowserHandle>(null);
-  const diff = useIdeaGitDiff(repositoryRoot, oid, file.path, file.oldPath, visible, scope);
+  const diff = useIdeaGitDiff(repositoryRoot, oid, file.path, file.oldPath, visible, file.scope);
   // 快捷键挂在窗口所在的文档上：标题栏的按钮拿焦点时也要管用。
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
