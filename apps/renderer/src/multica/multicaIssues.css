@@ -564,7 +564,15 @@
   border-radius: var(--r-6);
   background: var(--surface-2);
   overflow: hidden;
+  transition: border-color var(--dur-fast) var(--ease);
 }
+
+.mi-run-card.mi-run-attached {
+  margin: var(--sp-8) 0 0 28px;
+}
+
+.mi-run-card:hover,
+.mi-run-card.open { border-color: var(--border-strong); }
 
 .mi-run-row {
   display: flex;
@@ -666,9 +674,9 @@
 .mi-comment-card {
   min-width: 0;
   margin: var(--sp-4) 0;
-  padding: var(--sp-10);
+  padding: var(--sp-10) var(--sp-12) var(--sp-8);
   border: 1px solid var(--border-subtle, var(--border));
-  border-radius: var(--r-6);
+  border-radius: var(--r-8);
   background: var(--surface);
   transition: border-color var(--dur-fast) var(--ease);
 }
@@ -682,6 +690,9 @@
   min-width: 0;
   margin-bottom: var(--sp-6);
 }
+
+/* Body and actions hang under the author column; replies keep this same inset. */
+.mi-comment-inset { padding-left: 28px; min-width: 0; }
 
 .mi-avatar {
   flex: none;
@@ -739,33 +750,41 @@
 .mi-resolved-flag .icon { width: 12px; height: 12px; }
 .mi-comment-thread-toggle { margin-left: auto; }
 
+/* One flat chronological thread inside the root card. Replies never accumulate indentation. */
 .mi-comment-replies {
-  margin-top: var(--sp-8);
-  padding-top: var(--sp-8);
+  margin: var(--sp-10) calc(var(--sp-12) * -1) calc(var(--sp-8) * -1);
   border-top: 1px solid var(--border-subtle, var(--border));
+  border-radius: 0 0 var(--r-8) var(--r-8);
+  background: color-mix(in srgb, var(--surface-2) 38%, var(--surface));
+}
+
+.mi-comment-reply {
+  min-width: 0;
+  padding: var(--sp-10) var(--sp-12);
 }
 
 .mi-comment-reply + .mi-comment-reply {
-  margin-top: var(--sp-8);
-  padding-top: var(--sp-8);
   border-top: 1px solid var(--border-subtle, var(--border));
 }
 
-.mi-reply-depth-1 { margin-left: var(--sp-12); }
-.mi-reply-depth-2 { margin-left: var(--sp-24); }
-.mi-reply-depth-3 { margin-left: var(--sp-32); }
-.mi-reply-depth-4 { margin-left: calc(var(--sp-32) + var(--sp-8)); }
-
-.mi-comment-reply-foot {
+.mi-reply-target {
   display: flex;
   align-items: center;
   gap: var(--sp-6);
-  margin-top: var(--sp-6);
+  min-width: 0;
+  margin: 0 0 var(--sp-6) 28px;
+  padding-left: var(--sp-8);
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-3);
+  font-size: var(--fs-11);
 }
 
-.mi-reply-parent-hint {
-  margin: var(--sp-6) 0 0;
-  color: var(--text-3);
+.mi-reply-target strong { color: var(--text-2); font-weight: var(--fw-medium); }
+.mi-reply-target span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.mi-thread-trail {
+  padding: var(--sp-6) var(--sp-12);
+  color: var(--text-faint, var(--text-3));
   font-size: var(--fs-11);
 }
 
@@ -1158,6 +1177,9 @@
     border-bottom: 1px solid var(--border-subtle, var(--border));
   }
   .mi-rail { grid-template-columns: minmax(0, 1fr); }
+  .mi-comment-inset { padding-left: 0; }
+  .mi-run-card.mi-run-attached { margin-left: 0; }
+  .mi-reply-target { margin-left: 0; }
   .mi-run-grid { grid-template-columns: minmax(0, 1fr); }
   .mi-rmsg { grid-template-columns: 28px 58px minmax(0, 1fr); }
   .mi-rmsg-time { display: none; }

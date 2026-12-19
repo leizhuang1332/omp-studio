@@ -186,7 +186,10 @@ function realClient(options: { commentsGate?: () => Promise<void>; suppressAgent
         return { items: [root, ...comments.filter(comment => comment.id !== root.id && threadRoot(comment).id === root.id)], threadId: root.id };
       }
       case "multica.issues.runs":
-        return { runs: [{ id: "r1", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:00:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null, output: "Run finished", attempt: 1, maxAttempts: 2, kind: "comment", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: null, triggerSummary: null, runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws" }] };
+        return { runs: [
+          { id: "r1", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:00:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null, output: "Run finished", attempt: 1, maxAttempts: 2, kind: "comment", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: "c2", triggerSummary: "See [@Agent One](mention://agent/a1)", runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws" },
+          { id: "r2", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:01:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null, output: "Bootstrap run", attempt: 1, maxAttempts: 2, kind: "direct", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: null, triggerSummary: null, runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws" },
+        ] };
       case "multica.issues.labels.list": return { labels: [] };
       case "multica.issues.subscribers.list": return { subscribers: [] };
       case "multica.issues.pullRequests.list": return { pullRequests: [] };
@@ -292,7 +295,11 @@ it("renders issue detail before comments arrive and expands runs in the activity
   releaseComments();
   expect(await screen.findByText("First comment")).toBeTruthy();
   await waitFor(() => expect(fake.counts["multica.issues.runs"]).toBe(1));
-  fireEvent.click(screen.getByRole("button", { name: /完成了运行/ }));
+  const triggerComment = document.getElementById("mi-comment-c2")!;
+  const runButton = await within(triggerComment).findByRole("button", { name: /完成了运行/ });
+  expect(screen.queryByText(/其他运行记录/)).toBeNull();
+  expect(screen.getAllByRole("button", { name: /完成了运行/ })).toHaveLength(1);
+  fireEvent.click(runButton);
   expect(await screen.findByText("Run finished")).toBeTruthy();
 });
 
@@ -471,7 +478,12 @@ it("replies to a root comment and to another reply, expanding the thread", async
     kind: "issue.comment.add", issueId: "issue-1", body: "Nested reply", parentId: "c3",
   }));
   const nested = await screen.findByText("Nested reply");
-  expect(nested.closest(".mi-comment-reply")?.className).toContain("mi-reply-depth-1");
+  const nestedReply = nested.closest(".mi-comment-reply")!;
+  expect(nestedReply.className).toBe("mi-comment-reply");
+  expect(nestedReply.querySelector(".mi-reply-target")?.textContent).toContain("回复 Fixture user");
+  const replies = Array.from(rootCard.querySelectorAll(".mi-comment-reply"));
+  expect(replies.map(reply => reply.id)).toEqual(["mi-comment-c3", "mi-comment-c4"]);
+  expect(replies.every(reply => !reply.className.includes("depth"))).toBe(true);
   expect(fake.inputs.filter(entry => entry.name === "multica.issues.comments.list" && entry.input.threadId === "c1").length).toBeGreaterThan(0);
 });
 

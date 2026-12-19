@@ -52,7 +52,6 @@ const ASSIGN_START_KEY = "omp.multica.assignStart";
 type StatusState = "loading" | "ready" | "error";
 type ActivityItem =
   | { readonly kind: "created"; readonly id: string; readonly at: string }
-  | { readonly kind: "run"; readonly id: string; readonly at: string; readonly run: MulticaRun }
   | { readonly kind: "comment"; readonly id: string; readonly at: string; readonly comment: MulticaComment };
 
 /** Host-owned issue workbench: reads through client.query, writes through multica.execute. */
@@ -661,9 +660,23 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const selectedComments = comments?.items ?? [];
   const metadata = Object.entries(issue?.metadata ?? {});
   const visibleRoots = selectedComments.filter(comment => comment.parentId === null && (showResolved || !comment.resolved));
+  const visibleCommentIds = new Set<string>(visibleRoots.map(comment => comment.id));
+  for (const replies of Object.values(expandedThreads)) {
+    for (const reply of replies) visibleCommentIds.add(reply.id);
+  }
+  const runsByTrigger = new Map<string, MulticaRun[]>();
+  let attachedRunCount = 0;
+  for (const run of [...runs].sort((left, right) => timestamp(runTime(left)) - timestamp(runTime(right)))) {
+    const triggerId = run.triggerCommentId;
+    if (triggerId === null || !visibleCommentIds.has(triggerId)) continue;
+    const attached = runsByTrigger.get(triggerId) ?? [];
+    attached.push(run);
+    runsByTrigger.set(triggerId, attached);
+    attachedRunCount += 1;
+  }
+  const activityCount = 1 + visibleRoots.length + attachedRunCount;
   const activityItems: ActivityItem[] = issue === undefined ? [] : [
     { kind: "created" as const, id: "created", at: issue.createdAt },
-    ...runs.map(run => ({ kind: "run" as const, id: run.id, at: run.completedAt ?? run.startedAt ?? run.createdAt, run })),
     ...visibleRoots.map(comment => ({ kind: "comment" as const, id: comment.id, at: comment.createdAt, comment })),
   ].sort((left, right) => timestamp(left.at) - timestamp(right.at));
   const labels = issueLabels ?? issue?.labels ?? [];
@@ -678,6 +691,59 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const issueUrl = appUrl !== undefined && issue !== undefined && issueWorkspaceSlug !== undefined && issueWorkspaceSlug !== ""
     ? `${appUrl.replace(/\/$/u, "")}/${encodeURIComponent(issueWorkspaceSlug)}/issues/${encodeURIComponent(issue.id)}`
     : undefined;
+
+  const renderRun = (run: MulticaRun): ReactNode => {
+    const open = expandedRunId === run.id;
+    const messagesVisible = messagesOpenId === run.id;
+    const messages = runMessages[run.id];
+    const agentName = resolveName(run.agentId, "agent") || run.agentId;
+    return <div key={`run-${run.id}`} className={`mi-run-card mi-run-attached${open ? " open" : ""}`}>
+      <button type="button" className="mi-run-row" aria-expanded={open} onClick={() => toggleRun(run)}>
+        <Icon name="chevron-r" extra="sm" />
+        <span className={`mi-aevent-icon mi-run-icon-${runTone(run.status)}`}><Icon name={runIcon(run.status)} extra="sm" /></span>
+        <span className="mi-aevent-text"><strong>{agentName}</strong> {runStatusLabel(run.status, zh)}{run.kind === "" ? "" : ` · ${run.kind}`}{run.maxAttempts > 0 ? ` · ${copy("尝试", "attempt")} ${run.attempt}/${run.maxAttempts}` : ""}</span>
+        <span className="mi-aevent-time" title={formatDateTime(runTime(run))}>{relativeTime(runTime(run), zh)}</span>
+      </button>
+      {open ? <div className="mi-run-body">
+        <div className="mi-run-grid">
+          <RunField label={copy("Agent", "Agent")} value={agentName} />
+          <RunField label={copy("发起人", "Initiator")} value={run.initiatorName ?? "—"} />
+          <RunField label={copy("运行时", "Runtime")} value={runtimeName(run.runtimeId, runtimes) ?? "—"} />
+          <RunField label={copy("执行模式", "Execution mode")} value={`${run.executionMode || "—"} · ${copy("优先级", "priority")} ${run.priority}`} />
+          <RunField wide label={copy("触发评论", "Trigger comment")} value={
+            run.triggerSummary === null && run.triggerCommentId === null ? "—"
+            : <>{run.triggerCommentId === null ? null : <a className="mi-run-link" href={`#mi-comment-${run.triggerCommentId}`}>{run.triggerCommentId}</a>}{run.triggerCommentId !== null && run.triggerSummary !== null ? " · " : ""}{run.triggerSummary ?? ""}</>
+          } />
+          <RunField label={copy("开始", "Started")} value={formatDateTime(run.startedAt ?? run.dispatchedAt ?? run.createdAt)} />
+          <RunField label={copy("结束", "Completed")} value={`${formatDateTime(run.completedAt)}${duration(run.startedAt ?? run.createdAt, run.completedAt) === "" ? "" : ` · ${copy("耗时", "duration")} ${duration(run.startedAt ?? run.createdAt, run.completedAt)}`}`} />
+          <RunField label={copy("PR", "PR")} value={run.pullRequestUrl === undefined ? "—" : <a className="mi-run-link" href={run.pullRequestUrl} target="_blank" rel="noreferrer noopener" onClick={event => { event.preventDefault(); if (run.pullRequestUrl !== undefined) openExternalUrl(run.pullRequestUrl); }}>{run.pullRequestUrl}</a>} />
+          <RunField label={copy("错误", "Error")} value={run.error ?? "—"} {...(run.error === null ? {} : { tone: "err" as const })} />
+          <RunField label={copy("可补充 / 可接管", "Supplement / claim")} value={`can_supplement: ${String(run.canSupplement)} · start_claim: ${String(run.startClaimSupported)}`} />
+          <RunField wide label={copy("工作目录", "Work dir")} value={run.relativeWorkDir ?? "—"} mono />
+          <RunField wide label={copy("Session", "Session")} value={run.sessionId ?? "—"} mono />
+          {run.output !== undefined && run.output !== "" ? <div className="mi-run-field wide"><span className="mi-run-label">{copy("输出", "Output")}</span><pre className="mi-run-out">{run.output}</pre></div> : <RunField label={copy("输出", "Output")} value="—" />}
+          <RunField wide label={copy("Run ID", "Run ID")} value={run.id} mono />
+        </div>
+        <div className="mi-run-msgs-head">
+          <button type="button" className="mi-link" aria-expanded={messagesVisible} onClick={() => void toggleRunMessages(run)}>
+            {messagesVisible ? copy("收起消息记录", "Hide messages") : copy("展开消息记录", "Show messages")}{messages === undefined ? "" : ` (${messages.length})`}
+          </button>
+          <span className="mi-hint">run-messages · --since</span>
+        </div>
+        {messagesVisible ? <div className="mi-run-messages">
+          {runMessagesLoading === run.id ? <p className="mi-empty">{copy("正在读取消息记录…", "Reading run messages…")}</p>
+            : messages === undefined ? null
+            : messages.length === 0 ? <p className="mi-empty">{copy("没有消息记录。", "No messages.")}</p>
+            : messages.map(message => <div key={message.seq} className="mi-rmsg">
+              <span className="mi-rmsg-seq">#{message.seq}</span>
+              <span className="mi-rmsg-time">{formatClock(message.createdAt)}</span>
+              <span className="mi-rmsg-role">{message.type || "message"}</span>
+              <span className="mi-rmsg-body">{message.content}</span>
+            </div>)}
+        </div> : null}
+      </div> : null}
+    </div>;
+  };
 
   return <div className="multica-issues">
     <header className="mi-head">
@@ -790,7 +856,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
 
               <section className="mi-section" aria-label={copy("动态", "Activity")}>
                 <div className="mi-section-head">
-                  <h3>{copy("动态", "Activity")} <span className="mi-section-meta">{activityItems.length}</span></h3>
+                  <h3>{copy("动态", "Activity")} <span className="mi-section-meta">{activityCount}</span></h3>
                   <label className="mi-check">
                     <input type="checkbox" checked={showResolved} onChange={event => setShowResolved(event.target.checked)} />
                     {copy("显示已解决", "Show resolved")}
@@ -803,7 +869,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                 <div className={`mi-agroup${activityCollapsed ? " collapsed" : ""}`}>
                   <button type="button" className="mi-agroup-head" aria-expanded={!activityCollapsed} onClick={() => setActivityCollapsed(value => !value)}>
                     <Icon name={activityCollapsed ? "chevron-r" : "chevron-d"} extra="sm" />
-                    <span>{copy(`${activityItems.length} 条动态`, `${activityItems.length} activity item${activityItems.length === 1 ? "" : "s"}`)}</span>
+                    <span>{copy(`${activityCount} 条动态`, `${activityCount} activity item${activityCount === 1 ? "" : "s"}`)}</span>
                   </button>
                   {!activityCollapsed ? <div className="mi-agroup-body">
                     {activityItems.map(item => {
@@ -814,59 +880,6 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                           <span className="mi-aevent-time" title={formatDateTime(issue.createdAt)}>{relativeTime(issue.createdAt, zh)}</span>
                         </div>;
                       }
-                      if (item.kind === "run") {
-                        const run = item.run;
-                        const open = expandedRunId === run.id;
-                        const messagesVisible = messagesOpenId === run.id;
-                        const messages = runMessages[run.id];
-                        const agentName = resolveName(run.agentId, "agent") || run.agentId;
-                        return <div key={`run-${run.id}`} className={`mi-run-card${open ? " open" : ""}`}>
-                          <button type="button" className="mi-run-row" aria-expanded={open} onClick={() => toggleRun(run)}>
-                            <Icon name="chevron-r" extra="sm" />
-                            <span className={`mi-aevent-icon mi-run-icon-${runTone(run.status)}`}><Icon name={runIcon(run.status)} extra="sm" /></span>
-                            <span className="mi-aevent-text"><strong>{agentName}</strong> {runStatusLabel(run.status, zh)}{run.kind === "" ? "" : ` · ${run.kind}`}{run.maxAttempts > 0 ? ` · ${copy("尝试", "attempt")} ${run.attempt}/${run.maxAttempts}` : ""}</span>
-                            <span className="mi-aevent-time" title={formatDateTime(run.completedAt ?? run.startedAt ?? run.createdAt)}>{relativeTime(run.completedAt ?? run.startedAt ?? run.createdAt, zh)}</span>
-                          </button>
-                          {open ? <div className="mi-run-body">
-                            <div className="mi-run-grid">
-                              <RunField label={copy("Agent", "Agent")} value={agentName} />
-                              <RunField label={copy("发起人", "Initiator")} value={run.initiatorName ?? "—"} />
-                              <RunField label={copy("运行时", "Runtime")} value={runtimeName(run.runtimeId, runtimes) ?? "—"} />
-                              <RunField label={copy("执行模式", "Execution mode")} value={`${run.executionMode || "—"} · ${copy("优先级", "priority")} ${run.priority}`} />
-                              <RunField wide label={copy("触发评论", "Trigger comment")} value={
-                                run.triggerSummary === null && run.triggerCommentId === null ? "—"
-                                : <>{run.triggerCommentId === null ? null : <a className="mi-run-link" href={`#mi-comment-${run.triggerCommentId}`}>{run.triggerCommentId}</a>}{run.triggerCommentId !== null && run.triggerSummary !== null ? " · " : ""}{run.triggerSummary ?? ""}</>
-                              } />
-                              <RunField label={copy("开始", "Started")} value={formatDateTime(run.startedAt ?? run.dispatchedAt ?? run.createdAt)} />
-                              <RunField label={copy("结束", "Completed")} value={`${formatDateTime(run.completedAt)}${duration(run.startedAt ?? run.createdAt, run.completedAt) === "" ? "" : ` · ${copy("耗时", "duration")} ${duration(run.startedAt ?? run.createdAt, run.completedAt)}`}`} />
-                              <RunField label={copy("PR", "PR")} value={run.pullRequestUrl === undefined ? "—" : <a className="mi-run-link" href={run.pullRequestUrl} target="_blank" rel="noreferrer noopener" onClick={event => { event.preventDefault(); if (run.pullRequestUrl !== undefined) openExternalUrl(run.pullRequestUrl); }}>{run.pullRequestUrl}</a>} />
-                              <RunField label={copy("错误", "Error")} value={run.error ?? "—"} {...(run.error === null ? {} : { tone: "err" as const })} />
-                              <RunField label={copy("可补充 / 可接管", "Supplement / claim")} value={`can_supplement: ${String(run.canSupplement)} · start_claim: ${String(run.startClaimSupported)}`} />
-                              <RunField wide label={copy("工作目录", "Work dir")} value={run.relativeWorkDir ?? "—"} mono />
-                              <RunField wide label={copy("Session", "Session")} value={run.sessionId ?? "—"} mono />
-                              {run.output !== undefined && run.output !== "" ? <div className="mi-run-field wide"><span className="mi-run-label">{copy("输出", "Output")}</span><pre className="mi-run-out">{run.output}</pre></div> : <RunField label={copy("输出", "Output")} value="—" />}
-                              <RunField wide label={copy("Run ID", "Run ID")} value={run.id} mono />
-                            </div>
-                            <div className="mi-run-msgs-head">
-                              <button type="button" className="mi-link" aria-expanded={messagesVisible} onClick={() => void toggleRunMessages(run)}>
-                                {messagesVisible ? copy("收起消息记录", "Hide messages") : copy("展开消息记录", "Show messages")}{messages === undefined ? "" : ` (${messages.length})`}
-                              </button>
-                              <span className="mi-hint">run-messages · --since</span>
-                            </div>
-                            {messagesVisible ? <div className="mi-run-messages">
-                              {runMessagesLoading === run.id ? <p className="mi-empty">{copy("正在读取消息记录…", "Reading run messages…")}</p>
-                                : messages === undefined ? null
-                                : messages.length === 0 ? <p className="mi-empty">{copy("没有消息记录。", "No messages.")}</p>
-                                : messages.map(message => <div key={message.seq} className="mi-rmsg">
-                                  <span className="mi-rmsg-seq">#{message.seq}</span>
-                                  <span className="mi-rmsg-time">{formatClock(message.createdAt)}</span>
-                                  <span className="mi-rmsg-role">{message.type || "message"}</span>
-                                  <span className="mi-rmsg-body">{message.content}</span>
-                                </div>)}
-                            </div> : null}
-                          </div> : null}
-                        </div>;
-                      }
                       const comment = item.comment;
                       const replies = expandedThreads[comment.id];
                       const threadOpen = replies !== undefined;
@@ -874,36 +887,43 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                       const resolver = comment.resolvedById === null ? "" : resolveName(comment.resolvedById, comment.resolvedByType);
                       let replyTree: ReactNode = null;
                       if (threadOpen) {
-                        const replyIds = new Set(replies.map(reply => reply.id));
-                        const childrenByParent = new Map<string, MulticaComment[]>();
-                        for (const reply of replies) {
-                          const parentKey = reply.parentId !== null && replyIds.has(reply.parentId) ? reply.parentId : comment.id;
-                          const siblings = childrenByParent.get(parentKey) ?? [];
-                          siblings.push(reply);
-                          childrenByParent.set(parentKey, siblings);
-                        }
-                        const renderReplies = (parentId: string, depth: number): ReactNode[] => {
-                          const siblings = childrenByParent.get(parentId) ?? [];
-                          return siblings.map(reply => {
+                        const chronological = [...replies].sort((left, right) =>
+                          timestamp(left.createdAt) - timestamp(right.createdAt) || left.id.localeCompare(right.id));
+                        const commentsById = new Map<string, MulticaComment>([
+                          [comment.id, comment],
+                          ...replies.map(reply => [reply.id, reply] as const),
+                        ]);
+                        replyTree = <>
+                          {threadLoading === comment.id && chronological.length === 0 ? <p className="mi-empty">{copy("正在读取回复…", "Reading replies…")}</p> : null}
+                          {chronological.map(reply => {
                             const replyAuthor = resolveName(reply.authorId, reply.authorType);
-                            const depthClass = depth === 0 ? "" : ` mi-reply-depth-${Math.min(depth, 4)}`;
-                            const parentMissing = reply.parentId !== null && reply.parentId !== comment.id && !replyIds.has(reply.parentId);
-                            return <div key={reply.id} id={`mi-comment-${reply.id}`} className={`mi-comment-reply${depthClass}`}>
+                            const parent = reply.parentId === null ? undefined : commentsById.get(reply.parentId);
+                            const parentMissing = reply.parentId !== null && reply.parentId !== comment.id && parent === undefined;
+                            const parentAuthor = parent === undefined ? "" : resolveName(parent.authorId, parent.authorType);
+                            const quote = reply.parentId !== null && reply.parentId !== comment.id;
+                            return <div key={reply.id} id={`mi-comment-${reply.id}`} className="mi-comment-reply">
                               <div className="mi-comment-head">
                                 <span className={`mi-avatar${reply.authorType === "agent" ? " agent" : ""}`}>{initials(replyAuthor || reply.authorId)}</span>
                                 <strong className="mi-comment-author">{replyAuthor || reply.authorId}</strong>
                                 {reply.authorType !== "" ? <span className="mi-comment-role">{reply.authorType}</span> : null}
                                 <span className="mi-comment-time" title={formatDateTime(reply.createdAt)}>{relativeTime(reply.createdAt, zh)}</span>
                               </div>
-                              <CollapsibleMarkdown text={reply.body} />
-                              {parentMissing ? <p className="mi-reply-parent-hint">{copy("回复更早的评论", "Replying to an earlier comment")}</p> : null}
-                              <div className="mi-comment-reply-foot">
-                                <button type="button" className="mi-link" disabled={preview || busy}
-                                  data-tip={preview ? copy("演示数据只读；关闭预览后可用", "Demo data is read-only; turn preview off to write") : undefined}
-                                  onClick={() => setReplyTarget(current => current?.commentId === reply.id ? undefined : { commentId: reply.id, rootId: comment.id })}>
-                                  {copy("回复", "Reply")}
-                                </button>
+                              {quote ? <div className="mi-reply-target">
+                                {parentMissing
+                                  ? <strong>{copy("回复更早的评论", "Replying to an earlier comment")}</strong>
+                                  : <><strong>{copy("回复", "Reply to")} {parentAuthor || parent?.authorId || reply.parentId}</strong>{parent === undefined ? null : <span>{markdownSummary(parent.body)}</span>}</>}
+                              </div> : null}
+                              <div className="mi-comment-inset">
+                                <CollapsibleMarkdown text={reply.body} />
+                                <div className="mi-comment-foot">
+                                  <button type="button" className="mi-link" disabled={preview || busy}
+                                    data-tip={preview ? copy("演示数据只读；关闭预览后可用", "Demo data is read-only; turn preview off to write") : undefined}
+                                    onClick={() => setReplyTarget(current => current?.commentId === reply.id ? undefined : { commentId: reply.id, rootId: comment.id })}>
+                                    {copy("回复", "Reply")}
+                                  </button>
+                                </div>
                               </div>
+                              {(runsByTrigger.get(reply.id) ?? []).map(run => renderRun(run))}
                               {replyTarget?.commentId === reply.id ? <MulticaCommentComposer
                                 key={`reply-${reply.id}`}
                                 zh={zh}
@@ -920,13 +940,11 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                                 onEnsureMentions={ensureMentionCatalogs}
                                 onSubmit={(body, suppressAgentIds) => submitReply(reply.id, body, suppressAgentIds)}
                                 onCancel={() => setReplyTarget(undefined)} /> : null}
-                              {renderReplies(reply.id, depth + 1)}
                             </div>;
-                          });
-                        };
-                        replyTree = <>
-                          {threadLoading === comment.id && replies.length === 0 ? <p className="mi-empty">{copy("正在读取回复…", "Reading replies…")}</p> : null}
-                          {renderReplies(comment.id, 0)}
+                          })}
+                          {chronological.length > 0 ? <div className="mi-thread-trail">
+                            {copy(`共 ${chronological.length} 条回复`, `${chronological.length} ${chronological.length === 1 ? "reply" : "replies"}`)}
+                          </div> : null}
                         </>;
                       }
                       return <div key={`comment-${comment.id}`} id={`mi-comment-${comment.id}`} className="mi-comment-card">
@@ -936,20 +954,23 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                           {comment.authorType !== "" ? <span className="mi-comment-role">{comment.authorType}</span> : null}
                           <span className="mi-comment-time" title={formatDateTime(comment.createdAt)}>{relativeTime(comment.createdAt, zh)}</span>
                         </div>
-                        <CollapsibleMarkdown key={issue.id} text={comment.body} />
-                        <div className="mi-comment-foot">
-                          {(comment.reactions ?? []).map((reaction, index) => <span key={`${reaction.emoji}-${index}`} className="mi-reaction">{reaction.emoji} {reaction.count}</span>)}
-                          {comment.resolved ? <span className="mi-resolved-flag"><Icon name="check" extra="sm" />{copy("已解决", "Resolved")}{resolver === "" ? "" : ` · ${resolver}`}</span> : null}
-                          <button type="button" className="mi-link" disabled={preview || busy}
-                            data-tip={preview ? copy("演示数据只读；关闭预览后可用", "Demo data is read-only; turn preview off to write") : undefined}
-                            onClick={() => setReplyTarget(current => current?.commentId === comment.id ? undefined : { commentId: comment.id, rootId: comment.id })}>
-                            {copy("回复", "Reply")}
-                          </button>
-                          {comment.replyCount > 0 ? <button type="button" className="mi-link mi-comment-thread-toggle" aria-expanded={threadOpen}
-                            onClick={() => void toggleThread(comment)}>
-                            {threadOpen ? copy("收起回复", "Hide replies") : copy(`展开 ${comment.replyCount} 条回复`, `Open ${comment.replyCount} ${comment.replyCount === 1 ? "reply" : "replies"}`)}
-                          </button> : null}
+                        <div className="mi-comment-inset">
+                          <CollapsibleMarkdown key={issue.id} text={comment.body} />
+                          <div className="mi-comment-foot">
+                            {(comment.reactions ?? []).map((reaction, index) => <span key={`${reaction.emoji}-${index}`} className="mi-reaction">{reaction.emoji} {reaction.count}</span>)}
+                            {comment.resolved ? <span className="mi-resolved-flag"><Icon name="check" extra="sm" />{copy("已解决", "Resolved")}{resolver === "" ? "" : ` · ${resolver}`}</span> : null}
+                            <button type="button" className="mi-link" disabled={preview || busy}
+                              data-tip={preview ? copy("演示数据只读；关闭预览后可用", "Demo data is read-only; turn preview off to write") : undefined}
+                              onClick={() => setReplyTarget(current => current?.commentId === comment.id ? undefined : { commentId: comment.id, rootId: comment.id })}>
+                              {copy("回复", "Reply")}
+                            </button>
+                            {comment.replyCount > 0 ? <button type="button" className="mi-link mi-comment-thread-toggle" aria-expanded={threadOpen}
+                              onClick={() => void toggleThread(comment)}>
+                              {threadOpen ? copy("收起回复", "Hide replies") : copy(`展开 ${comment.replyCount} 条回复`, `Open ${comment.replyCount} ${comment.replyCount === 1 ? "reply" : "replies"}`)}
+                            </button> : null}
+                          </div>
                         </div>
+                        {(runsByTrigger.get(comment.id) ?? []).map(run => renderRun(run))}
                         {replyTarget?.commentId === comment.id ? <MulticaCommentComposer
                           key={`reply-${comment.id}`}
                           zh={zh}
@@ -1225,6 +1246,24 @@ function runtimeName(id: string | null, runtimes: readonly MulticaRuntimeInfo[])
 function timestamp(value: string): number {
   const parsed = Date.parse(value);
   return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function runTime(run: MulticaRun): string {
+  return run.completedAt ?? run.startedAt ?? run.createdAt;
+}
+
+function markdownSummary(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/(\*\*|__|~~|\*)/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
 }
 
 function formatDateTime(value: string | null): string {
