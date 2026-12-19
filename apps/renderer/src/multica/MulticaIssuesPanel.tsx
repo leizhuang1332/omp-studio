@@ -95,6 +95,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const [messagesOpenId, setMessagesOpenId] = useState<string | undefined>(undefined);
   const [showResolved, setShowResolved] = useState(false);
   const [activityCollapsed, setActivityCollapsed] = useState(false);
+  const [detailStuck, setDetailStuck] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -364,11 +365,13 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
         : previewMulticaIssuePage(undefined, "").items.find(candidate => candidate.id === found.parentIssueId));
       setLabelsCatalog(previewMulticaLabels);
       setRunMessages(Object.fromEntries(previewMulticaRuns.map(run => [run.id, previewMulticaRunMessages])));
+      if (options.refresh !== true) setDetailStuck(false);
       setDetailLoading(false);
       setCommentsLoading(false);
       return;
     }
     const refresh = options.refresh === true;
+    if (!refresh) setDetailStuck(false);
     setDetailLoading(true);
     if (options.skipComments === true) {
       setComments({ items: [] });
@@ -581,6 +584,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     setActionError("");
     setNotice("");
     setRailCollapsed(false);
+    setDetailStuck(false);
     assigneesToken.current += 1;
     assigneesRequested.current = false;
     setBusy(true);
@@ -822,9 +826,13 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
         {issues !== undefined && issues.total > issues.items.length ? <p className="mi-hint">{copy(`仅显示前 ${issues.items.length} 条，共 ${issues.total} 条。`, `Showing ${issues.items.length} of ${issues.total}.`)}</p> : null}
       </section>
 
-      <section className="mi-detail" aria-label={copy("工单详情", "Issue detail")}>
+      <section className="mi-detail" aria-label={copy("工单详情", "Issue detail")}
+        onScroll={event => {
+          const next = event.currentTarget.scrollTop > 4;
+          setDetailStuck(current => current === next ? current : next);
+        }}>
         {issue === undefined ? <p className="mi-empty">{detailLoading ? copy("正在读取工单详情…", "Reading issue detail…") : copy("从左侧选择一个工单。", "Choose an issue on the left.")}</p> : <>
-          <div className="mi-detail-head">
+          <div className={`mi-detail-head${detailStuck ? " is-stuck" : ""}`}>
             <span className="mi-identifier">{issue.identifier}</span>
             <StatusChip value={issue.status} zh={zh} />
             {detailLoading ? <span className="mi-hint">{copy("正在更新…", "Updating…")}</span> : null}

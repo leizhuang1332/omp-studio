@@ -290,16 +290,32 @@
 
 /* ---------- Detail ---------- */
 .mi-detail {
+  --mi-detail-head-h: calc(26px + var(--sp-6) * 2 + 1px);
   min-width: 0;
   overflow: auto;
-  padding: var(--sp-10) var(--sp-16) var(--sp-24);
+  padding: 0 var(--sp-16) var(--sp-24);
+  scroll-padding-top: calc(var(--mi-detail-head-h) + var(--sp-8));
 }
 
 .mi-detail-head {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-rail);
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: var(--sp-8);
   min-width: 0;
+  min-height: var(--mi-detail-head-h);
+  margin: 0 calc(var(--sp-16) * -1) 0;
+  padding: var(--sp-6) var(--sp-16);
+  background: var(--surface);
+  border-bottom: 1px solid transparent;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.mi-detail-head.is-stuck {
+  border-bottom-color: var(--border-subtle, var(--border));
 }
 
 .mi-detail-head .mi-icon { width: 26px; height: 26px; }
@@ -325,7 +341,7 @@
 
 .mi-rail {
   position: sticky;
-  top: 0;
+  top: var(--mi-detail-head-h);
   min-width: 0;
   display: grid;
   gap: var(--sp-12);
@@ -1153,6 +1169,7 @@
   .mi-rail {
     order: -1;
     position: static;
+    top: auto;
     padding-left: 0;
     border-left: 0;
     border-top: 0;
