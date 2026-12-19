@@ -14,7 +14,6 @@ import "../composer/composerModes.css";
 import { WorkspaceEmpty } from "../workspaces/Workspace";
 import { InternalResourceRouter, TranscriptContentProvider, forgeUrl, type ResourceRoutes } from "../content";
 import { openBrowserLink } from "../browser/browserLinks";
-import { SpillViewer } from "../conversation/SpillLink";
 import { armComposerLaunch } from "../conversation/messageMotion";
 import { DisassemblerDock } from "../capabilities/DisassemblerPane";
 import { useWorkbenchResizers } from "../layout/useWorkbenchResizers";
@@ -83,7 +82,7 @@ import { conversationViewLeases } from "../conversation/conversationViews";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useConversationWidth } from "../settings/ConversationWidthContext";
 import { useReadingColumn } from "../layout/useReadingColumn";
-import type { ClientInteraction, TurnPreferences, CommandName, CommandState, CommandInput, InteractionResponseValue, OperatorInvokeOutcome, OutboxEntry, PromptTextInput, SessionHistoryEntry, SessionId, ThreadId, StudioPlanSaveAndQuitResult, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
+import type { ClientInteraction, TurnPreferences, CommandName, CommandState, CommandInput, InteractionResponseValue, OutboxEntry, PromptTextInput, SessionHistoryEntry, SessionId, ThreadId, StudioPlanSaveAndQuitResult, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
 import { CHAT_WORKSPACE_ID, isSystemFilePath } from "@omp-studio/client-contract";
 import { sameDraft, useOutbox, type Delivery, type OutboxPrompt } from "../composer/outbox";
 import { SubmissionContext } from "../composer/SubmissionProgress";
@@ -101,7 +100,6 @@ import { SHORTCUTS, formatShortcut } from "../keyboard/shortcuts";
 import { approvalPickerDisabled, ComposerApprovalPicker } from "../ComposerApprovalPicker";
 import { ComposerModelPicker } from "../ComposerModelPicker";
 import { ServiceTierPicker } from "../composer/ServiceTierPicker";
-import { RuntimeQueue } from "../composer/RuntimeQueue";
 import { ComposerModePicker } from "../ComposerModePicker";
 import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer";
 import { ChatSystemPromptControl } from "../composer/ChatSystemPromptControl";
@@ -158,7 +156,10 @@ import { getPreviewDockAgents } from "../preview/agentDockPreview";
 import { nextSubagentBtwIntent, sharedSubagentViewBook, subagentViewKey } from "../conversation/subagentViewState";
 import { agentPresentation } from "../agents/agentPresentation";
 import { agentDockActions } from "../agents/agentDockActions";
-import { collectAgents, collectLatestPlanDocument, SESSION_CHANGE_LAST_ID, sessionTaskProgress } from "../conversation/toolMeta";
+import { collectAgents } from "../conversation/subagentMeta";
+import { collectLatestPlanDocument } from "../conversation/planExtraction";
+import { SESSION_CHANGE_LAST_ID } from "../conversation/turnChanges";
+import { sessionTaskProgress } from "../conversation/todoState";
 import { TaskProgressDock } from "../conversation/TaskProgressDock";
 import { SessionChanges } from "../conversation/SessionChanges";
 import { ChangesDockMeter } from "../conversation/ChangesDockMeter";
@@ -196,7 +197,7 @@ import { sidebarProjectOrder } from "../sidebar/projectOrder";
 import { createDraftId, sessionComposerDraftBook, type ComposerDraftRecord } from "../composer/draftStore";
 import { draftTitlePreview, localizeDraftSnapshot } from "../composer/draftSanitize";
 import { type ThreadWaitKind } from "../sidebar/threadWait";
-import { connectedSessionId, ensureSelectedSessionActive, type NewSessionWaitResult } from "../sessionLifecycle";
+import { connectedSessionId, ensureSelectedSessionActive, locateHistoryEntry, type NewSessionWaitResult } from "../sessionLifecycle";
 import { isNewConversationSurface, shouldShowConversationWelcome } from "../conversation/welcomeGate";
 import { useGitContext } from "../git/useGitContext";
 import { useGitRepository } from "../git/useGitRepository";
@@ -288,7 +289,7 @@ function formatDiffCount(value: number): string {
   return String(value);
 }
 
-export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onChangeSessionKind, onChangeChatSystemPrompt, onNewPureChat, onChooseAgentWorkspace, chatAvailable, workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftWorktree, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, unifiedProjects, onOpenUnifiedProject, onCreatedRemoteProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onInspectSkill, onBranchedSession, onForkedSession, forkNonce, pathRequest, onPathConsumed, onTreeChanged, hiddenRecentIds, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onHistoryMutation, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions, searchFocus }: {
+export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onChangeSessionKind, onChangeChatSystemPrompt, onNewPureChat, onChooseAgentWorkspace, chatAvailable, workbenchVisible, railMode, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftWorktree, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, unifiedProjects, onOpenUnifiedProject, onCreatedRemoteProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onInspectSkill, onBranchedSession, onForkedSession, forkNonce, pathRequest, onPathConsumed, onTreeChanged, hiddenRecentIds, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onHistoryMutation, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions, searchFocus }: {
   sessionKind?: SessionKind;
   chatSystemPrompt?: ChatSystemPromptConfig | undefined;
   onChangeSessionKind?: (kind: SessionKind) => void;
@@ -336,7 +337,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   onTreeChanged?: () => void;
   hiddenRecentIds?: ReadonlySet<string>;
   sideOpen: boolean;
-  layoutOverlayDismiss?: () => void;
   /** 右侧面板宽度（px），由 spResizer 拖拽调整，App 持久化到 --panel-w。 */
   panelWidth: number;
   onResizePanel: (width: number) => void;
@@ -1683,12 +1683,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   // not changed identity, so use the same navigation as a history row.
   const openBranchOwner = useCallback(async (id: string) => {
     try {
-      const history = await sessionWait(() => client.query("history.list", {
-        ...(workspaceId ? { workspaceId: workspaceId as WorkspaceId } : {}),
-        sessionId: id as SessionId, limit: 1,
-      }));
+      const entry = await sessionWait(() => locateHistoryEntry(client, id, workspaceId as WorkspaceId | undefined));
       if (!sessionCurrent()) return;
-      const entry = history.entries.find(row => row.sessionId === id);
       if (!entry || entry.status === "archived") {
         setStatusToast(entry ? t("history.unarchiveFirst") : t("conversationTree.failed"));
         return;
@@ -1884,11 +1880,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       .finally(() => setBusy(false));
   };
   const promptInputOf = (payload: ComposerSnapshot): PromptTextInput => promptInputFromSnapshot(payload, pureChat ? null : magicKeyword);
-  const legacyImages = runtimeConnected && !!capabilities && !connection?.resyncRequired &&
-    composerOwnsLiveSnapshot(composerTarget) && !can("composer.image.stage");
   const imageWarningFor = (payload: ComposerSnapshot) => payload.images.length
-    ? promptImagePlan(promptInputOf(payload), !legacyImages, zh).warning : undefined;
-  const imageWarning = useMemo(() => imageWarningFor(draft), [draft, legacyImages, zh, pureChat, magicKeyword]);
+    ? promptImagePlan(promptInputOf(payload), true, zh).warning : undefined;
+  const imageWarning = useMemo(() => imageWarningFor(draft), [draft, zh, pureChat, magicKeyword]);
   const uploadSession = (expected?: string) => {
     const live = client.getState ? client.getState().entities.snapshot?.sessionId : composerOwner;
     return sessionCurrent() && (!expected || expected === live) ? live : undefined;
@@ -2498,10 +2492,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     const [references, matches] = await Promise.all([fetchReferences(query), models.catch(() => [])]);
     return [...references, ...matches];
   }, [fetchReferences, preview, pureChat, client, mentionSessionId, workspaceId, zh, sessionWait]);
-  const predictDraft = useCallback(async (before:string,prefix:string,version:number) => {
-    if(preview||!composerOwner||!can("prediction.query"))return {version,suffix:null,engine:"off" as const};
-    return client.query("prediction.query",{sessionId:composerOwner,version,before,prefix});
-  },[client,composerOwner,preview,capabilities]);
   function openChanges(focus?: { path?: string; turnId?: string }): void {
     if (focus !== undefined) {
       setChangesFocus((prev) => ({
@@ -2790,7 +2780,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   return (
     <Runtime195Provider value={runtime195}>
     <InputPreferencesContext.Provider value={inputPreferences}>
-    <InternalResourceRouter.Provider value={resources}><SpillViewer.Provider value={resources.read}>
+    <InternalResourceRouter.Provider value={resources}>
     <ComputerLinkProvider onOpen={openComputerFrame}>
     <SelectiveCommitLauncherProvider value={{ open: () => openSelectiveCommit(), blocked: commitBlocked }}>
     <SubagentHoverProvider scope={JSON.stringify([agentScope, viewIdentity, snapshot?.runtimeEpoch])}
@@ -2855,7 +2845,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
             onRestoreUserMessage={restoreUserMessage}
             onBranchUserMessage={branchUserMessage}
             onForkAssistant={treeActions.forkAssistant}
-            assistantForkDisabledReason={treeActions.navigating ? t("conversationTree.working") : userBranchDisabledReason ?? (!preview && forkSupport === "legacy" ? t("conversationTree.legacyAssistant") : undefined)}
+            assistantForkDisabledReason={treeActions.navigating ? t("conversationTree.working") : userBranchDisabledReason}
             onNavigateBranch={treeActions.navigate}
             branchNavigateDisabledReason={treeActions.navigating ? t("conversationTree.working") : userRestoreDisabledReason}
             {...(userRestoreDisabledReason === undefined ? {} : { userRestoreDisabledReason })}
@@ -3048,16 +3038,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 <Icon name="chevron-d" />
               </button>
             ) : null}
-            <ComposerTray demo={preview && marks} legacy={!preview && !can("session.queue.get") ? <RuntimeQueue client={client} sessionId={composerOwner} available={can("session.queue.list")} running={Boolean(snapshot?.isStreaming)} pending={snapshot?.pendingMessages ?? 0} hasDraft={() => !snapshotIsEmpty(takeComposerSnapshot())} onRecover={(recovered, owner) => {
-              if (owner !== composerOwner) return;
-              const current = takeComposerSnapshot();
-              const merged = snapshotIsEmpty(current) ? recovered : {
-                text: current.text + "\n" + recovered.text,
-                images: [...current.images, ...recovered.images],
-                doc: { nodes: [...current.doc.nodes, { type: "text" as const, value: "\n" }, ...recovered.doc.nodes] },
-              };
-              replaceDraft(merged); composerInputRef.current?.focus();
-            }} /> : undefined}>
+            <ComposerTray demo={preview && marks}>
             <OutboxTray items={queuedDeliveries} canSteer={steerNowEnabled && composerRunning && !pendingInteraction}
               canCancel={outbox.canCancel && hostWritable} canReconcile={outbox.canReconcile} onControl={controlDelivery} onRetry={retryDelivery}
               onReload={id => { void outbox.load(id, zh); }} onEdit={item => {
@@ -3323,7 +3304,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 loadMentions={fetchMentions}
                 {...(!pureChat && { loadSkills: fetchSkills })}
                 onDraftSkillsChange={reportDraftSkills}
-                {...(!preview && composerOwner && can("prediction.query") && !can("prediction.prepare") && { predict: predictDraft })}
                 slashCatalog={slashCatalog}
                 onRunCommand={runSlashCommand}
                 slashIssue={slashIssue}
@@ -3793,7 +3773,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     </SubagentHoverProvider>
     </SelectiveCommitLauncherProvider>
     </ComputerLinkProvider>
-    </SpillViewer.Provider></InternalResourceRouter.Provider>
+    </InternalResourceRouter.Provider>
     </InputPreferencesContext.Provider>
     </Runtime195Provider>
   );

@@ -2,12 +2,10 @@ import type { SessionHistoryEntry } from "@omp-studio/client-contract";
 import type { IconName } from "./icons";
 import { translate } from "./i18n";
 import { SHORTCUTS, formatShortcut, shortcutSearchText } from "./keyboard/shortcuts";
-import type { CapTab } from "./CapabilitiesPage";
+import type { CapTab, McTab, SettingsGroupId } from "./pageIntents";
 import type { PageRoute } from "./HomePage";
-import type { McTab } from "./ModelConfigPage";
 import { getPreviewChatProject, getPreviewHistory, getPreviewProjects } from "./preview/fixtures";
 import { previewProjectHostBadge } from "./preview/remoteProjects";
-import type { SettingsGroupId } from "./SettingsPage";
 import type { DrawerItem } from "./skillsPreview";
 import type { RemoteHostBadgeInfo } from "./workspaces/remoteHostBadge";
 import type { UnifiedProjectItem } from "./workspaces/unifiedProjects";
@@ -126,7 +124,7 @@ function recents(input: PaletteCatalogInput): PaletteItem[] {
   });
 }
 
-function staticGroups(preview: boolean, chatAvailable?: boolean): PaletteGroup[] {
+function staticGroups(chatAvailable?: boolean): PaletteGroup[] {
   return [
     {
       id: "recommended",
@@ -274,7 +272,7 @@ export function buildPaletteGroups(input: PaletteCatalogInput): PaletteGroup[] {
   const groups: PaletteGroup[] = [];
   const chat = recents(input).filter((item) => matches(item, query, resolveLabel));
   if (chat.length) groups.push({ id: "chat", label: "palette.groupChat", items: chat });
-  for (const group of staticGroups(input.preview, input.chatAvailable)) {
+  for (const group of staticGroups(input.chatAvailable)) {
     const items = group.items.filter((item) => matches(item, query, resolveLabel));
     if (items.length) groups.push({ ...group, items });
   }

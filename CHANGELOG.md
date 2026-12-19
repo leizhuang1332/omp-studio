@@ -7,19 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.19] - 2026-12-18
+
 ### Added
+
+- 可为每个 SSH 连接和 WSL 发行版分别授权使用工作主机上的回环模型服务。新增和变更的供应商默认停用。本机网关支持 OpenAI Responses 和 Chat Completions。
+  Grant access to loopback model services separately for each SSH connection and WSL distribution. New and changed providers start disabled. The local gateway supports OpenAI Responses and Chat Completions.
 
 - 启动时可查看本地运行环境的安装、校验和恢复进度。等待超过 10 秒可展开步骤记录，进入工作台后可在标题栏继续查看。
   Follow local runtime setup, verification and recovery during startup. Expand the step history after 10 seconds or follow unfinished work in the title bar.
+- 写入、编辑、求值和 Bash 工具在生成参数时可显示实时预览。较长的预览只保留末尾 32 KiB。
+  Watch arguments appear as they are generated for Write, Edit, Eval and Bash. Long previews show the last 32 KiB.
+- 点击待评审的计划卡可以重新打开已收起的评审区。已执行或已请求修改的计划优先打开 Markdown 文件，文件不可用时可查看历史正文。
+  Select a pending plan card to reopen its review. After execution or a request for changes, the card opens the Markdown file or shows the saved plan if the file is unavailable.
 
 ### Changed
 
+- 内置 Runtime 更新至 `19.5.0-studio.39`。使用本机模型网关前请一并更新远端环境。
+  Updated the bundled Runtime to `19.5.0-studio.39`. Update the remote environment as well before using the local model gateway.
 - Multica 工单详情的描述、评论与回复改为 Markdown 预览；长内容默认折叠并可在原处展开或收起。
   Multica issue descriptions, comments and replies now render as Markdown previews. Long bodies start folded and can be expanded or collapsed in place.
 - 输入框不再标注模型选择来源。普通档位只显示模型名，其他档位在名称左侧显示图标，悬停可查看档位。
   The composer no longer labels how the model was selected. Normal speed shows just the model name. Other speeds show an icon to its left, with the speed available on hover.
 - 归档等操作提示改在工作区顶部居中显示，不再遮挡底部输入框。
   Toasts such as archive confirmations now appear at the top center of the workspace, clear of the composer.
+- 侧栏按项目显示对话与分支，长列表只渲染可见区域附近的条目。长工具输出可在原处展开或在独立阅读窗口查看。
+  The sidebar groups conversations and branches by project and renders only entries near the viewport. Expand long tool output in place or open it in a separate reader.
 
 ### Fixed
 
@@ -27,6 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The Multica issue “Send comment” button now uses the primary button style so its sendable state is clear.
 - 登录 GitHub Copilot 等供应商时，模型设置会在倒计时旁显示设备码。点击「复制并打开登录页」即可继续，离开登录页会取消等待。
   Model Settings shows the device code beside the countdown for GitHub Copilot and other providers. Choose “Copy and open sign-in page” to continue. Leaving the sign-in panel cancels the request.
+- 修复 Windows 上将磁盘根目录作为项目后重启可能无法连接本地服务的问题。已禁用的内置模型供应商可重新启用。
+  Fixed a local service startup failure after reopening a Windows drive root as a project. Disabled built-in model providers can be enabled again.
+- 修复同一命令多次编辑同一文件时遗漏变更，以及大型写入的新增行数显示为零的问题。
+  Fixed missing file changes after repeated edits within one command and incorrect zero line counts for large writes.
 
 ## [0.2.18] - 2026-12-14
 
@@ -996,7 +1013,8 @@ Agent 改代码改嗨了、或者聊到第五轮发现方向歪了，以前想�
 
 - 初始正式版本发布，提供 OMP Studio 桌面工作台、Session 管理、审批模式与工具链集成。
 
-[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.18...HEAD
+[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.19...HEAD
+[0.2.19]: https://github.com/the-snowpear/omp-studio/compare/v0.2.18...v0.2.19
 [0.2.18]: https://github.com/the-snowpear/omp-studio/compare/v0.2.17...v0.2.18
 [0.2.17]: https://github.com/the-snowpear/omp-studio/compare/v0.2.16...v0.2.17
 [0.2.16]: https://github.com/the-snowpear/omp-studio/compare/v0.2.15...v0.2.16

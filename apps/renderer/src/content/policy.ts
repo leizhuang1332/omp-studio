@@ -20,6 +20,7 @@ export const contentPolicies = {
   "mcp-content": { ...restricted, automaticImages: false },
   "multica-content": restricted,
   "static-preview": { ...restricted, interactive: false },
+  "release-notes": { ...restricted, interactive: false, omitImages: true, flattenHeadings: "h4" },
   "demo-preview": model,
 } as const satisfies Record<string, ContentPolicy>;
 

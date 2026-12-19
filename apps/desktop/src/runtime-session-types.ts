@@ -33,6 +33,7 @@ export interface DesktopRuntimeSessionPortOptions {
   readonly chatWorkspace?: DesktopChatWorkspace;
   readonly managedBrowser?: boolean;
   readonly memoryCredentials?: MemoryCredentialProvider;
+  readonly remoteModels?: import("./remote/model-access.js").RemoteModelAccess;
   /** Current registry truth for saved restore identities and diagnostic project names. */
   readonly workspaces?: Pick<WorkspaceRegistry, "get" | "list">;
   /** Bridge token state lives under `<profile>/<bridgeDirectoryName>`; defaults to `bridge`. */
@@ -66,8 +67,6 @@ export interface DesktopRuntimeSessionPortOptions {
   readonly autoRespawnDelayMs?: number;
   /** Maximum concurrently resident Runtime Workers. Omitted means no application-level cap. */
   readonly maxResidentSessions?: number;
-  /** @deprecated Worker parking is owned by the Runtime; this option is retained for test/API compatibility. */
-  readonly idleWorkerTtlMs?: number;
   /** Cross-process Session writer lease store; production defaults under the profile directory. */
   readonly sessionLeaseStore?: SessionLeaseStore;
   /** Session writer lease heartbeat interval; injectable for lifecycle tests. */

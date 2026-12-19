@@ -1,5 +1,5 @@
 import type { AgentMcpAccess, AgentCacheRetention } from "./read-models.js";
-import type { WorkbenchView, WorkbenchViewResults, RuntimeViewOperation, RuntimeViewResultMap, FormSubmitValue, InteractionForm, ModelServicesCommandInputMap, ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
+import type { WorkbenchView, WorkbenchViewResults, RuntimeViewOperation, RuntimeViewResultMap, FormSubmitValue, ModelServicesCommandInputMap, ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
 import type { TimeTravelSettings, TimeTravelTimeline, TimeTravelRestorePreview, TimeTravelRestoreInput, TimeTravelRestoreResult } from "./time-travel.js";
 import type { WorkspaceSearchCancelInput, WorkspaceSearchCancelResult, WorkspaceSearchInput, WorkspaceSearchSummary } from "./search.js";
 type ClientRuntimeView = Exclude<RuntimeViewOperation, { kind: "runtime.views.workbenchRead" }> | WorkbenchView;
@@ -12,7 +12,6 @@ import type { ForgeAuthReadModel, ForgeTarget, ForgeRepositories, ForgeListInput
 import type { ContextViewOperation, ContextViewResultMap, ComputerWorkspaceQuery, ComputerWorkspaceResultMap } from "@omp-studio/studio-protocol";
 import type { ModelAdaptationInput, ModelAdaptationResult, ModelCatalogRefreshResult } from "./model-adaptation.js";
 import type { SecretsOperation, WorkbenchOperation, WorkbenchResultMap, WorkbenchQueryKind } from "@omp-studio/studio-protocol";
-import type { PredictionQuery, PredictionResult } from "@omp-studio/studio-protocol";
 import type { UpgradeOperation, UpgradeResultMap } from "@omp-studio/studio-protocol";
 import type { EvaluationOperation } from "@omp-studio/studio-protocol";
 import type { SkillSelector } from "./skills.js";
@@ -35,7 +34,6 @@ import type {
   CanvasRunBinding,
   ChatSystemPromptConfig,
   MediaRequest,
-  BtwSnapshot,
   TanSessionView,
   JobId,
   CapabilityManifest,
@@ -150,7 +148,6 @@ export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, Runti
  "evaluations.list": EvaluationListInput;
  "evaluations.read": { id: string };
  "evaluations.rows": { id: string; offset?: number; limit?: number };
-  "prediction.query": PredictionQuery;
   "artifacts.text.read": { readonly artifactId: string };
   "artifacts.list": import("@omp-studio/studio-protocol").ArtifactListInput;
   "artifacts.storage.get": EmptyInput;
@@ -291,7 +288,6 @@ export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryK
  "evaluations.list": { records: EvaluationRecord[]; total: number };
  "evaluations.read": EvaluationRecord & { clientInteraction?: ClientInteraction };
  "evaluations.rows": EvaluationResultPage;
-  "prediction.query": PredictionResult;
   "artifacts.text.read": import("@omp-studio/studio-protocol").ArtifactTextResult;
   "artifacts.list": import("@omp-studio/studio-protocol").ArtifactPage;
   "artifacts.storage.get": import("@omp-studio/studio-protocol").ArtifactStorageState;
@@ -644,7 +640,6 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
   "session.handoff": { readonly customInstructions?: string };
   "session.tree.get": EmptyInput;
   "session.tree.navigate": { readonly targetId: string; readonly summarize?: boolean; readonly customInstructions?: string; readonly reanswer?: unknown; readonly exactLeaf?: boolean; readonly restoreRoot?: boolean };
-  "session.tree.branch": { readonly targetId: string };
   "operator.invoke": { readonly commandId: string; readonly arguments?: unknown };
   /** Side-channel question that does not enter the main transcript. */
   "btw.ask": { readonly question: string; readonly images?: PromptImageInput[]; readonly command?: { name: string; arguments: string } };
@@ -1111,7 +1106,7 @@ export interface OperatorInvokeOutcome {
 }
 
 /**
- * `session.tree.navigate` / `session.tree.branch` completion: post-command
+ * `session.tree.navigate` returns the post-command
  * snapshot plus the editor fill-back (text and optional images). Images
  * travel only on this receipt; the public transcript still strips them.
  */
@@ -1199,7 +1194,6 @@ export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResult
     | "session.rewind.execute"
     | "session.rewind.undo"
     | "session.tree.navigate"
-    | "session.tree.branch"
     | WorkbenchOperation["kind"]
     | UpgradeOperation["kind"]
     | "tan.start"
@@ -1227,7 +1221,6 @@ export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResult
   "session.rewind.execute": SessionRewindOutcome;
   "session.rewind.undo": SessionRewindOutcome;
   "session.tree.navigate": SessionTreeCommandOutcome;
-  "session.tree.branch": SessionTreeCommandOutcome;
   "btw.ask": BtwAskOutcome;
   "btw.branch": BtwBranchOutcome;
   "runtime.settings.get": StudioRuntimeSettingsGetResult;

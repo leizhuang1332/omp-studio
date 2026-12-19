@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 
 import type { IdeaGitChange, IdeaGitDiff, IdeaGitDiffScope } from "../../../../desktop/src/idea-git-shared";
 import { ChangeDelta, DiffDisplayMode, FileStat } from "../../conversation/ChangesPanel";
-import { splitDisplayPath } from "../../conversation/toolMeta";
+import { splitDisplayPath } from "../../conversation/filePathMeta";
 import { useSurfaceDocument } from "../../dock/SurfaceContext";
 import { fileTypeOf, iconNameFor, isSensitive } from "../../explorer-types";
 import { Icon } from "../../icons";
