@@ -233,6 +233,7 @@ function mapComment(raw: Record<string, unknown>): MulticaComment {
     authorId: typeof raw.author_id === "string" ? raw.author_id : "",
     authorType: typeof raw.author_type === "string" ? raw.author_type : "",
     body: typeof raw.content === "string" ? raw.content : typeof raw.body === "string" ? raw.body : "",
+    sourceTaskId: nullableString(raw.source_task_id),
     createdAt: typeof raw.created_at === "string" ? raw.created_at : "",
     updatedAt: typeof raw.updated_at === "string" ? raw.updated_at : typeof raw.created_at === "string" ? raw.created_at : "",
     replyCount: typeof raw.reply_count === "number" ? raw.reply_count : 0,

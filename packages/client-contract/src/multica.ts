@@ -123,6 +123,8 @@ export interface MulticaComment {
   readonly authorId: string;
   readonly authorType: string;
   readonly body: string;
+  /** Task that produced this comment, when the CLI exposes it. */
+  readonly sourceTaskId: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly replyCount: number;

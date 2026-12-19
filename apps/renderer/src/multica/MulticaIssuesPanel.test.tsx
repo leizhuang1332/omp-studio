@@ -125,7 +125,7 @@ const REAL_ISSUE = {
   position: 0, workspaceId: "ws",
 };
 
-function realClient(options: { commentsGate?: () => Promise<void>; suppressAgentRun?: boolean } = {}) {
+function realClient(options: { commentsGate?: () => Promise<void>; suppressAgentRun?: boolean; extraComments?: Array<Record<string, unknown>>; runs?: Array<Record<string, unknown>> } = {}) {
   const counts: Record<string, number> = {};
   const inputs: Array<{ name: string; input: Record<string, unknown> }> = [];
   const listeners = new Set<(event: unknown) => void>();
@@ -136,6 +136,7 @@ function realClient(options: { commentsGate?: () => Promise<void>; suppressAgent
   const comments: Array<Record<string, unknown>> = [
     { id: "c1", parentId: null, authorId: "user-1", authorType: "member", body: "First comment", createdAt: "2026-12-17T00:00:00+08:00", updatedAt: "2026-12-17T00:00:00+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] },
     { id: "c2", parentId: null, authorId: "user-1", authorType: "member", body: "See [@Agent One](mention://agent/a1)", createdAt: "2026-12-17T00:00:01+08:00", updatedAt: "2026-12-17T00:00:01+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] },
+    ...(options.extraComments ?? []),
   ];
   const threadRoot = (comment: Record<string, unknown>): Record<string, unknown> => {
     let current = comment;
@@ -186,7 +187,7 @@ function realClient(options: { commentsGate?: () => Promise<void>; suppressAgent
         return { items: [root, ...comments.filter(comment => comment.id !== root.id && threadRoot(comment).id === root.id)], threadId: root.id };
       }
       case "multica.issues.runs":
-        return { runs: [
+        return { runs: options.runs ?? [
           { id: "r1", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:00:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null, output: "Run finished", attempt: 1, maxAttempts: 2, kind: "comment", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: "c2", triggerSummary: "See [@Agent One](mention://agent/a1)", runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws" },
           { id: "r2", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:01:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null, output: "Bootstrap run", attempt: 1, maxAttempts: 2, kind: "direct", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: null, triggerSummary: null, runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws" },
         ] };
@@ -303,7 +304,42 @@ it("renders issue detail before comments arrive and expands runs in the activity
   expect(await screen.findByText("Run finished")).toBeTruthy();
 });
 
+it("moves a run onto the agent reply it produced, above the reply content", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const agentReply = {
+    id: "c3", parentId: "c1", authorId: "a1", authorType: "agent", body: "Agent answer",
+    sourceTaskId: null, createdAt: "2026-12-17T00:00:30+08:00", updatedAt: "2026-12-17T00:00:30+08:00",
+    replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [],
+  };
+  const producedRun = {
+    id: "r1", issueId: "issue-1", agentId: "a1", status: "completed",
+    createdAt: "2026-12-17T00:00:00+08:00", dispatchedAt: null, startedAt: "2026-12-17T00:00:05+08:00",
+    completedAt: "2026-12-17T00:01:00+08:00", error: null, output: "Reply output", attempt: 1, maxAttempts: 2,
+    kind: "comment", executionMode: "normal", priority: 0, initiatorName: null,
+    triggerCommentId: "c1", triggerSummary: "First comment", runtimeId: null, relativeWorkDir: null,
+    canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws",
+  };
+  const fake = realClient({ extraComments: [agentReply], runs: [producedRun] });
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  expect(await screen.findByText("First comment")).toBeTruthy();
+  const rootCard = document.getElementById("mi-comment-c1")!;
+  fireEvent.click(within(rootCard).getByRole("button", { name: "展开 1 条回复" }));
+  const reply = await waitFor(() => {
+    const node = document.getElementById("mi-comment-c3");
+    expect(node).toBeTruthy();
+    return node!;
+  });
+  const output = reply.querySelector<HTMLElement>(".mi-output-runs");
+  expect(output).toBeTruthy();
+  expect(within(output!).getByRole("button", { name: /完成了运行/ })).toBeTruthy();
+  expect(output!.nextElementSibling?.className).toBe("mi-comment-inset");
+  expect(within(rootCard).getAllByRole("button", { name: /完成了运行/ })).toHaveLength(1);
+});
+
 it("expands run messages on demand and changes priority through issue.update", async () => {
+
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   const fake = realClient();
   renderReal(fake.client);

@@ -587,6 +587,16 @@
   margin: var(--sp-8) 0 0 28px;
 }
 
+.mi-output-runs {
+  display: grid;
+  gap: var(--sp-6);
+  margin: var(--sp-8) 0 var(--sp-8) 28px;
+}
+
+.mi-output-runs .mi-run-card.mi-run-attached {
+  margin: 0;
+}
+
 .mi-run-card:hover,
 .mi-run-card.open { border-color: var(--border-strong); }
 
@@ -1208,6 +1218,7 @@
   .mi-rail { grid-template-columns: minmax(0, 1fr); }
   .mi-comment-inset { padding-left: 0; }
   .mi-run-card.mi-run-attached { margin-left: 0; }
+  .mi-output-runs { margin-left: 0; }
   .mi-reply-target { margin-left: 0; }
   .mi-run-grid { grid-template-columns: minmax(0, 1fr); }
   .mi-rmsg { grid-template-columns: 28px 58px minmax(0, 1fr); }

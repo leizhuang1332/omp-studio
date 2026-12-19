@@ -664,15 +664,54 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const selectedComments = comments?.items ?? [];
   const metadata = Object.entries(issue?.metadata ?? {});
   const visibleRoots = selectedComments.filter(comment => comment.parentId === null && (showResolved || !comment.resolved));
-  const visibleCommentIds = new Set<string>(visibleRoots.map(comment => comment.id));
+  const visibleCommentsById = new Map<string, MulticaComment>();
+  for (const comment of visibleRoots) visibleCommentsById.set(comment.id, comment);
   for (const replies of Object.values(expandedThreads)) {
-    for (const reply of replies) visibleCommentIds.add(reply.id);
+    for (const reply of replies) visibleCommentsById.set(reply.id, reply);
   }
+  const sourceTaskCommentByTask = new Map<string, MulticaComment>();
+  for (const comment of visibleCommentsById.values()) {
+    const taskId = comment.sourceTaskId;
+    if (taskId === null || taskId === undefined || taskId === "") continue;
+    const existing = sourceTaskCommentByTask.get(taskId);
+    if (existing === undefined || timestamp(comment.createdAt) > timestamp(existing.createdAt)
+      || (timestamp(comment.createdAt) === timestamp(existing.createdAt) && comment.id > existing.id)) {
+      sourceTaskCommentByTask.set(taskId, comment);
+    }
+  }
+  const runsByOutput = new Map<string, MulticaRun[]>();
   const runsByTrigger = new Map<string, MulticaRun[]>();
+  const claimedOutputIds = new Set<string>();
   let attachedRunCount = 0;
   for (const run of [...runs].sort((left, right) => timestamp(runTime(left)) - timestamp(runTime(right)))) {
+    let outputComment = sourceTaskCommentByTask.get(run.id);
     const triggerId = run.triggerCommentId;
-    if (triggerId === null || !visibleCommentIds.has(triggerId)) continue;
+    if (outputComment === undefined && triggerId !== null && visibleCommentsById.has(triggerId)) {
+      const window = runWindow(run);
+      if (window !== undefined) {
+        for (const candidate of visibleCommentsById.values()) {
+          if (claimedOutputIds.has(candidate.id)) continue;
+          if (candidate.sourceTaskId !== null && candidate.sourceTaskId !== undefined && candidate.sourceTaskId !== "") continue;
+          if (candidate.authorType !== "agent" || candidate.authorId !== run.agentId) continue;
+          if (candidate.parentId !== triggerId) continue;
+          const at = timestamp(candidate.createdAt);
+          if (at < window.start || at > window.end) continue;
+          if (outputComment === undefined || at > timestamp(outputComment.createdAt)
+            || (at === timestamp(outputComment.createdAt) && candidate.id > outputComment.id)) {
+            outputComment = candidate;
+          }
+        }
+      }
+    }
+    if (outputComment !== undefined) {
+      claimedOutputIds.add(outputComment.id);
+      const attached = runsByOutput.get(outputComment.id) ?? [];
+      attached.push(run);
+      runsByOutput.set(outputComment.id, attached);
+      attachedRunCount += 1;
+      continue;
+    }
+    if (triggerId === null || !visibleCommentsById.has(triggerId)) continue;
     const attached = runsByTrigger.get(triggerId) ?? [];
     attached.push(run);
     runsByTrigger.set(triggerId, attached);
@@ -917,6 +956,9 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                                 {reply.authorType !== "" ? <span className="mi-comment-role">{reply.authorType}</span> : null}
                                 <span className="mi-comment-time" title={formatDateTime(reply.createdAt)}>{relativeTime(reply.createdAt, zh)}</span>
                               </div>
+                              {(runsByOutput.get(reply.id) ?? []).length > 0 ? <div className="mi-output-runs">
+                                {(runsByOutput.get(reply.id) ?? []).map(run => renderRun(run))}
+                              </div> : null}
                               {quote ? <div className="mi-reply-target">
                                 {parentMissing
                                   ? <strong>{copy("回复更早的评论", "Replying to an earlier comment")}</strong>
@@ -963,6 +1005,9 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                           {comment.authorType !== "" ? <span className="mi-comment-role">{comment.authorType}</span> : null}
                           <span className="mi-comment-time" title={formatDateTime(comment.createdAt)}>{relativeTime(comment.createdAt, zh)}</span>
                         </div>
+                        {(runsByOutput.get(comment.id) ?? []).length > 0 ? <div className="mi-output-runs">
+                          {(runsByOutput.get(comment.id) ?? []).map(run => renderRun(run))}
+                        </div> : null}
                         <div className="mi-comment-inset">
                           <CollapsibleMarkdown key={issue.id} text={comment.body} />
                           <div className="mi-comment-foot">
@@ -1259,6 +1304,13 @@ function timestamp(value: string): number {
 
 function runTime(run: MulticaRun): string {
   return run.completedAt ?? run.startedAt ?? run.createdAt;
+}
+
+function runWindow(run: MulticaRun): { readonly start: number; readonly end: number } | undefined {
+  const start = timestamp(run.startedAt ?? run.dispatchedAt ?? run.createdAt);
+  const end = timestamp(run.completedAt ?? "");
+  if (start === 0 || end === 0 || end < start) return undefined;
+  return { start, end };
 }
 
 function markdownPlainText(text: string): string {
