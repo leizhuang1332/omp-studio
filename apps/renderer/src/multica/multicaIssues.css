@@ -795,8 +795,20 @@
   font-size: var(--fs-11);
 }
 
-.mi-reply-target strong { color: var(--text-2); font-weight: var(--fw-medium); }
-.mi-reply-target span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mi-reply-target strong {
+  flex: 0 0 auto;
+  color: var(--text-2);
+  font-weight: var(--fw-medium);
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.mi-reply-target span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .mi-thread-trail {
   padding: var(--sp-6) var(--sp-12);

@@ -909,6 +909,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                             const parentMissing = reply.parentId !== null && reply.parentId !== comment.id && parent === undefined;
                             const parentAuthor = parent === undefined ? "" : resolveName(parent.authorId, parent.authorType);
                             const quote = reply.parentId !== null && reply.parentId !== comment.id;
+                            const quoteFull = parent === undefined ? "" : markdownPlainText(parent.body);
                             return <div key={reply.id} id={`mi-comment-${reply.id}`} className="mi-comment-reply">
                               <div className="mi-comment-head">
                                 <span className={`mi-avatar${reply.authorType === "agent" ? " agent" : ""}`}>{initials(replyAuthor || reply.authorId)}</span>
@@ -919,7 +920,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                               {quote ? <div className="mi-reply-target">
                                 {parentMissing
                                   ? <strong>{copy("回复更早的评论", "Replying to an earlier comment")}</strong>
-                                  : <><strong>{copy("回复", "Reply to")} {parentAuthor || parent?.authorId || reply.parentId}</strong>{parent === undefined ? null : <span>{markdownSummary(parent.body)}</span>}</>}
+                                  : <><strong>{copy("回复", "Reply to")} {parentAuthor || parent?.authorId || reply.parentId}</strong>{parent === undefined ? null : <span data-tip={quoteFull === "" ? undefined : quoteFull}>{quoteFull.slice(0, 80)}</span>}</>}
                               </div> : null}
                               <div className="mi-comment-inset">
                                 <CollapsibleMarkdown text={reply.body} />
@@ -1260,7 +1261,7 @@ function runTime(run: MulticaRun): string {
   return run.completedAt ?? run.startedAt ?? run.createdAt;
 }
 
-function markdownSummary(text: string): string {
+function markdownPlainText(text: string): string {
   return text
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]*)`/g, "$1")
@@ -1270,8 +1271,7 @@ function markdownSummary(text: string): string {
     .replace(/<[^>]*>/g, " ")
     .replace(/(\*\*|__|~~|\*)/g, "")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 80);
+    .trim();
 }
 
 function formatDateTime(value: string | null): string {
