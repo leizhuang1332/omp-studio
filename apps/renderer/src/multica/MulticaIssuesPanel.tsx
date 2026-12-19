@@ -96,6 +96,8 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const [showResolved, setShowResolved] = useState(false);
   const [activityCollapsed, setActivityCollapsed] = useState(false);
   const [detailStuck, setDetailStuck] = useState(false);
+  const [commentRefreshing, setCommentRefreshing] = useState<ReadonlySet<string>>(() => new Set());
+  const [commentRefreshErrors, setCommentRefreshErrors] = useState<Readonly<Record<string, string>>>({});
   const [moreOpen, setMoreOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -113,6 +115,9 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   });
   const generation = useRef(0);
   const detailGeneration = useRef(0);
+  const commentRefreshTokens = useRef(new Map<string, number>());
+  const nextCommentRefresh = useRef(0);
+  const refreshRunSeq = useRef(0);
   const loadOnce = useRef(false);
   const assigneesRequested = useRef(false);
   const assigneesToken = useRef(0);
@@ -349,6 +354,9 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     setMessagesOpenId(undefined);
     setShowResolved(false);
     setActivityCollapsed(false);
+    commentRefreshTokens.current.clear();
+    setCommentRefreshing(new Set());
+    setCommentRefreshErrors({});
     setMoreOpen(false);
     setRailCollapsed(false);
     if (preview) {
@@ -459,6 +467,90 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     }
   }, [client, copy, issue, messagesOpenId, preview, runMessages]);
 
+  const refreshComment = useCallback(async (rootId: string, commentId: string, isRoot: boolean) => {
+    if (issue === undefined || preview || busy) return;
+    const detailTicket = detailGeneration.current;
+    const refreshTicket = ++nextCommentRefresh.current;
+    const runsTicket = ++refreshRunSeq.current;
+    const issueId = issue.id;
+    commentRefreshTokens.current.set(commentId, refreshTicket);
+    setCommentRefreshing(previous => {
+      const next = new Set(previous);
+      next.add(commentId);
+      return next;
+    });
+    setCommentRefreshErrors(previous => {
+      if (!(commentId in previous)) return previous;
+      const next = { ...previous };
+      delete next[commentId];
+      return next;
+    });
+    try {
+      const [rootPage, threadPage, runPage] = await Promise.all([
+        isRoot
+          ? client.query("multica.issues.comments.list", { issueId, limit: 30, refresh: true })
+          : Promise.resolve<MulticaCommentPage | undefined>(undefined),
+        client.query("multica.issues.comments.list", { issueId, threadId: rootId, limit: 30, refresh: true }),
+        client.query("multica.issues.runs", { issueId, refresh: true }),
+      ]);
+      if (detailGeneration.current !== detailTicket || commentRefreshTokens.current.get(commentId) !== refreshTicket) return;
+      const threadRoot = threadPage.items.find(item => item.id === rootId) ?? threadPage.items.find(item => item.parentId === null);
+      const replies = threadPage.items.filter(item => item.id !== (threadRoot?.id ?? rootId));
+      const root = rootPage?.items.find(item => item.id === rootId) ?? threadRoot;
+      // Refresh the thread cache without reopening a thread the user has collapsed.
+      setExpandedThreads(previous => previous[rootId] === undefined ? previous : { ...previous, [rootId]: replies });
+      if (isRoot && root !== undefined) {
+        setComments(previous => {
+          if (previous === undefined) return previous;
+          let changed = false;
+          const items = previous.items.map(item => {
+            if (item.id !== root.id) return item;
+            changed = true;
+            return root;
+          });
+          return changed ? { ...previous, items } : previous;
+        });
+      }
+      if (runsTicket === refreshRunSeq.current) setRuns(runPage.runs);
+      const targetComment = isRoot ? root : replies.find(reply => reply.id === commentId);
+      const openRunId = messagesOpenId;
+      if (openRunId !== undefined && ((targetComment?.sourceTaskId ?? null) === openRunId
+        || runPage.runs.some(run => run.id === openRunId && run.triggerCommentId === commentId))) {
+        try {
+          const messagePage = await client.query("multica.issues.runMessages.list", { issueId, taskId: openRunId, refresh: true });
+          if (detailGeneration.current !== detailTicket || commentRefreshTokens.current.get(commentId) !== refreshTicket) return;
+          setRunMessages(previous => ({ ...previous, [openRunId]: messagePage.messages }));
+        } catch (cause) {
+          if (detailGeneration.current === detailTicket && commentRefreshTokens.current.get(commentId) === refreshTicket) {
+            setCommentRefreshErrors(previous => ({
+              ...previous,
+              [commentId]: hostErrorMessage(cause, copy("运行消息刷新失败", "Could not refresh run messages")),
+            }));
+          }
+        }
+      }
+    } catch (cause) {
+      if (detailGeneration.current === detailTicket && commentRefreshTokens.current.get(commentId) === refreshTicket) {
+        setCommentRefreshErrors(previous => ({
+          ...previous,
+          [commentId]: hostErrorMessage(cause, isRoot
+            ? copy("评论刷新失败", "Could not refresh comment")
+            : copy("回复刷新失败", "Could not refresh reply")),
+        }));
+      }
+    } finally {
+      if (commentRefreshTokens.current.get(commentId) === refreshTicket) {
+        commentRefreshTokens.current.delete(commentId);
+        setCommentRefreshing(previous => {
+          if (!previous.has(commentId)) return previous;
+          const next = new Set(previous);
+          next.delete(commentId);
+          return next;
+        });
+      }
+    }
+  }, [busy, client, copy, issue, messagesOpenId, preview]);
+
   const loadThread = useCallback(async (issueId: string, threadId: string): Promise<{ readonly rootId: string; readonly replies: readonly MulticaComment[] } | undefined> => {
     try {
       const list = await client.query("multica.issues.comments.list", { issueId, threadId, limit: 30, refresh: true });
@@ -507,6 +599,9 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
           setRunMessages({});
           setExpandedRunId(undefined);
           setMessagesOpenId(undefined);
+          commentRefreshTokens.current.clear();
+          setCommentRefreshing(new Set());
+          setCommentRefreshErrors({});
         }
         void loadIssues(workspaceId);
         setCreating(false);
@@ -581,6 +676,9 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     setRunMessagesLoading(undefined);
     setExpandedRunId(undefined);
     setMessagesOpenId(undefined);
+    commentRefreshTokens.current.clear();
+    setCommentRefreshing(new Set());
+    setCommentRefreshErrors({});
     setActionError("");
     setNotice("");
     setRailCollapsed(false);
@@ -932,6 +1030,8 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                       const threadOpen = replies !== undefined;
                       const author = resolveName(comment.authorId, comment.authorType);
                       const resolver = comment.resolvedById === null ? "" : resolveName(comment.resolvedById, comment.resolvedByType);
+                      const commentIsRefreshing = commentRefreshing.has(comment.id);
+                      const commentRefreshError = commentRefreshErrors[comment.id];
                       let replyTree: ReactNode = null;
                       if (threadOpen) {
                         const chronological = [...replies].sort((left, right) =>
@@ -949,12 +1049,24 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                             const parentAuthor = parent === undefined ? "" : resolveName(parent.authorId, parent.authorType);
                             const quote = reply.parentId !== null && reply.parentId !== comment.id;
                             const quoteFull = parent === undefined ? "" : markdownPlainText(parent.body);
+                            const replyIsRefreshing = commentRefreshing.has(reply.id);
+                            const replyRefreshError = commentRefreshErrors[reply.id];
                             return <div key={reply.id} id={`mi-comment-${reply.id}`} className="mi-comment-reply">
                               <div className="mi-comment-head">
                                 <span className={`mi-avatar${reply.authorType === "agent" ? " agent" : ""}`}>{initials(replyAuthor || reply.authorId)}</span>
                                 <strong className="mi-comment-author">{replyAuthor || reply.authorId}</strong>
                                 {reply.authorType !== "" ? <span className="mi-comment-role">{reply.authorType}</span> : null}
                                 <span className="mi-comment-time" title={formatDateTime(reply.createdAt)}>{relativeTime(reply.createdAt, zh)}</span>
+                                <button type="button"
+                                  className={`mi-icon mi-comment-refresh${replyIsRefreshing ? " is-loading" : ""}`}
+                                  aria-label={copy("刷新此回复", "Refresh this reply")}
+                                  aria-busy={replyIsRefreshing}
+                                  data-tip={preview ? copy("演示数据只读；关闭预览后可用", "Demo data is read-only; turn preview off to write") : copy("刷新此回复", "Refresh this reply")}
+                                  disabled={preview || busy || replyIsRefreshing}
+                                  onClick={() => void refreshComment(comment.id, reply.id, false)}>
+                                  <Icon name="refresh" extra="sm" />
+                                </button>
+                                {replyRefreshError === undefined ? null : <span className="mi-comment-refresh-error" role="alert" data-tip={replyRefreshError}>{copy("刷新失败", "Refresh failed")}</span>}
                               </div>
                               {(runsByOutput.get(reply.id) ?? []).length > 0 ? <div className="mi-output-runs">
                                 {(runsByOutput.get(reply.id) ?? []).map(run => renderRun(run))}
@@ -1004,6 +1116,16 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                           <strong className="mi-comment-author">{author || comment.authorId}</strong>
                           {comment.authorType !== "" ? <span className="mi-comment-role">{comment.authorType}</span> : null}
                           <span className="mi-comment-time" title={formatDateTime(comment.createdAt)}>{relativeTime(comment.createdAt, zh)}</span>
+                          <button type="button"
+                            className={`mi-icon mi-comment-refresh${commentIsRefreshing ? " is-loading" : ""}`}
+                            aria-label={copy("刷新此评论", "Refresh this comment")}
+                            aria-busy={commentIsRefreshing}
+                            data-tip={preview ? copy("演示数据只读；关闭预览后可用", "Demo data is read-only; turn preview off to write") : copy("刷新此评论", "Refresh this comment")}
+                            disabled={preview || busy || commentIsRefreshing}
+                            onClick={() => void refreshComment(comment.id, comment.id, true)}>
+                            <Icon name="refresh" extra="sm" />
+                          </button>
+                          {commentRefreshError === undefined ? null : <span className="mi-comment-refresh-error" role="alert" data-tip={commentRefreshError}>{copy("刷新失败", "Refresh failed")}</span>}
                         </div>
                         {(runsByOutput.get(comment.id) ?? []).length > 0 ? <div className="mi-output-runs">
                           {(runsByOutput.get(comment.id) ?? []).map(run => renderRun(run))}

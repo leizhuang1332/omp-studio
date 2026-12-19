@@ -741,6 +741,25 @@
 .mi-comment-role { color: var(--text-3); font-size: var(--fs-11); white-space: nowrap; }
 .mi-comment-time { color: var(--text-faint, var(--text-3)); font-size: var(--fs-11); white-space: nowrap; }
 
+.mi-comment-refresh {
+  width: 20px;
+  height: 20px;
+  margin-left: 2px;
+}
+
+.mi-comment-refresh.is-loading .icon {
+  animation: omp-spin var(--loop-spin) linear infinite;
+}
+
+.mi-comment-refresh-error {
+  min-width: 0;
+  color: var(--red);
+  font-size: var(--fs-11);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .mi-comment-foot {
   display: flex;
   align-items: center;

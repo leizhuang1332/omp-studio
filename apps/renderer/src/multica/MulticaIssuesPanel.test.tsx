@@ -125,7 +125,7 @@ const REAL_ISSUE = {
   position: 0, workspaceId: "ws",
 };
 
-function realClient(options: { commentsGate?: () => Promise<void>; suppressAgentRun?: boolean; extraComments?: Array<Record<string, unknown>>; runs?: Array<Record<string, unknown>> } = {}) {
+function realClient(options: { commentsGate?: () => Promise<void>; suppressAgentRun?: boolean; extraComments?: Array<Record<string, unknown>>; runs?: Array<Record<string, unknown>>; refreshedRuns?: Array<Record<string, unknown>> } = {}) {
   const counts: Record<string, number> = {};
   const inputs: Array<{ name: string; input: Record<string, unknown> }> = [];
   const listeners = new Set<(event: unknown) => void>();
@@ -187,7 +187,7 @@ function realClient(options: { commentsGate?: () => Promise<void>; suppressAgent
         return { items: [root, ...comments.filter(comment => comment.id !== root.id && threadRoot(comment).id === root.id)], threadId: root.id };
       }
       case "multica.issues.runs":
-        return { runs: options.runs ?? [
+        return { runs: input.refresh === true && options.refreshedRuns !== undefined ? options.refreshedRuns : options.runs ?? [
           { id: "r1", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:00:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null, output: "Run finished", attempt: 1, maxAttempts: 2, kind: "comment", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: "c2", triggerSummary: "See [@Agent One](mention://agent/a1)", runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws" },
           { id: "r2", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:01:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null, output: "Bootstrap run", attempt: 1, maxAttempts: 2, kind: "direct", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: null, triggerSummary: null, runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws" },
         ] };
@@ -336,6 +336,87 @@ it("moves a run onto the agent reply it produced, above the reply content", asyn
   expect(within(output!).getByRole("button", { name: /完成了运行/ })).toBeTruthy();
   expect(output!.nextElementSibling?.className).toBe("mi-comment-inset");
   expect(within(rootCard).getAllByRole("button", { name: /完成了运行/ })).toHaveLength(1);
+});
+
+it("refreshes a root comment without reopening its collapsed thread", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const extraReply = {
+    id: "c3", parentId: "c1", authorId: "user-2", authorType: "member", body: "Reply body",
+    sourceTaskId: null, createdAt: "2026-12-17T00:00:10+08:00", updatedAt: "2026-12-17T00:00:10+08:00",
+    replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [],
+  };
+  const initialRun = {
+    id: "r1", issueId: "issue-1", agentId: "a1", status: "running",
+    createdAt: "2026-12-17T00:00:11+08:00", dispatchedAt: null, startedAt: "2026-12-17T00:00:12+08:00",
+    completedAt: null, error: null, attempt: 1, maxAttempts: 2, kind: "comment", executionMode: "normal",
+    priority: 0, initiatorName: null, triggerCommentId: "c1", triggerSummary: "First comment", runtimeId: null,
+    relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws",
+  };
+  const refreshedRun = {
+    ...initialRun, status: "completed", completedAt: "2026-12-17T00:00:40+08:00", output: "Root run answer",
+  };
+  const fake = realClient({ extraComments: [extraReply], runs: [initialRun], refreshedRuns: [refreshedRun] });
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  expect(await screen.findByText("First comment")).toBeTruthy();
+  const rootCard = document.getElementById("mi-comment-c1")!;
+  fireEvent.click(within(rootCard).getByRole("button", { name: "刷新此评论" }));
+  await waitFor(() => expect(fake.query).toHaveBeenCalledWith("multica.issues.comments.list", {
+    issueId: "issue-1", refresh: true, limit: 30,
+  }));
+  expect(fake.query).toHaveBeenCalledWith("multica.issues.comments.list", {
+    issueId: "issue-1", threadId: "c1", limit: 30, refresh: true,
+  });
+  expect(await within(rootCard).findByRole("button", { name: /完成了运行/ })).toBeTruthy();
+  expect(within(rootCard).getByRole("button", { name: "展开 1 条回复" }).getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("Reply body")).toBeNull();
+});
+
+it("refreshes a single reply in place without collapsing the thread, run details, or draft", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const replyComment = {
+    id: "c3", parentId: "c1", authorId: "user-2", authorType: "member", body: "What model?",
+    sourceTaskId: null, createdAt: "2026-12-17T00:00:10+08:00", updatedAt: "2026-12-17T00:00:10+08:00",
+    replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [],
+  };
+  const initialRun = {
+    id: "r1", issueId: "issue-1", agentId: "a1", status: "running",
+    createdAt: "2026-12-17T00:00:11+08:00", dispatchedAt: null, startedAt: "2026-12-17T00:00:12+08:00",
+    completedAt: null, error: null, attempt: 1, maxAttempts: 2, kind: "comment", executionMode: "normal",
+    priority: 0, initiatorName: null, triggerCommentId: "c3", triggerSummary: "What model?", runtimeId: null,
+    relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws",
+  };
+  const refreshedRun = {
+    ...initialRun, status: "completed", completedAt: "2026-12-17T00:00:40+08:00", output: "Model answer",
+  };
+  const fake = realClient({ extraComments: [replyComment], runs: [initialRun], refreshedRuns: [refreshedRun] });
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  expect(await screen.findByText("First comment")).toBeTruthy();
+  const rootCard = document.getElementById("mi-comment-c1")!;
+  fireEvent.click(within(rootCard).getByRole("button", { name: "展开 1 条回复" }));
+  const reply = await waitFor(() => {
+    const node = document.getElementById("mi-comment-c3");
+    expect(node).toBeTruthy();
+    return node!;
+  });
+  fireEvent.click(within(reply).getByRole("button", { name: /正在运行/ }));
+  fireEvent.click(within(reply).getByRole("button", { name: "回复" }));
+  const editor = await screen.findByRole("textbox", { name: "回复…" });
+  typeComment(editor, "Draft reply");
+  fireEvent.click(within(reply).getByRole("button", { name: "刷新此回复" }));
+  await waitFor(() => expect(fake.query).toHaveBeenCalledWith("multica.issues.comments.list", {
+    issueId: "issue-1", threadId: "c1", limit: 30, refresh: true,
+  }));
+  expect(fake.query).toHaveBeenCalledWith("multica.issues.runs", { issueId: "issue-1", refresh: true });
+  expect(await within(reply).findByRole("button", { name: /完成了运行/ })).toBeTruthy();
+  expect(within(reply).queryByRole("button", { name: /正在运行/ })).toBeNull();
+  expect(within(reply).getByText("发起人")).toBeTruthy();
+  expect(document.getElementById("mi-comment-c3")).toBe(reply);
+  expect(screen.getByRole("textbox", { name: "回复…" }).textContent).toBe("Draft reply");
+  expect(fake.counts["multica.issues.get"]).toBe(1);
 });
 
 it("expands run messages on demand and changes priority through issue.update", async () => {
