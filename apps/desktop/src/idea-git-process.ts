@@ -9,9 +9,11 @@ import { HostProcessRunner, HostProcessError } from "./git-process.js";
 export const READ_ONLY_SUBCOMMANDS = ["cat-file", "describe", "diff", "diff-tree", "for-each-ref", "log", "ls-files", "ls-tree", "merge-base", "name-rev", "reflog", "rev-list", "rev-parse", "show", "status", "config"] as const;
 export type ReadOnlySubcommand = (typeof READ_ONLY_SUBCOMMANDS)[number];
 
-/** 显示提交或差异的命令才接受这三个选项；rev-parse、for-each-ref 等传了会报 unknown option。 */
+/** 显示提交或差异的命令才接受这两个选项；rev-parse、for-each-ref 等传了会报 unknown option。 */
 const SHOWS_COMMITS: Record<string, true> = { log: true, show: true, diff: true, "diff-tree": true, "rev-list": true };
-const SHOWS_COMMITS_ARGS = ["--encoding=UTF-8", "--no-color", "--no-ext-diff"];
+const SHOWS_COMMITS_ARGS = ["--no-color", "--no-ext-diff"];
+/** 同样只有显示提交或差异的命令接受，而且 `diff` 得拿提交来比：`diff --no-index` 只比两个文件，传了会报 unknown option。 */
+const ENCODING_ARG = "--encoding=UTF-8";
 
 /** 引擎只认这一种失败；上游的 HostProcessError 不传出本文件。 */
 export class IdeaGitGitError extends Error {
@@ -42,7 +44,8 @@ export class IdeaGitProcess {
   /** 返回 stdout。失败时抛 IdeaGitGitError。 */
   async git(subcommand: ReadOnlySubcommand, cwd: string, options: IdeaGitRunOptions = {}): Promise<string> {
     if (subcommand === "config" && options.args?.[0] !== "--get") throw new Error("IdeaGit only reads git config with --get");
-    const args = ["-c", "core.quotepath=false", subcommand, ...(subcommand in SHOWS_COMMITS ? SHOWS_COMMITS_ARGS : []), ...(options.args ?? [])];
+    const showsEncoding = subcommand in SHOWS_COMMITS && !(subcommand === "diff" && options.args?.includes("--no-index") === true);
+    const args = ["-c", "core.quotepath=false", subcommand, ...(subcommand in SHOWS_COMMITS ? SHOWS_COMMITS_ARGS : []), ...(showsEncoding ? [ENCODING_ARG] : []), ...(options.args ?? [])];
     try {
       const result = await this.#runner.run({
         command: "git",
