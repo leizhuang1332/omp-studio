@@ -41,9 +41,7 @@ import {
   previewMulticaWorkspaces,
 } from "../preview/multicaPreview";
 import { CollapsibleDescription, CollapsibleMarkdown } from "./CollapsibleMarkdown";
-import { MulticaCommentEditor, type MulticaCommentEditorHandle } from "./MulticaCommentEditor";
-import { MulticaMentionMenu, type MentionOption } from "./MulticaMentionMenu";
-import { parseMentions, uniqueAgentMentions } from "./mentionToken";
+import { MulticaCommentComposer } from "./MulticaCommentComposer";
 import { requestMulticaIssue } from "./multicaNavigation";
 import "./multicaIssues.css";
 
@@ -90,6 +88,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const [pullRequests, setPullRequests] = useState<readonly MulticaPullRequest[] | undefined>(undefined);
   const [parentIssue, setParentIssue] = useState<MulticaIssueSummary | undefined>(undefined);
   const [expandedThreads, setExpandedThreads] = useState<Readonly<Record<string, readonly MulticaComment[]>>>({});
+  const [replyTarget, setReplyTarget] = useState<{ readonly commentId: string; readonly rootId: string } | undefined>(undefined);
   const [threadLoading, setThreadLoading] = useState<string | undefined>(undefined);
   const [runMessages, setRunMessages] = useState<Readonly<Record<string, readonly MulticaRunMessage[]>>>({});
   const [runMessagesLoading, setRunMessagesLoading] = useState<string | undefined>(undefined);
@@ -102,14 +101,6 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
-  const [commentDraft, setCommentDraft] = useState("");
-  const [mentionQuery, setMentionQuery] = useState<string | undefined>(undefined);
-  const mentionQueryRef = useRef<string | undefined>(undefined);
-  const [mentionIndex, setMentionIndex] = useState(0);
-  const [mentionLoading, setMentionLoading] = useState(false);
-  const [mentionStart, setMentionStart] = useState<Readonly<Record<string, boolean>>>({});
-  const [startMenuKey, setStartMenuKey] = useState<string | undefined>(undefined);
-  const commentRef = useRef<MulticaCommentEditorHandle | null>(null);
   const [metadataKey, setMetadataKey] = useState("");
   const [metadataValue, setMetadataValue] = useState("");
   const [creating, setCreating] = useState(false);
@@ -350,6 +341,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     setPullRequests(undefined);
     setParentIssue(undefined);
     setExpandedThreads({});
+    setReplyTarget(undefined);
     setThreadLoading(undefined);
     setRunMessages({});
     setRunMessagesLoading(undefined);
@@ -412,6 +404,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
         delete next[root.id];
         return next;
       });
+      setReplyTarget(current => current?.rootId === root.id ? undefined : current);
       return;
     }
     if (preview) {
@@ -464,6 +457,23 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     }
   }, [client, copy, issue, messagesOpenId, preview, runMessages]);
 
+  const loadThread = useCallback(async (issueId: string, threadId: string): Promise<{ readonly rootId: string; readonly replies: readonly MulticaComment[] } | undefined> => {
+    try {
+      const list = await client.query("multica.issues.comments.list", { issueId, threadId, limit: 30, refresh: true });
+      const root = list.items.find(comment => comment.parentId === null);
+      const rootId = root?.id ?? threadId;
+      return { rootId, replies: list.items.filter(comment => comment.id !== rootId) };
+    } catch (cause) {
+      setActionError(hostErrorMessage(cause, copy("评论线程读取失败", "Could not read the thread")));
+      return undefined;
+    }
+  }, [client, copy]);
+
+  const ensureMentionCatalogs = useCallback((): Promise<void> | undefined => {
+    if (preview || assigneesRequested.current) return undefined;
+    return loadAssignees();
+  }, [loadAssignees, preview]);
+
   const execute = useCallback(async (operation: MulticaOperation): Promise<MulticaOperationResult | undefined> => {
     if (preview) {
       setActionError(copy("演示数据不能写入；关闭预览后可用", "Demo data is read-only; turn preview off to write"));
@@ -491,6 +501,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
           setPullRequests(undefined);
           setParentIssue(undefined);
           setExpandedThreads({});
+          setReplyTarget(undefined);
           setRunMessages({});
           setExpandedRunId(undefined);
           setMessagesOpenId(undefined);
@@ -504,8 +515,16 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
       }
       if ("issueId" in operation) {
         if (operation.kind === "issue.comment.add") {
-          setExpandedThreads({});
           await loadComments(operation.issueId, undefined, true);
+          if (operation.parentId === undefined) {
+            setExpandedThreads({});
+          } else {
+            const ticket = detailGeneration.current;
+            const thread = await loadThread(operation.issueId, operation.parentId);
+            if (thread !== undefined && detailGeneration.current === ticket) {
+              setExpandedThreads(previous => ({ ...previous, [thread.rootId]: thread.replies }));
+            }
+          }
         }
         if (operation.kind === "issue.label.add" || operation.kind === "issue.label.remove") {
           const labels = await client.query("multica.issues.labels.list", { issueId: operation.issueId });
@@ -524,7 +543,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     } finally {
       setBusy(false);
     }
-  }, [client, copy, preview, workspaceId, loadIssues, loadComments]);
+  }, [client, copy, preview, workspaceId, loadIssues, loadComments, loadThread]);
 
   const switchWorkspace = useCallback(async (next: string | undefined) => {
     if (preview || next === workspaceId) return;
@@ -549,6 +568,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     setCommentsLoading(false);
     setDetailLoading(false);
     setExpandedThreads({});
+    setReplyTarget(undefined);
     setRuns([]);
     setRunsLoading(false);
     setIssueLabels(undefined);
@@ -607,88 +627,19 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     return assigneeOptions.find(option => option.id === id)?.label ?? id;
   }, [agents, squads, members, statusModel, assigneeOptions]);
 
-  const ensureMentionCatalogs = useCallback(() => {
-    if (preview || assigneesRequested.current) return;
-    setMentionLoading(true);
-    void loadAssignees().finally(() => setMentionLoading(false));
-  }, [loadAssignees, preview]);
-
-  const onMentionQuery = useCallback((query: string | undefined) => {
-    if (mentionQueryRef.current !== query) {
-      mentionQueryRef.current = query;
-      setMentionIndex(0);
-    }
-    setMentionQuery(query);
-    if (query !== undefined) ensureMentionCatalogs();
-  }, [ensureMentionCatalogs]);
-
-  const pruneMentionStart = useCallback((text: string) => {
-    const alive = new Set(parseMentions(text).filter(mention => mention.kind === "agent").map(mention => `agent:${mention.id}`));
-    setMentionStart(previous => {
-      const keys = Object.keys(previous);
-      const remaining = keys.filter(key => alive.has(key));
-      if (remaining.length === keys.length) return previous;
-      return Object.fromEntries(remaining.map(key => [key, previous[key]!]));
+  const submitReply = useCallback(async (targetId: string, body: string, suppressAgentIds: readonly string[]): Promise<boolean> => {
+    if (issue === undefined) return false;
+    const result = await execute({
+      kind: "issue.comment.add",
+      issueId: issue.id,
+      body,
+      parentId: targetId,
+      ...(suppressAgentIds.length === 0 ? {} : { suppressAgentIds }),
     });
-  }, []);
+    return result !== undefined;
+  }, [execute, issue]);
 
-  const onCommentChange = useCallback((markdown: string) => {
-    setCommentDraft(markdown);
-    pruneMentionStart(markdown);
-  }, [pruneMentionStart]);
-
-  const mentionOptions = useMemo<readonly MentionOption[]>(() => {
-    const query = mentionQuery?.trim().toLowerCase() ?? "";
-    const match = (name: string) => query === "" || name.toLowerCase().includes(query);
-    return [
-      ...agents.filter(agent => match(agent.name)).map(agent => ({ kind: "agent" as const, id: agent.id, name: agent.name, status: agent.status })),
-      ...squads.filter(squad => match(squad.name)).map(squad => ({ kind: "squad" as const, id: squad.id, name: squad.name })),
-      ...members.flatMap(member => {
-        if (member.userId === undefined || !match(member.name)) return [];
-        return [{ kind: "member" as const, id: member.userId, name: member.name, role: member.role }];
-      }),
-    ];
-  }, [agents, members, mentionQuery, squads]);
-
-  const draftAgentMentions = useMemo(() => uniqueAgentMentions(commentDraft), [commentDraft]);
   const suppressSupported = statusModel?.capabilities?.suppressAgentRun === true;
-
-  const insertMentionOption = useCallback((option: MentionOption) => {
-    commentRef.current?.insertMention({ kind: option.kind, id: option.id, name: option.name });
-  }, []);
-
-  const onCommentKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (mentionQuery === undefined) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      if (mentionOptions.length === 0) return;
-      event.preventDefault();
-      const delta = event.key === "ArrowDown" ? 1 : -1;
-      setMentionIndex(current => (current + delta + mentionOptions.length) % mentionOptions.length);
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onMentionQuery(undefined);
-      return;
-    }
-    if (event.key === "Enter" || event.key === "Tab") {
-      const chosen = mentionOptions[mentionIndex] ?? mentionOptions[0];
-      if (chosen === undefined) return;
-      event.preventDefault();
-      insertMentionOption(chosen);
-    }
-  };
-
-  useEffect(() => {
-    if (startMenuKey === undefined) return;
-    const close = (event: PointerEvent) => {
-      const target = event.target;
-      if (target instanceof Element && target.closest("[data-mi-mention-menu]") !== null) return;
-      setStartMenuKey(undefined);
-    };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, [startMenuKey]);
 
   const assigneeName = (id: string | null): string => {
     if (id === null) return "";
@@ -921,6 +872,63 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                       const threadOpen = replies !== undefined;
                       const author = resolveName(comment.authorId, comment.authorType);
                       const resolver = comment.resolvedById === null ? "" : resolveName(comment.resolvedById, comment.resolvedByType);
+                      let replyTree: ReactNode = null;
+                      if (threadOpen) {
+                        const replyIds = new Set(replies.map(reply => reply.id));
+                        const childrenByParent = new Map<string, MulticaComment[]>();
+                        for (const reply of replies) {
+                          const parentKey = reply.parentId !== null && replyIds.has(reply.parentId) ? reply.parentId : comment.id;
+                          const siblings = childrenByParent.get(parentKey) ?? [];
+                          siblings.push(reply);
+                          childrenByParent.set(parentKey, siblings);
+                        }
+                        const renderReplies = (parentId: string, depth: number): ReactNode[] => {
+                          const siblings = childrenByParent.get(parentId) ?? [];
+                          return siblings.map(reply => {
+                            const replyAuthor = resolveName(reply.authorId, reply.authorType);
+                            const depthClass = depth === 0 ? "" : ` mi-reply-depth-${Math.min(depth, 4)}`;
+                            const parentMissing = reply.parentId !== null && reply.parentId !== comment.id && !replyIds.has(reply.parentId);
+                            return <div key={reply.id} id={`mi-comment-${reply.id}`} className={`mi-comment-reply${depthClass}`}>
+                              <div className="mi-comment-head">
+                                <span className={`mi-avatar${reply.authorType === "agent" ? " agent" : ""}`}>{initials(replyAuthor || reply.authorId)}</span>
+                                <strong className="mi-comment-author">{replyAuthor || reply.authorId}</strong>
+                                {reply.authorType !== "" ? <span className="mi-comment-role">{reply.authorType}</span> : null}
+                                <span className="mi-comment-time" title={formatDateTime(reply.createdAt)}>{relativeTime(reply.createdAt, zh)}</span>
+                              </div>
+                              <CollapsibleMarkdown text={reply.body} />
+                              {parentMissing ? <p className="mi-reply-parent-hint">{copy("回复更早的评论", "Replying to an earlier comment")}</p> : null}
+                              <div className="mi-comment-reply-foot">
+                                <button type="button" className="mi-link" disabled={preview || busy}
+                                  data-tip={preview ? copy("演示数据只读；关闭预览后可用", "Demo data is read-only; turn preview off to write") : undefined}
+                                  onClick={() => setReplyTarget(current => current?.commentId === reply.id ? undefined : { commentId: reply.id, rootId: comment.id })}>
+                                  {copy("回复", "Reply")}
+                                </button>
+                              </div>
+                              {replyTarget?.commentId === reply.id ? <MulticaCommentComposer
+                                key={`reply-${reply.id}`}
+                                zh={zh}
+                                disabled={preview || busy}
+                                placeholder={copy("回复…", "Reply…")}
+                                submitLabel={copy("发送回复", "Send reply")}
+                                cancelLabel={copy("取消", "Cancel")}
+                                mentionHint={copy("提及智能体或小队后，发送回复会启动对应运行", "Mentioning an agent or squad starts a run when the reply is sent")}
+                                mentionListId={`mi-mention-list-${reply.id}`}
+                                agents={agents}
+                                squads={squads}
+                                members={members}
+                                suppressSupported={suppressSupported}
+                                onEnsureMentions={ensureMentionCatalogs}
+                                onSubmit={(body, suppressAgentIds) => submitReply(reply.id, body, suppressAgentIds)}
+                                onCancel={() => setReplyTarget(undefined)} /> : null}
+                              {renderReplies(reply.id, depth + 1)}
+                            </div>;
+                          });
+                        };
+                        replyTree = <>
+                          {threadLoading === comment.id && replies.length === 0 ? <p className="mi-empty">{copy("正在读取回复…", "Reading replies…")}</p> : null}
+                          {renderReplies(comment.id, 0)}
+                        </>;
+                      }
                       return <div key={`comment-${comment.id}`} id={`mi-comment-${comment.id}`} className="mi-comment-card">
                         <div className="mi-comment-head">
                           <span className={`mi-avatar${comment.authorType === "agent" ? " agent" : ""}`}>{initials(author || comment.authorId)}</span>
@@ -932,105 +940,59 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
                         <div className="mi-comment-foot">
                           {(comment.reactions ?? []).map((reaction, index) => <span key={`${reaction.emoji}-${index}`} className="mi-reaction">{reaction.emoji} {reaction.count}</span>)}
                           {comment.resolved ? <span className="mi-resolved-flag"><Icon name="check" extra="sm" />{copy("已解决", "Resolved")}{resolver === "" ? "" : ` · ${resolver}`}</span> : null}
+                          <button type="button" className="mi-link" disabled={preview || busy}
+                            data-tip={preview ? copy("演示数据只读；关闭预览后可用", "Demo data is read-only; turn preview off to write") : undefined}
+                            onClick={() => setReplyTarget(current => current?.commentId === comment.id ? undefined : { commentId: comment.id, rootId: comment.id })}>
+                            {copy("回复", "Reply")}
+                          </button>
                           {comment.replyCount > 0 ? <button type="button" className="mi-link mi-comment-thread-toggle" aria-expanded={threadOpen}
                             onClick={() => void toggleThread(comment)}>
                             {threadOpen ? copy("收起回复", "Hide replies") : copy(`展开 ${comment.replyCount} 条回复`, `Open ${comment.replyCount} ${comment.replyCount === 1 ? "reply" : "replies"}`)}
                           </button> : null}
                         </div>
-                        {threadOpen ? <div className="mi-comment-replies">
-                          {threadLoading === comment.id && replies.length === 0 ? <p className="mi-empty">{copy("正在读取回复…", "Reading replies…")}</p> : null}
-                          {replies.map(reply => {
-                            const replyAuthor = resolveName(reply.authorId, reply.authorType);
-                            return <div key={reply.id} className="mi-comment-reply">
-                              <div className="mi-comment-head">
-                                <span className={`mi-avatar${reply.authorType === "agent" ? " agent" : ""}`}>{initials(replyAuthor || reply.authorId)}</span>
-                                <strong className="mi-comment-author">{replyAuthor || reply.authorId}</strong>
-                                {reply.authorType !== "" ? <span className="mi-comment-role">{reply.authorType}</span> : null}
-                                <span className="mi-comment-time" title={formatDateTime(reply.createdAt)}>{relativeTime(reply.createdAt, zh)}</span>
-                              </div>
-                              <CollapsibleMarkdown text={reply.body} />
-                            </div>;
-                          })}
-                        </div> : null}
+                        {replyTarget?.commentId === comment.id ? <MulticaCommentComposer
+                          key={`reply-${comment.id}`}
+                          zh={zh}
+                          disabled={preview || busy}
+                          placeholder={copy("回复…", "Reply…")}
+                          submitLabel={copy("发送回复", "Send reply")}
+                          cancelLabel={copy("取消", "Cancel")}
+                          mentionHint={copy("提及智能体或小队后，发送回复会启动对应运行", "Mentioning an agent or squad starts a run when the reply is sent")}
+                          mentionListId={`mi-mention-list-${comment.id}`}
+                          agents={agents}
+                          squads={squads}
+                          members={members}
+                          suppressSupported={suppressSupported}
+                          onEnsureMentions={ensureMentionCatalogs}
+                          onSubmit={(body, suppressAgentIds) => submitReply(comment.id, body, suppressAgentIds)}
+                          onCancel={() => setReplyTarget(undefined)} /> : null}
+                        {threadOpen ? <div className="mi-comment-replies">{replyTree}</div> : null}
                       </div>;
                     })}
                     {commentsLoading ? <p className="mi-empty">{copy("正在读取评论…", "Reading comments…")}</p> : null}
                   </div> : null}
                 </div>
 
-                <div className="mi-comment-form">
-                  <div className="mi-comment-input">
-                    <MulticaCommentEditor ref={commentRef} disabled={preview || busy} placeholder={copy("写评论…", "Write a comment…")}
-                      menuOpen={mentionQuery !== undefined}
-                      activeOptionId={mentionQuery !== undefined && mentionOptions.length > 0 ? `mi-mention-list-opt-${mentionIndex}` : undefined}
-                      onChange={onCommentChange} onQuery={onMentionQuery} onKeyDown={onCommentKeyDown}
-                      onBlur={() => onMentionQuery(undefined)} />
-                    {mentionQuery !== undefined ? <MulticaMentionMenu id="mi-mention-list" options={mentionOptions} activeIndex={mentionIndex}
-                      loading={mentionLoading} zh={zh}
-                      emptyText={copy("没有匹配的智能体、小队或成员", "No matching agents, squads, or members")}
-                      hint={copy("提及智能体或小队后，发送评论会启动对应运行", "Mentioning an agent or squad starts a run when the comment is sent")}
-                      onSelect={insertMentionOption} onHover={setMentionIndex} /> : null}
-                  </div>
-                  {draftAgentMentions.length > 0 ? <div className="mi-mention-bar">
-                    <span className="mi-mention-summary"><Icon name="bot" extra="sm" />
-                      {copy(`${draftAgentMentions.length} 个智能体会收到`, `${draftAgentMentions.length} agent${draftAgentMentions.length === 1 ? "" : "s"} will be notified`)}
-                    </span>
-                    <div className="mi-mention-chips">
-                      {draftAgentMentions.map(mention => {
-                        const key = `agent:${mention.id}`;
-                        const name = mention.label || agents.find(agent => agent.id === mention.id)?.name || mention.id;
-                        const start = mentionStart[key] !== false;
-                        const open = startMenuKey === key;
-                        return <div key={key} className="mi-mention-chip-wrap" data-mi-mention-menu>
-                          <button type="button" className="mi-mention-chip" aria-haspopup="menu" aria-expanded={open}
-                            disabled={preview || busy} onClick={() => setStartMenuKey(current => current === key ? undefined : key)}>
-                            <Icon name="bot" extra="sm" />
-                            <span className="mi-mention-chip-name">{name}</span>
-                            <span className="mi-mention-chip-state">{start ? copy("发送后开始工作", "Start on send") : copy("本次不会开始", "No start this time")}</span>
-                            <Icon name="chevron-d" extra="sm" />
-                          </button>
-                          {open ? <div className="mi-mention-menu" role="menu">
-                            <button type="button" role="menuitemradio" aria-checked={start}
-                              className={`mi-mention-menu-item${start ? " is-checked" : ""}`}
-                              onClick={() => { setMentionStart(previous => ({ ...previous, [key]: true })); setStartMenuKey(undefined); }}>
-                              <span className="mi-mention-menu-main">{copy("发送后开始工作", "Start on send")}
-                                <span className="mi-mention-menu-sub">{copy("立即开始。", "Starts immediately.")}</span></span>
-                              {start ? <Icon name="check" extra="sm" /> : null}
-                            </button>
-                            <button type="button" role="menuitemradio" aria-checked={!start} disabled={!suppressSupported}
-                              className={`mi-mention-menu-item${!start ? " is-checked" : ""}`}
-                              onClick={() => { setMentionStart(previous => ({ ...previous, [key]: false })); setStartMenuKey(undefined); }}>
-                              <span className="mi-mention-menu-main">{copy("本次不会开始", "Do not start this time")}
-                                {suppressSupported ? null : <span className="mi-mention-menu-sub">{copy("当前 Multica CLI 不支持，升级后可用", "Requires a newer Multica CLI")}</span>}</span>
-                              {!start ? <Icon name="check" extra="sm" /> : null}
-                            </button>
-                          </div> : null}
-                        </div>;
-                      })}
-                    </div>
-                  </div> : null}
-                  <button type="button" className="btn small primary" disabled={preview || busy || commentDraft.trim() === ""}
-                    onClick={() => {
-                      const suppressAgentIds = suppressSupported
-                        ? draftAgentMentions.filter(mention => mentionStart[`agent:${mention.id}`] === false).map(mention => mention.id)
-                        : [];
-                      void execute({
-                        kind: "issue.comment.add",
-                        issueId: issue.id,
-                        body: commentDraft,
-                        ...(suppressAgentIds.length === 0 ? {} : { suppressAgentIds }),
-                      }).then(result => {
-                        if (result === undefined) return;
-                        commentRef.current?.clear();
-                        setCommentDraft("");
-                        onMentionQuery(undefined);
-                        setMentionStart({});
-                        setStartMenuKey(undefined);
-                      });
-                    }}>
-                    {copy("发送评论", "Send comment")}
-                  </button>
-                </div>
+                <MulticaCommentComposer
+                  zh={zh}
+                  disabled={preview || busy}
+                  placeholder={copy("写评论…", "Write a comment…")}
+                  submitLabel={copy("发送评论", "Send comment")}
+                  mentionListId="mi-mention-list"
+                  agents={agents}
+                  squads={squads}
+                  members={members}
+                  suppressSupported={suppressSupported}
+                  onEnsureMentions={ensureMentionCatalogs}
+                  onSubmit={async (body, suppressAgentIds) => {
+                    const result = await execute({
+                      kind: "issue.comment.add",
+                      issueId: issue.id,
+                      body,
+                      ...(suppressAgentIds.length === 0 ? {} : { suppressAgentIds }),
+                    });
+                    return result !== undefined;
+                  }} />
               </section>
             </div>
 

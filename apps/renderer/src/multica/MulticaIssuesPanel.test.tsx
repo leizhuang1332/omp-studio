@@ -43,6 +43,9 @@ it("preview keeps write surfaces disabled with an honest reason", async () => {
   const deletes = screen.getAllByRole("button", { name: "删除" });
   expect(deletes.length).toBeGreaterThan(0);
   expect(deletes.every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+  const replies = screen.getAllByRole("button", { name: "回复" });
+  expect(replies.length).toBeGreaterThan(0);
+  expect(replies.every(button => (button as HTMLButtonElement).disabled)).toBe(true);
 });
 
 it("renders issue prose as Markdown, folds long comment bodies, and keeps fold state across a language switch", async () => {
@@ -129,6 +132,22 @@ function realClient(options: { commentsGate?: () => Promise<void>; suppressAgent
   let issue = { ...REAL_ISSUE };
   let settings = { workspaceId: "ws", autoClaim: false, claimApprovalMode: "write", claimMaxConcurrent: 1, claimPollSeconds: 15, claimTimeoutMinutes: 120 };
   let sequence = 0;
+  let nextComment = 3;
+  const comments: Array<Record<string, unknown>> = [
+    { id: "c1", parentId: null, authorId: "user-1", authorType: "member", body: "First comment", createdAt: "2026-12-17T00:00:00+08:00", updatedAt: "2026-12-17T00:00:00+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] },
+    { id: "c2", parentId: null, authorId: "user-1", authorType: "member", body: "See [@Agent One](mention://agent/a1)", createdAt: "2026-12-17T00:00:01+08:00", updatedAt: "2026-12-17T00:00:01+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] },
+  ];
+  const threadRoot = (comment: Record<string, unknown>): Record<string, unknown> => {
+    let current = comment;
+    const seen = new Set<string>([String(comment.id)]);
+    while (current.parentId !== null) {
+      const parent = comments.find(entry => entry.id === current.parentId);
+      if (parent === undefined || seen.has(String(parent.id))) break;
+      seen.add(String(parent.id));
+      current = parent;
+    }
+    return current;
+  };
   const query = vi.fn(async (name: string, input: Record<string, unknown> = {}) => {
     counts[name] = (counts[name] ?? 0) + 1;
     inputs.push({ name, input });
@@ -153,12 +172,19 @@ function realClient(options: { commentsGate?: () => Promise<void>; suppressAgent
       }
       case "multica.issues.get":
         return { issue };
-      case "multica.issues.comments.list":
-        if (input.threadId === undefined && options.commentsGate !== undefined) await options.commentsGate();
-        return { items: [
-          { id: "c1", parentId: null, authorId: "user-1", authorType: "member", body: "First comment", createdAt: "2026-12-17T00:00:00+08:00", updatedAt: "2026-12-17T00:00:00+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] },
-          { id: "c2", parentId: null, authorId: "user-1", authorType: "member", body: "See [@Agent One](mention://agent/a1)", createdAt: "2026-12-17T00:00:01+08:00", updatedAt: "2026-12-17T00:00:01+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] },
-        ] };
+      case "multica.issues.comments.list": {
+        if (input.threadId === undefined) {
+          if (options.commentsGate !== undefined) await options.commentsGate();
+          return { items: comments.filter(comment => comment.parentId === null).map(root => {
+            const thread = comments.filter(comment => threadRoot(comment).id === root.id);
+            return { ...root, replyCount: thread.length - 1 };
+          }) };
+        }
+        const target = comments.find(comment => comment.id === input.threadId) ?? comments.find(comment => comment.parentId === null);
+        if (target === undefined) return { items: [], threadId: input.threadId };
+        const root = threadRoot(target);
+        return { items: [root, ...comments.filter(comment => comment.id !== root.id && threadRoot(comment).id === root.id)], threadId: root.id };
+      }
       case "multica.issues.runs":
         return { runs: [{ id: "r1", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:00:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null, output: "Run finished", attempt: 1, maxAttempts: 2, kind: "comment", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: null, triggerSummary: null, runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws" }] };
       case "multica.issues.labels.list": return { labels: [] };
@@ -173,10 +199,11 @@ function realClient(options: { commentsGate?: () => Promise<void>; suppressAgent
       default: throw new Error(`unexpected query ${name}`);
     }
   });
-  const command = vi.fn(async (name: string, input: { kind?: string; workspaceId?: string; assigneeId?: string; priority?: string; noStart?: boolean } = {}) => {
+  const command = vi.fn(async (name: string, input: { kind?: string; workspaceId?: string; assigneeId?: string; priority?: string; noStart?: boolean; parentId?: string; body?: string; suppressAgentIds?: readonly string[] } = {}) => {
     const requestId = `req-${++sequence}`;
     let result: unknown;
     if (name === "multica.execute" && input.kind === "issue.comment.add") {
+      comments.push({ id: `c${nextComment++}`, parentId: input.parentId ?? null, authorId: "user-1", authorType: "member", body: input.body ?? "", createdAt: "2026-12-17T01:00:00+08:00", updatedAt: "2026-12-17T01:00:00+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] });
       issue = { ...issue, updatedAt: "2026-12-17T01:00:00+08:00" };
       result = { operation: "issue.comment.add", message: "Comment sent", issue };
     } else if (name === "multica.execute" && input.kind === "issue.update") {
@@ -414,6 +441,84 @@ it("opens the @ picker mid-line, renders chips in the editor, and renders sent m
     suppressAgentIds: ["a1"],
   })));
   await waitFor(() => expect(editor.textContent).toBe(""));
+});
+
+it("replies to a root comment and to another reply, expanding the thread", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  expect(await screen.findByText("First comment")).toBeTruthy();
+
+  const rootCard = document.getElementById("mi-comment-c1")!;
+  fireEvent.click(within(rootCard).getByRole("button", { name: "回复" }));
+  const replyEditor = await screen.findByRole("textbox", { name: "回复…" });
+  typeComment(replyEditor, "Root reply");
+  fireEvent.click(screen.getByRole("button", { name: "发送回复" }));
+  await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", {
+    kind: "issue.comment.add", issueId: "issue-1", body: "Root reply", parentId: "c1",
+  }));
+  expect(await screen.findByText("Root reply")).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "回复…" })).toBeNull();
+
+  const rootReply = document.getElementById("mi-comment-c3")!;
+  fireEvent.click(within(rootReply).getByRole("button", { name: "回复" }));
+  const nestedEditor = await screen.findByRole("textbox", { name: "回复…" });
+  typeComment(nestedEditor, "Nested reply");
+  fireEvent.click(screen.getByRole("button", { name: "发送回复" }));
+  await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", {
+    kind: "issue.comment.add", issueId: "issue-1", body: "Nested reply", parentId: "c3",
+  }));
+  const nested = await screen.findByText("Nested reply");
+  expect(nested.closest(".mi-comment-reply")?.className).toContain("mi-reply-depth-1");
+  expect(fake.inputs.filter(entry => entry.name === "multica.issues.comments.list" && entry.input.threadId === "c1").length).toBeGreaterThan(0);
+});
+
+it("supports mentions and the no-start choice inside a reply", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  await waitFor(() => expect(fake.counts["multica.agents.list"] ?? 0).toBe(1), { timeout: 2000 });
+
+  fireEvent.click(within(document.getElementById("mi-comment-c1")!).getByRole("button", { name: "回复" }));
+  const editor = await screen.findByRole("textbox", { name: "回复…" });
+  typeComment(editor, "@");
+  expect(within(await screen.findByRole("listbox")).getByText("Agent One")).toBeTruthy();
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(editor.querySelector('[data-mention-chip="agent:a1"]')).toBeTruthy());
+
+  fireEvent.click(screen.getByRole("button", { name: /Agent One.*发送后开始工作/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /本次不会开始/ }));
+  fireEvent.click(screen.getByRole("button", { name: "发送回复" }));
+  await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", {
+    kind: "issue.comment.add",
+    issueId: "issue-1",
+    body: "[@Agent One](mention://agent/a1) ",
+    parentId: "c1",
+    suppressAgentIds: ["a1"],
+  }));
+});
+
+it("keeps an open reply draft across a language switch", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  const view = renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  expect(await screen.findByText("First comment")).toBeTruthy();
+  fireEvent.click(within(document.getElementById("mi-comment-c1")!).getByRole("button", { name: "回复" }));
+  const editor = await screen.findByRole("textbox", { name: "回复…" });
+  typeComment(editor, "Draft reply");
+
+  view.rerender(<I18nProvider forcedLanguage="en"><PreviewModeProvider switchEnabled>
+    <MulticaIssuesPanel client={fake.client} visible />
+  </PreviewModeProvider></I18nProvider>);
+  const english = await screen.findByRole("textbox", { name: "Reply…" });
+  expect(english.textContent).toBe("Draft reply");
+  expect(screen.getByRole("button", { name: "Send reply" })).toBeTruthy();
 });
 
 it("closes the picker on Escape and disables the no-start option when the CLI cannot suppress runs", async () => {
