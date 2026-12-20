@@ -856,6 +856,10 @@ const zhRaw = {
   },
   // [fork-seam] fork 自有文案统一放在这一段；上游同步时只需核对这一块，见 doc/fork-seams.md
   forkExt: {
+    // [fork-seam] 对话小地图换皮的文案，见 doc/fork-seams.md
+    minimapSkin: {
+      sendFailed: "发送失败：{error}",
+    },
     // [fork-seam] IdeaGit 面板文案，见 doc/fork-seams.md
     ideaGit: {
       title: "IdeaGit",

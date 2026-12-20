@@ -1,0 +1,129 @@
+/* ============================================================
+   [fork] 对话小地图换皮
+   ------------------------------------------------------------
+   上游的 ConversationMinimap 原样渲染，这里只覆盖它的外观，不改 styles/workbench.css：
+   - 轨道透明，圆点改成左对齐的灰色短横线，只有错误保留颜色，不画参考线。
+   - 视口指示从覆盖整个轨道的灰块改成贴右缘的细线，仍然可拖。
+   - 底部工具保留，改成不显眼的样式。上游的悬停卡不画，另有一张「标题 + 摘要」的卡片。
+   覆盖规则都用 `:root .convo-wrap:has(> .ms-scope)` 限定：标记节点不在（回退开关关闭）时
+   整层皮不生效，回到上游原样。它们的选择器比上游和 background.css 的玻璃规则都高，
+   不依赖样式表的加载顺序。
+   ============================================================ */
+.ms-scope { display: none; }
+
+:root .convo-wrap:has(> .ms-scope) > .minimap {
+  background: transparent;
+  border-right-color: transparent;
+}
+/* 参考线在轨道里，上游的悬停卡由上游按需挂出。 */
+:root .convo-wrap:has(> .ms-scope) > .minimap :is(.mm-rail, .mm-preview) { display: none; }
+
+/* 圆点 → 短横线。上游用 translate(-50%, -50%) 把圆点对到位置上；这里只在纵向对中。 */
+:root .convo-wrap:has(> .ms-scope) > .minimap .mm-mark {
+  left: 6px;
+  width: 12px;
+  height: 2px;
+  border: 0;
+  border-radius: 1px;
+  transform: translateY(-50%);
+  background: color-mix(in srgb, var(--text-3) 55%, transparent);
+  transition: width var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+/* 用户消息与压缩分隔是回合边界，画长一档；其余类型不再着色，只有错误保留红色。
+   最宽 24px，右缘停在 30px，不碰贴右缘的视口细线。 */
+:root .convo-wrap:has(> .ms-scope) > .minimap .mm-mark:is(.user, .compact) { width: 20px; background: var(--text-3); }
+:root .convo-wrap:has(> .ms-scope) > .minimap .mm-mark.compact { width: 16px; }
+:root .convo-wrap:has(> .ms-scope) > .minimap .mm-mark:is(.assistant, .advisor, .checkpoint, .file, .bash, .thinking) { background: color-mix(in srgb, var(--text-3) 55%, transparent); }
+:root .convo-wrap:has(> .ms-scope) > .minimap .mm-mark.error { width: 20px; background: var(--red); }
+:root .convo-wrap:has(> .ms-scope) > .minimap .mm-mark:is(:hover, .active) { width: 24px; transform: translateY(-50%); background: var(--text); box-shadow: none; }
+:root .convo-wrap:has(> .ms-scope) > .minimap .mm-mark.error:is(:hover, .active) { background: var(--red); }
+
+/* 视口指示：位置和高度仍由上游写，这里只换画法。轨道里先铺一条淡淡的全程线（上端到
+   轨道顶，下端到上游给底部工具预留的 52px），指示条是贴右缘的 3px 细线。 */
+:root .convo-wrap:has(> .ms-scope) > .minimap .minimap-track::before {
+  content: "";
+  position: absolute;
+  right: 2px;
+  top: 0;
+  bottom: 52px;
+  width: 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-3) 14%, transparent);
+}
+:root .convo-wrap:has(> .ms-scope) > .minimap .mm-viewport {
+  left: auto;
+  right: 2px;
+  width: 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-3) 70%, transparent);
+}
+/* 细线本身太窄，命中区向两侧撑开；右缘多出的部分落在正文让出的 8px 空隙里。 */
+:root .convo-wrap:has(> .ms-scope) > .minimap .mm-viewport::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -6px;
+  width: 15px;
+}
+
+/* 底部工具保留，改成不显眼的样式：平时无边框无底色，悬停才浮出来。 */
+:root .convo-wrap:has(> .ms-scope) > .minimap .minimap-tools .icon-btn {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-3);
+}
+:root .convo-wrap:has(> .ms-scope) > .minimap .minimap-tools .icon-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+/* 悬停卡：向右侧弹出，标题加摘要，取代上游的 .mm-preview。必须可进入：指针从圆点移进
+   卡片时由 mouseenter 取消隐藏定时器。 */
+.ms-card {
+  position: absolute;
+  left: calc(var(--minimap-w) + var(--sp-8));
+  transform: translateY(-14px);
+  width: min(290px, calc(100% - var(--minimap-w) - var(--sp-24)));
+  box-sizing: border-box;
+  padding: var(--sp-14) var(--sp-16);
+  background: var(--surface);
+  border: 1px solid var(--border-float);
+  border-radius: var(--r-8);
+  box-shadow: var(--shadow-menu);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  pointer-events: auto;
+  z-index: var(--z-menu);
+}
+.ms-card-title {
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  margin-bottom: var(--sp-6);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ms-card-excerpt {
+  line-height: 1.65;
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* 预览模式的悬停卡「演示」chip。 */
+.ms-card-demo {
+  margin-left: var(--sp-6);
+  padding: 0 5px;
+  border-radius: var(--r-4);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-10);
+  font-weight: var(--fw-regular);
+  vertical-align: middle;
+}

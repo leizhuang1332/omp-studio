@@ -6,7 +6,7 @@ import { ActivityLine } from "./ActivityLine";
 import { LeavingSlot } from "./messageMotion";
 import { ConvoTranscript } from "./ConvoTranscript";
 import { ConversationSkeleton } from "./ConversationSkeleton";
-import { ConversationMinimap } from "./ConversationMinimap";
+import { ConversationMinimap } from "./minimapSkin/ConversationMinimapSkin"; // [fork-seam] 小地图换皮：同名包一层上游小地图，见 doc/fork-seams.md
 import {
   IDLE_CONVERSATION_SWITCH,
   nextConversationSwitch,

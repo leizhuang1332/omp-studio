@@ -17,6 +17,7 @@
    - desktop 构建完成后：`node --test apps/desktop/dist/test/git-clone-into.test.js apps/desktop/dist/test/repo-pool-store.test.js apps/desktop/dist/test/repo-pool-ipc.test.js`
    - 在 `apps/renderer` 下：`npx vitest run src/sidebar/cloneIntoProject.test.ts src/sidebar/CloneIntoDialog.test.tsx src/sidebar/ExplorerCloneInto.test.tsx src/sidebar/RepoPicker.test.tsx src/settings/RepoPoolSettingsPane.test.tsx`
    - IdeaGit：desktop 构建完成后 `node --test apps/desktop/dist/test/idea-git-*.test.js`；在 `apps/renderer` 下 `npx vitest run src/ideaGit`
+   - 对话小地图换皮：在 `apps/renderer` 下 `npx vitest run src/conversation/minimapSkin`。它只守挂载点和回退开关；上游改了小地图的类名时测试不会红，要在真实页面看一眼外观
 4. 上游实现了同类能力时，删除对应的 fork 文件和接缝，改用上游实现。
 
 ### 演练记录（2026-12-11）
@@ -285,3 +286,49 @@ IdeaGit 给每个用过的仓库建一份索引（`apps/desktop/src/idea-git-ind
 - 失效：HEAD 或引用变了，就删掉已经不在历史里的提交。文件读不出来或写坏了当空的，下一次写入覆盖它。删掉仓库不会自动删它的索引。
 - 清理：关掉 OMP Studio，删掉整个 `idea-git` 目录。下次打开面板自动重建，提交多的仓库第一次会慢一些。
 - 位置来自 `platform/desktop-paths.ts` 的 `desktopPaths().stateRoot`，由 `main.ts` 的接缝交给 `idea-git-ipc.ts`。
+
+## 对话小地图换皮
+
+把对话左侧小地图的外观换成图2 的样子（原型 A 档，只换皮）：轨道透明，圆点改成左对齐的灰色短横线，只有错误保留红色；不画参考线；视口指示从灰块改成贴轨道右缘的细线，仍然可拖；底部工具保留，改成不显眼的样式；悬停卡改成「标题 + 摘要」。设计与验证记录见 `dev-docs/conversation-minimap-skin-plan.md`，决策见 `adrs/009`。
+
+上游的 `conversation/ConversationMinimap.tsx` 和它的小地图样式都不改。fork 模块导出同名的 `ConversationMinimap`：原样渲染上游组件，再并排放一个不显示的标记节点 `.ms-scope` 和一张悬停卡；外观靠 fork 样式表里用 `.convo-wrap:has(> .ms-scope)` 限定的规则覆盖。圆点的派生、测量、折叠、跳转、视口拖动与键盘滚动、筛选菜单和性能规矩都是上游的，上游以后的修复自动继承。
+
+### 接缝
+
+| 文件 | 锚点 | 内容 |
+|---|---|---|
+| `apps/renderer/src/conversation/ConversationPane.tsx` | `./ConversationSkeleton` 的 import 之后（改已有行） | `ConversationMinimap` 改从 `./minimapSkin/ConversationMinimapSkin` 导入 |
+| `apps/renderer/src/i18n/locales/zh.ts`、`en.ts` | `forkExt` 开头 | `forkExt.minimapSkin` 段 |
+
+改已有行的只有 `ConversationPane.tsx` 的 import：要让 `ConversationPane` 渲染 fork 模块，没有只插入的办法。代码里的接缝标记是 3 处。做这个功能之前 `git grep -c "fork-seam"` 合计 95（代码与文档里的提及都算）。
+
+### 回退
+
+本机 `localStorage` 的 `omp.fork.minimapSkin` 设为 `off`：不换皮，没有新悬停卡，与上游原样相同。删掉这个键或改成别的值即恢复。
+
+### fork 自有文件
+
+| 文件 | 职责 |
+|---|---|
+| `apps/renderer/src/conversation/minimapSkin/ConversationMinimapSkin.tsx` | 入口：读回退开关，渲染上游小地图并挂上标记节点和悬停卡；悬停监听 |
+| `apps/renderer/src/conversation/minimapSkin/minimapSkin.css` | 覆盖上游小地图外观的规则，以及悬停卡的样式 |
+| `apps/renderer/src/conversation/minimapSkin/minimapSkinPreference.ts` | 回退开关，只读 |
+| `apps/renderer/src/conversation/minimapSkin/{ConversationMinimapSkin,minimapSkinSeam}.test.tsx` | 行为与接缝守护 |
+
+### 依赖的上游符号
+
+- **挂载点**：`ConversationPane.tsx` 里 import `ConversationMinimap` 的那一行；`ConversationMinimap` 的 props，fork 入口的 props 类型取自它。
+- **类型与纯函数**：`ConversationMinimap.tsx` 的 `deriveMinimapMarks`、`MinimapMark`；`conversationViewModel.ts` 的 `timelineStructureToken`；`i18n` 的 `useI18n`；`preview/PreviewContext.tsx` 的 `usePreviewMode`。
+- **DOM 与类名（改名不报错，只会失效）**：`.convo-wrap` 和「小地图是它的直接子节点」这个位置关系；皮肤覆盖的 `.mm-mark` 及其类型类名、`.mm-rail`、`.minimap-track`、`.mm-viewport`、`.minimap-tools .icon-btn`、`.mm-preview`；圆点上的 `data-mark-id`。
+- **上游的行为约定**：`.mm-viewport` 的位置和高度由上游内联写入，fork 只换画法；`.minimap-track` 是 `position: relative`，淡色的全程线画在它的 `::before` 上。
+- **样式**：`background.css` 的玻璃规则 `:root[data-backdrop="on"] .minimap`（fork 的规则比它高一级，轨道在玻璃背景下也是透明的）；token `--minimap-w`、`--tap-min`、`--z-menu`。
+- **词典**：`forkExt.minimapSkin.*`、fork 已在用的 `common.demo`，以及上游圆点的 `previewKey` 指向的 `conversation.minimap*` 键（压缩中、检查点那两句）。
+
+### 约定
+
+- 上游的 `ConversationMinimap.tsx`、`styles/workbench.css`、`layout/useReadingColumn.ts` 都不改。轨道宽度沿用 `--minimap-w`，所有让位公式不动。
+- 换皮只做两件事：「不画」和「换个画法」，不删任何上游元素和行为。参考线和上游的悬停卡仍在 DOM 里，由样式表 `display: none`。
+- 圆点最宽 24px、视口细线贴右缘，两者在轨道里不重叠；改宽度时保持这条。
+- 上游改了小地图的类名或结构时，皮肤会退回上游外观。接缝守护测试发现不了这种失效，同步上游后要在真实页面看一眼对话左侧。
+- 同步上游后先看 `ConversationPane.tsx` 那一行 import。冲突时保留 fork 的 import；上游在同一行又从 `./ConversationMinimap` 引入了别的名字的话，那些名字单独留一行从上游模块导入。
+- 上游做出同款外观时，删掉 `conversation/minimapSkin/`、`forkExt.minimapSkin` 段和这一行 import 的改动。
