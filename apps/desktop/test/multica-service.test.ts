@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { StudioHostError } from "@omp-studio/studio-host";
 
-import { HostProcessRunner, type ProcessRunOptions, type ProcessRunResult } from "../src/git-process.js";
+import { HostProcessError, HostProcessRunner, type ProcessRunOptions, type ProcessRunResult } from "../src/git-process.js";
 import { createDesktopMulticaService } from "../src/multica-service.js";
 
 const ISSUE = {
@@ -99,6 +99,96 @@ test("assigning without an assignee is rejected before any process runs", async 
   }
 });
 
+test("creating a project sends the trimmed title and nothing else, and returns the created project", async () => {
+  const { root, runner, service } = await setup();
+  try {
+    const result = await service.execute({ kind: "project.create", title: " ops-bill-api " }, "req-5" as never);
+    // No remote and no description here: the remote is a separate call that carries the branch hint.
+    assert.deepEqual(runner.calls[0]!.args, ["project", "create", "--title", "ops-bill-api", "--output", "json"]);
+    assert.equal(result.project?.id, "issue-1");
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a project without a title is rejected before any process runs", async () => {
+  const { root, runner, service } = await setup();
+  try {
+    await assert.rejects(async () => { await service.execute({ kind: "project.create", title: "  " }, "req-6" as never); }, (error: unknown) => {
+      assert.ok(error instanceof StudioHostError);
+      assert.equal(error.code, "INVALID_ARGUMENT");
+      return true;
+    });
+    assert.equal(runner.calls.length, 0);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("attaching a remote sends the branch hint and the label", async () => {
+  const { root, runner, service } = await setup();
+  try {
+    await service.execute(
+      { kind: "project.resource.add", projectId: "mp-1", url: "http://code.example.invalid/a/b.git", defaultBranchHint: "master", label: "主仓" },
+      "req-7" as never,
+    );
+    assert.deepEqual(runner.calls[0]!.args, [
+      "project", "resource", "add", "mp-1", "--type", "github_repo", "--url", "http://code.example.invalid/a/b.git",
+      "--default-branch-hint", "master", "--label", "主仓",
+      "--output", "json",
+    ]);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a remote that is already attached counts as success; other conflicts still fail", async () => {
+  const { root, runner, service } = await setup();
+  try {
+    const original = runner.run.bind(runner);
+    let stderr = "Request conflict: this resource is already attached to the project";
+    runner.run = async options => {
+      if (options.args.includes("add")) throw new HostProcessError("exit 1", 1, "", stderr);
+      return original(options);
+    };
+    const operation = { kind: "project.resource.add" as const, projectId: "mp-1", url: "http://code.example.invalid/a/b.git" };
+    const result = await service.execute(operation, "req-8" as never);
+    assert.equal(result.operation, "project.resource.add");
+
+    stderr = "Request conflict: another refusal";
+    await assert.rejects(async () => { await service.execute(operation, "req-9" as never); }, /another refusal/u);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("links are saved and read back without a CLI call, then removed", async () => {
+  const { root, runner, service } = await setup();
+  try {
+    assert.deepEqual(await service.links(), { links: [], bindings: [] });
+
+    const saved = await service.setLink({
+      kind: "project", workspaceId: "ws-1" as never, multicaWorkspaceId: "mw", projectId: "mp-1", via: "created",
+      resources: [{ type: "github_repo", url: "http://code.example.invalid/a/b.git", branchHint: "master" }],
+      createdAt: "2026-12-20T00:00:00.000Z", updatedAt: "2026-12-20T00:00:00.000Z",
+    });
+    assert.equal(saved.links.length, 1);
+    // The read after a write is not the cached empty list.
+    assert.deepEqual(await service.links(), saved);
+
+    await service.removeLink({ kind: "project", workspaceId: "ws-1" as never });
+    assert.deepEqual(await service.links(), { links: [], bindings: [] });
+    assert.equal(runner.calls.length, 0);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("subscriber writes pass --user-id and reject an empty target before spawning", async () => {
   const { root, runner, service } = await setup();
   try {
@@ -162,7 +252,8 @@ test("comment add forwards --suppress-agent per suppressed agent and status repo
     const status = await service.status({});
     assert.equal(status.capabilities?.suppressAgentRun, true);
     await service.execute({ kind: "issue.comment.add", issueId: "issue-1", body: "hi", suppressAgentIds: ["a1", "a2"] }, "req-10" as never);
-    const write = runner.calls.find(call => call.args.includes("comment") && call.args.includes("add"))!;
+    // The status probe runs `issue comment add --help` first; that call is not the write.
+    const write = runner.calls.find(call => call.args.includes("comment") && call.args.includes("add") && !call.args.includes("--help"))!;
     assert.deepEqual(write.args, [
       "issue", "comment", "add", "issue-1", "--content-file", write.args[write.args.indexOf("--content-file") + 1],
       "--suppress-agent", "a1", "--suppress-agent", "a2", "--output", "json",

@@ -1,0 +1,330 @@
+/* Multica 项目关联：对话框、项目行徽标、关联操作浮层。
+   不在这里写时长和曲线：动效只用 styles/motion.css 的模式。 */
+
+/* ---------- 项目行徽标 ---------- */
+.multica-link-badge {
+  flex: none;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--r-4);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: var(--fw-bold) 10px / 16px var(--font-ui);
+  text-align: center;
+}
+.multica-link-badge[data-tone="warn"] {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+/* ---------- 关联对话框 ---------- */
+.multica-link-dialog {
+  width: min(540px, 100%);
+}
+.ml-project {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-bottom: var(--sp-14);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+.ml-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-top: var(--sp-14);
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+.ml-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin-top: var(--sp-14);
+}
+.ml-field > span {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.ml-field input[type="text"] {
+  width: 100%;
+  padding: var(--sp-6) var(--sp-10);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-6);
+  background: var(--bg-inset);
+  color: var(--text);
+  font: inherit;
+}
+.ml-field input[type="text"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.ml-value,
+.ml-resource {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-6) var(--sp-10);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--bg-inset);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+.ml-resource code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+.ml-resource small {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.ml-duplicate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-6) var(--sp-12);
+  align-items: center;
+  margin-top: var(--sp-14);
+  padding: var(--sp-8) var(--sp-10);
+  border-radius: var(--r-6);
+  background: var(--amber-soft);
+  color: var(--text);
+  font-size: var(--fs-12);
+}
+.ml-duplicate > span {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-6);
+}
+.ml-duplicate > span .icon {
+  margin-top: 2px;
+  color: var(--amber);
+}
+.ml-list {
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
+.ml-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-10);
+  width: 100%;
+  padding: var(--sp-6) var(--sp-10);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+}
+.ml-row:last-child {
+  border-bottom: 0;
+}
+.ml-row:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.ml-row[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.ml-row small {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.ml-empty {
+  padding: var(--sp-12) var(--sp-10);
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+.ml-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-top: var(--sp-14);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+.ml-check input {
+  accent-color: var(--accent);
+}
+.ml-preview-reason {
+  margin-right: auto;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+/* ---------- 关联操作浮层 ---------- */
+.multica-link-pop {
+  min-width: 260px;
+  max-width: 360px;
+}
+.ml-pop-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-4) var(--sp-2) var(--sp-8);
+}
+.ml-pop-head strong {
+  color: var(--text);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+}
+.ml-pop-meta {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.ml-pop-remote {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+.ml-pop-warn {
+  margin-top: var(--sp-4);
+  color: var(--amber);
+  font-size: var(--fs-11);
+}
+.ml-pop-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-6);
+  padding: var(--sp-6) var(--sp-10);
+  color: var(--red);
+  font-size: var(--fs-11);
+}
+
+/* ---------- 认领与派发（工单详情内） ---------- */
+.mi-claim {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  margin: var(--sp-10) 0;
+}
+.mi-claim-binding {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex-wrap: wrap;
+  padding: var(--sp-6) var(--sp-10);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--r-6);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: var(--fs-12);
+}
+.mi-claim-binding-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  margin-left: auto;
+}
+.mi-claim-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex-wrap: wrap;
+}
+.mi-claim-agent {
+  min-width: 140px;
+}
+.mi-claim-reason,
+.mi-claim-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex-wrap: wrap;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.mi-claim-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-12);
+}
+.mi-claim-progress li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  color: var(--text-3);
+}
+.mi-claim-progress li[data-state="done"] {
+  color: var(--green);
+}
+.mi-claim-progress li[data-state="running"] {
+  color: var(--text);
+}
+
+/* ---------- 交付对话框 ---------- */
+.mi-deliver-button:disabled {
+  opacity: 0.5;
+}
+.ml-checklist {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ml-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-6) 0;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-12);
+}
+.ml-check:last-child {
+  border-bottom: 0;
+}
+.ml-check-box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-4);
+  color: var(--green);
+}
+.ml-check[data-state="ok"] .ml-check-box {
+  background: var(--green-soft);
+  border-color: var(--green);
+}
+.ml-check-label {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-2);
+}
+.ml-check[data-state="ok"] .ml-check-label {
+  color: var(--text);
+}
+.ml-check-label small {
+  display: block;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.ml-field textarea {
+  width: 100%;
+  resize: vertical;
+  padding: var(--sp-6) var(--sp-10);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-6);
+  background: var(--bg-inset);
+  color: var(--text);
+  font: inherit;
+}

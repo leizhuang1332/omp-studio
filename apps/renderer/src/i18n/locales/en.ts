@@ -856,6 +856,11 @@ export const en: LocaleDictionary = {
   },
   // [fork-seam] fork 自有文案统一放在这一段；上游同步时只需核对这一块，见 doc/fork-seams.md
   forkExt: {
+    // [fork-seam] Multica project links and issue claiming: copy that lives in upstream files, see doc/fork-seams.md
+    multica: {
+      linkProject: "Multica project…",
+      remoteUnsupported: "Multica links are not available for remote projects yet",
+    },
     // [fork-seam] Conversation minimap skin strings, see doc/fork-seams.md
     minimapSkin: {
       sendFailed: "Send failed: {error}",

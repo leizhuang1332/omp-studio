@@ -4,6 +4,7 @@ import type {
   MulticaIssuePage,
   MulticaIssueSummary,
   MulticaLabel,
+  MulticaLinksReadModel,
   MulticaMember,
   MulticaProject,
   MulticaPullRequest,
@@ -14,9 +15,27 @@ import type {
   MulticaStatusReadModel,
   MulticaSubscriber,
   MulticaWorkspace,
+  WorkspaceId,
 } from "@omp-studio/client-contract";
 
 const WORKSPACE_ID = "preview-multica-workspace";
+
+/**
+ * The demo project `p1` (the first one in `fixtures.ts`) stands for the Multica
+ * project "Internal tools", so the sidebar shows its link badge.
+ */
+export const previewMulticaLinks: MulticaLinksReadModel = {
+  links: [{
+    workspaceId: "p1" as WorkspaceId,
+    multicaWorkspaceId: WORKSPACE_ID,
+    projectId: "preview-project-tools",
+    via: "existing",
+    resources: [{ type: "github_repo", url: "https://git.example/preview/omp-web.git", branchHint: "main" }],
+    createdAt: "2026-12-17T09:00:00+08:00",
+    updatedAt: "2026-12-17T09:00:00+08:00",
+  }],
+  bindings: [],
+};
 
 export const previewMulticaStatus: MulticaStatusReadModel = {
   installed: true,

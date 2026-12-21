@@ -32,6 +32,7 @@ import { StudioHostError } from "@omp-studio/studio-host";
 import { desktopText } from "./desktop-language-shared.js";
 import { readMulticaLocalConfig, type MulticaLocalConfig } from "./multica-app-url.js";
 import { MulticaCli } from "./multica-cli.js";
+import { MulticaLinksStore } from "./multica-links-store.js";
 import { HostProcessRunner } from "./git-process.js";
 
 const SETTINGS_VERSION = 1;
@@ -157,6 +158,32 @@ function requiredString(value: unknown, field: string): string {
 
 function nullableString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** One project from the CLI, or undefined when it carries no id. */
+function mapProject(raw: Record<string, unknown>, fallbackWorkspaceId: string | undefined): MulticaProject | undefined {
+  const id = optionalString(raw.id);
+  if (id === undefined) return undefined;
+  return {
+    id,
+    name: optionalString(raw.title) ?? id,
+    status: optionalString(raw.status) ?? "",
+    priority: optionalString(raw.priority) ?? "none",
+    issueCount: typeof raw.issue_count === "number" ? raw.issue_count : 0,
+    doneCount: typeof raw.done_count === "number" ? raw.done_count : 0,
+    updatedAt: optionalString(raw.updated_at) ?? "",
+    workspaceId: optionalString(raw.workspace_id) ?? fallbackWorkspaceId ?? "",
+  };
+}
+
+/**
+ * Multica answers 409 when the resource is already on the project. The CLI
+ * renders it as "Request conflict: this resource is already attached to the
+ * project" (the lead-in is localized, the server message is not), so the
+ * server's words are what can be recognized.
+ */
+function isAlreadyAttached(error: unknown): boolean {
+  return error instanceof StudioHostError && /already\s+attached/iu.test(error.message);
 }
 
 function mapLabel(value: unknown): MulticaLabel | undefined {
@@ -399,6 +426,7 @@ function issueListKey(workspaceId: string | undefined, input: MulticaIssueListIn
 export function createDesktopMulticaService(options: DesktopMulticaServiceOptions): DesktopMulticaService {
   const dir = join(options.stateRoot, "multica");
   const store = new MulticaSettingsStore(join(dir, "settings.json"));
+  const links = new MulticaLinksStore(join(dir, "links.json"));
   const runner = options.runner ?? new HostProcessRunner();
   const env = options.env ?? process.env;
   const home = options.home;
@@ -548,22 +576,11 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
       return cache.read(`projects:${ctx.workspaceId ?? ""}`, CACHE_TTL.config, input.refresh === true, async () => {
         const raw = await read<ReadonlyArray<Record<string, unknown>> | null>(["project", "list"], ctx.workspaceId);
         const projects: MulticaProject[] = (raw ?? []).flatMap(entry => {
-          const id = optionalString(entry.id);
-          if (id === undefined) return [];
-          const entryWorkspaceId = optionalString(entry.workspace_id) ?? ctx.workspaceId ?? "";
+          const project = mapProject(entry, ctx.workspaceId);
           // Never let an unrelated workspace leak into the project picker even
           // if the CLI stops filtering by the global workspace flag.
-          if (ctx.workspaceId !== undefined && entryWorkspaceId !== ctx.workspaceId) return [];
-          return [{
-            id,
-            name: optionalString(entry.title) ?? id,
-            status: optionalString(entry.status) ?? "",
-            priority: optionalString(entry.priority) ?? "none",
-            issueCount: typeof entry.issue_count === "number" ? entry.issue_count : 0,
-            doneCount: typeof entry.done_count === "number" ? entry.done_count : 0,
-            updatedAt: optionalString(entry.updated_at) ?? "",
-            workspaceId: entryWorkspaceId,
-          }];
+          if (project === undefined || (ctx.workspaceId !== undefined && project.workspaceId !== ctx.workspaceId)) return [];
+          return [project];
         });
         return { projects };
       });
@@ -817,6 +834,31 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
       return saved;
     },
 
+    // Project links and issue bindings are this Host's own records: no CLI, no token.
+    links: () => cache.read("links", CACHE_TTL.config, false, () => links.list()),
+
+    setLink: async input => {
+      const next = input.kind === "project"
+        ? await links.putProject(input)
+        : await links.putIssue(input);
+      cache.invalidate("links");
+      return next;
+    },
+
+    removeLink: async input => {
+      if (input.kind === "project" && input.workspaceId === undefined) {
+        throw new StudioHostError("INVALID_ARGUMENT", desktopText("解除关联需要指定项目", "Choose the project to unlink"));
+      }
+      if (input.kind === "issue" && (input.issueId ?? "").trim() === "") {
+        throw new StudioHostError("INVALID_ARGUMENT", desktopText("解除绑定需要指定任务", "Choose the issue to unbind"));
+      }
+      const next = input.kind === "project"
+        ? await links.removeProject(input.workspaceId!)
+        : await links.removeIssue(input.issueId!.trim());
+      cache.invalidate("links");
+      return next;
+    },
+
     execute: async (operation: MulticaOperation, requestId: CommandRequestId): Promise<MulticaOperationResult> => {
       const ctx = await context();
       const workspaceId = ctx.workspaceId;
@@ -949,6 +991,46 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
           invalidateIssue(operation.issueId);
           const issue = await refreshIssue(operation.issueId, workspaceId);
           return { operation: operation.kind, message: desktopText("已取消订阅", "Subscriber removed"), issue };
+        }
+        case "project.create": {
+          // The one place a project write is checked, where the argv is assembled.
+          // No description: the CLI takes it only inline, and bodies never travel in argv.
+          const title = operation.title.trim();
+          if (title === "") {
+            throw new StudioHostError("INVALID_ARGUMENT", desktopText("请填写项目标题", "Enter a project title"));
+          }
+          const args = ["project", "create", "--title", title];
+          const raw = await cli.json<Record<string, unknown>>(args, {
+            ...(workspaceId === undefined ? {} : { workspaceId }),
+            write: true,
+            requestId,
+            phase: "creating-project",
+          });
+          const project = mapProject(raw, workspaceId);
+          cache.invalidate("projects:");
+          const name = project?.name ?? title;
+          return {
+            operation: operation.kind,
+            message: desktopText(`已创建项目「${name}」`, `Created project “${name}”`),
+            ...(project === undefined ? {} : { project }),
+          };
+        }
+        case "project.resource.add": {
+          const projectId = operation.projectId.trim();
+          const url = operation.url.trim();
+          if (projectId === "" || url === "") {
+            throw new StudioHostError("INVALID_ARGUMENT", desktopText("请选择项目并填写远端地址", "Choose a project and enter the remote URL"));
+          }
+          const args = ["project", "resource", "add", projectId, "--type", "github_repo", "--url", url];
+          if (operation.defaultBranchHint !== undefined) args.push("--default-branch-hint", operation.defaultBranchHint);
+          if (operation.label !== undefined) args.push("--label", operation.label);
+          try {
+            await writable(args, "attaching-remote");
+          } catch (error) {
+            if (!isAlreadyAttached(error)) throw error;
+            return { operation: operation.kind, message: desktopText("远端之前已经挂在这个项目上", "The remote was already attached to this project") };
+          }
+          return { operation: operation.kind, message: desktopText("远端已挂到项目", "Attached the remote to the project") };
         }
       }
     },

@@ -5,6 +5,8 @@ import { CopySessionMenuItem } from "../../composer/SessionReferences";
 import { useI18n } from "../../i18n";
 import type { IconName } from "../../icons";
 import { MenuItem } from "../../menus";
+// [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+import { MulticaLinkMenuItem } from "../../multica/MulticaLinkMenuItem";
 import { fileManagerName } from "../../platformCopy";
 import type { ForkTreeMemory } from "../forkTree";
 import type { ActionRow, DirectoryActions, DirectoryEvents, MenuAnchor, RowAction } from "./view";
@@ -106,6 +108,8 @@ export function DirectoryRowMenu({ anchor, anchorStart, row, memory, events, act
         <MenuItem icon={row.expanded ? "chevron-u" : "chevron-d"} onClick={() => { close(); events.toggle(row); }}>
           {t(row.expanded ? "common.collapse" : "common.expand")}
         </MenuItem>
+        {/* [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md */}
+        <MulticaLinkMenuItem row={row} anchor={trigger} />
         {!remote && item("move", "folder", t("sidebar.moveProject"), blocked)}
         {remote ? item("forget", "trash", t("shell.removeRemoteBookmark"), previewReason, true)
           : item("remove", "trash", t("shell.removeProject"), previewReason ?? offlineReason, true)}

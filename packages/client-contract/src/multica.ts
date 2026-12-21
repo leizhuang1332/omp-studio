@@ -1,4 +1,5 @@
 import type { ApprovalMode } from "@omp-studio/studio-protocol";
+import type { WorkspaceId } from "./ids.js";
 
 /**
  * Multica app URL facts. The Host never returns credentials: `url` is the
@@ -282,12 +283,31 @@ export type MulticaOperation =
   | { readonly kind: "issue.label.add"; readonly issueId: string; readonly labelId: string }
   | { readonly kind: "issue.label.remove"; readonly issueId: string; readonly labelId: string }
   | { readonly kind: "issue.subscriber.add"; readonly issueId: string; readonly userId: string }
-  | { readonly kind: "issue.subscriber.remove"; readonly issueId: string; readonly userId: string };
+  | { readonly kind: "issue.subscriber.remove"; readonly issueId: string; readonly userId: string }
+  | {
+      /**
+       * One `multica project create`, title only. The remote is attached by a
+       * separate `project.resource.add`, which is also the call that carries the
+       * branch hint; `--repo` here would make that second call a conflict.
+       */
+      readonly kind: "project.create";
+      readonly title: string;
+    }
+  | {
+      /** One `multica project resource add`. */
+      readonly kind: "project.resource.add";
+      readonly projectId: string;
+      readonly url: string;
+      readonly defaultBranchHint?: string;
+      readonly label?: string;
+    };
 
 export interface MulticaOperationResult {
   readonly operation: MulticaOperation["kind"];
   readonly message: string;
   readonly issue?: MulticaIssueSummary;
+  /** The created project, for `project.create`. */
+  readonly project?: MulticaProject;
   readonly url?: string;
 }
 
@@ -305,3 +325,62 @@ export interface MulticaSettings {
 }
 
 export type MulticaSettingsPatch = Partial<MulticaSettings>;
+
+/** A Multica project resource this fork attaches. `github_repo` is Multica's name for any git URL. */
+export interface MulticaLinkResource {
+  readonly type: "github_repo";
+  readonly url: string;
+  readonly branchHint?: string;
+}
+
+/**
+ * Which Multica project a local workspace stands for. Host-owned, kept in
+ * `<stateRoot>/multica/links.json`, keyed by `workspaceId`: one local project
+ * maps to one Multica project, while one Multica project may serve several.
+ */
+export interface MulticaProjectLink {
+  readonly workspaceId: WorkspaceId;
+  readonly multicaWorkspaceId: string;
+  /** Multica project id as the CLI returns it. */
+  readonly projectId: string;
+  readonly via: "created" | "existing";
+  readonly resources: readonly MulticaLinkResource[];
+  /** `remote`: the project exists and is linked, but its remote did not attach. A code, never copy. */
+  readonly warning?: "remote";
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** Which conversation works on which Multica issue. One binding per issue. */
+export interface MulticaIssueBinding {
+  /** Multica issue id as the CLI returns it. */
+  readonly issueId: string;
+  /** Display only, e.g. `SPM-412`. */
+  readonly issueKey: string;
+  readonly issueTitle: string;
+  readonly multicaWorkspaceId: string;
+  /** Local workspace the conversation lives in. */
+  readonly workspaceId: WorkspaceId;
+  /** Known as soon as the issue is claimed; the session id only after the first submit. */
+  readonly draftId: string;
+  readonly sessionId?: string;
+  readonly createdAt: string;
+  readonly deliveredAt?: string;
+}
+
+export interface MulticaLinksReadModel {
+  readonly links: readonly MulticaProjectLink[];
+  readonly bindings: readonly MulticaIssueBinding[];
+}
+
+export type MulticaLinkWriteInput =
+  | ({ readonly kind: "project" } & MulticaProjectLink)
+  | ({ readonly kind: "issue" } & MulticaIssueBinding);
+
+export interface MulticaLinkRemoveInput {
+  readonly kind: "project" | "issue";
+  /** Required when `kind` is `project`. */
+  readonly workspaceId?: WorkspaceId;
+  /** Required when `kind` is `issue`. */
+  readonly issueId?: string;
+}

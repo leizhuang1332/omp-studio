@@ -856,6 +856,11 @@ const zhRaw = {
   },
   // [fork-seam] fork 自有文案统一放在这一段；上游同步时只需核对这一块，见 doc/fork-seams.md
   forkExt: {
+    // [fork-seam] Multica 项目关联与任务认领：进上游文件的文案，见 doc/fork-seams.md
+    multica: {
+      linkProject: "Multica 项目…",
+      remoteUnsupported: "远程项目暂不支持关联 Multica",
+    },
     // [fork-seam] 对话小地图换皮的文案，见 doc/fork-seams.md
     minimapSkin: {
       sendFailed: "发送失败：{error}",

@@ -270,6 +270,8 @@ export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, Runti
     readonly refresh?: boolean;
   };
   "multica.settings.get": EmptyInput;
+  // [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+  "multica.links.list": EmptyInput;
 }
 
 export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryKind>, Pick<import("@omp-studio/studio-protocol").SecretsResultMap, SecretsQueryKind>, Omit<RuntimeViewResultMap, "runtime.views.workbenchRead">, WorkbenchViewResults, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]>, GitLabQueryResultMap {
@@ -390,6 +392,8 @@ export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryK
   "multica.issues.pullRequests.list": { readonly pullRequests: readonly import("./multica.js").MulticaPullRequest[] };
   "multica.issues.runMessages.list": { readonly messages: readonly import("./multica.js").MulticaRunMessage[] };
   "multica.settings.get": import("./multica.js").MulticaSettings;
+  // [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+  "multica.links.list": import("./multica.js").MulticaLinksReadModel;
 }
 
 export type QueryName = keyof QueryInputMap & keyof QueryResultMap;
@@ -994,6 +998,11 @@ interface CoreCommandInputMap {
   "multica.execute": import("./multica.js").MulticaOperation;
   /** Persist Multica panel settings; omitted fields keep their saved value. */
   "multica.settings.set": import("./multica.js").MulticaSettingsPatch;
+  // [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+  /** Save a project link or an issue binding. Both are local records; no CLI call. */
+  "multica.links.set": import("./multica.js").MulticaLinkWriteInput;
+  /** Remove a project link or an issue binding. */
+  "multica.links.remove": import("./multica.js").MulticaLinkRemoveInput;
   // Runtime control commands share the same accepted/receipt lifecycle. Their
   // terminal state is observed through events, so the result is the current
   // public Runtime snapshot.
@@ -1091,6 +1100,9 @@ interface CoreCommandResultMap {
   "github.execute": GitHubOperationResult;
   "multica.execute": import("./multica.js").MulticaOperationResult;
   "multica.settings.set": import("./multica.js").MulticaSettings;
+  // [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+  "multica.links.set": import("./multica.js").MulticaLinksReadModel;
+  "multica.links.remove": import("./multica.js").MulticaLinksReadModel;
 }
 
 /**

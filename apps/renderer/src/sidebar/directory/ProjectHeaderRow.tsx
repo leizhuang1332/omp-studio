@@ -4,6 +4,8 @@ import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { RemoteTargetIcon } from "../../workspaces/RemoteHostLabel";
 import { MoreButton } from "./RowControls";
+// [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+import { MulticaProjectBadge } from "../../multica/MulticaProjectBadge";
 import type { ProjectHeaderRow as Header } from "./types";
 import type { DirectoryEvents } from "./view";
 
@@ -23,6 +25,8 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({ row, events, ru
   const flags = <span className="project-flags">
     {pending || badge?.tone === "pulsing" ? <span className="spinner" aria-label={t("common.connecting")} /> : null}
     {project.unavailable || badge?.tone === "degraded" ? <Icon name="alert" extra="sm" /> : null}
+    {/* [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md */}
+    <MulticaProjectBadge workspaceId={row.workspaceId} unavailable={project.unavailable === true} />
     {!offline && waiting > 0 && <span className="chip amber xs" aria-label={t("sidebar.waitingCount", { count: waiting })}>{waiting}</span>}
     {!offline && running > 0 && <span className="chip green xs" aria-label={t("sidebar.runningCount", { count: running })}>{running}</span>}
   </span>;

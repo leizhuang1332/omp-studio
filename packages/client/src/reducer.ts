@@ -472,6 +472,9 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "github.execute": true,
   "multica.execute": true,
   "multica.settings.set": true,
+  // [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+  "multica.links.set": true,
+  "multica.links.remove": true,
   "mode.plan.enter": true,
   "mode.plan.exit": true,
   "mode.plan.review.open": true,

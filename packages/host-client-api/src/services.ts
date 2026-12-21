@@ -739,6 +739,11 @@ export interface HostMulticaService {
   runMessages(input: QueryInput<"multica.issues.runMessages.list">): QueryResult<"multica.issues.runMessages.list"> | Promise<QueryResult<"multica.issues.runMessages.list">>;
   settings(): QueryResult<"multica.settings.get"> | Promise<QueryResult<"multica.settings.get">>;
   setSettings(input: CommandInput<"multica.settings.set">): CommandResult<"multica.settings.set"> | Promise<CommandResult<"multica.settings.set">>;
+  // [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+  /** Local project links and issue bindings; no CLI call. */
+  links(): QueryResult<"multica.links.list"> | Promise<QueryResult<"multica.links.list">>;
+  setLink(input: CommandInput<"multica.links.set">): CommandResult<"multica.links.set"> | Promise<CommandResult<"multica.links.set">>;
+  removeLink(input: CommandInput<"multica.links.remove">): CommandResult<"multica.links.remove"> | Promise<CommandResult<"multica.links.remove">>;
   execute(input: CommandInput<"multica.execute">, requestId: CommandRequestId): CommandResult<"multica.execute"> | Promise<CommandResult<"multica.execute">>;
   cancelAll?(): void | Promise<void>;
   onProgress?(listener: (progress: import("@omp-studio/client-contract").OperationProgress) => void): () => void;

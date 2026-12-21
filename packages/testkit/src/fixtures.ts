@@ -482,6 +482,8 @@ const QUERY_INPUTS = {
   "multica.issues.pullRequests.list": { issueId: "fixture-issue" },
   "multica.issues.runMessages.list": { issueId: "fixture-issue", taskId: "fixture-run" },
   "multica.settings.get": {},
+  // [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+  "multica.links.list": {},
   "history.directoryIndex": { workspaceId: WORKSPACE_ID, status: "active" },
   "history.directoryDetails": { workspaceId: WORKSPACE_ID, sessionIds: [SESSION_ID] },
 } satisfies { readonly [K in QueryName]: QueryInput<K> };
@@ -986,6 +988,8 @@ const QUERY_RESPONSES = {
   "multica.issues.pullRequests.list": { ok: true, queryName: "multica.issues.pullRequests.list", result: { pullRequests: [] } },
   "multica.issues.runMessages.list": { ok: true, queryName: "multica.issues.runMessages.list", result: { messages: [] } },
   "multica.settings.get": { ok: true, queryName: "multica.settings.get", result: { autoClaim: false, claimApprovalMode: "write", claimMaxConcurrent: 1, claimPollSeconds: 15, claimTimeoutMinutes: 120 } },
+  // [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+  "multica.links.list": { ok: true, queryName: "multica.links.list", result: { links: [], bindings: [] } },
   "history.directoryIndex": {
     ok: true,
     queryName: "history.directoryIndex",
