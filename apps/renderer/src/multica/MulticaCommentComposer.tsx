@@ -3,7 +3,7 @@ import type { MulticaAgent, MulticaMember, MulticaSquad } from "@omp-studio/clie
 import { Icon } from "../icons";
 import { MulticaCommentEditor, type MulticaCommentEditorHandle } from "./MulticaCommentEditor";
 import { MulticaMentionMenu, type MentionOption } from "./MulticaMentionMenu";
-import { parseMentions, uniqueAgentMentions } from "./mentionToken";
+import { mentionsStartRun, parseMentions, uniqueAgentMentions } from "./mentionToken";
 
 interface MulticaCommentComposerProps {
   zh: boolean;
@@ -17,6 +17,8 @@ interface MulticaCommentComposerProps {
   squads: readonly MulticaSquad[];
   members: readonly MulticaMember[];
   suppressSupported: boolean;
+  /** An agent run is already executing the issue: a mention that starts another run is confirmed first. */
+  agentRunning?: boolean | undefined;
   /** Returns a pending load when catalogs are not ready yet, or undefined once loaded. */
   onEnsureMentions: () => Promise<void> | undefined;
   onSubmit: (body: string, suppressAgentIds: readonly string[]) => Promise<boolean>;
@@ -26,7 +28,7 @@ interface MulticaCommentComposerProps {
 /** Shared comment/reply editor: Markdown body, mention picker, and agent start chips. */
 export function MulticaCommentComposer({
   zh, disabled, placeholder, submitLabel, cancelLabel, mentionHint, mentionListId,
-  agents, squads, members, suppressSupported, onEnsureMentions, onSubmit, onCancel,
+  agents, squads, members, suppressSupported, agentRunning, onEnsureMentions, onSubmit, onCancel,
 }: MulticaCommentComposerProps) {
   const copy = useCallback((cn: string, en: string) => zh ? cn : en, [zh]);
   const [draft, setDraft] = useState("");
@@ -36,6 +38,7 @@ export function MulticaCommentComposer({
   const [mentionLoading, setMentionLoading] = useState(false);
   const [mentionStart, setMentionStart] = useState<Readonly<Record<string, boolean>>>({});
   const [startMenuKey, setStartMenuKey] = useState<string | undefined>(undefined);
+  const [confirmSend, setConfirmSend] = useState(false);
   const editorRef = useRef<MulticaCommentEditorHandle | null>(null);
 
   const onQuery = useCallback((query: string | undefined) => {
@@ -78,6 +81,12 @@ export function MulticaCommentComposer({
   }, [agents, members, mentionQuery, squads]);
 
   const draftAgentMentions = useMemo(() => uniqueAgentMentions(draft), [draft]);
+  // Whether sending the draft as it stands queues a run: a squad is mentioned, or an agent not marked "no start this time".
+  const draftStartsRun = useMemo(() => mentionsStartRun(draft, suppressSupported
+    ? draftAgentMentions.filter(mention => mentionStart[`agent:${mention.id}`] === false).map(mention => mention.id)
+    : []), [draft, draftAgentMentions, mentionStart, suppressSupported]);
+  // The confirmation belongs to one draft; editing it away from starting a run drops the question.
+  useEffect(() => { if (!draftStartsRun) setConfirmSend(false); }, [draftStartsRun]);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (mentionQuery === undefined) return;
@@ -111,6 +120,26 @@ export function MulticaCommentComposer({
     document.addEventListener("pointerdown", close);
     return () => document.removeEventListener("pointerdown", close);
   }, [startMenuKey]);
+
+  /** Sends the draft. While an agent is running, a draft that starts another run asks first. */
+  const send = async () => {
+    if (agentRunning === true && draftStartsRun && !confirmSend) {
+      setConfirmSend(true);
+      return;
+    }
+    setConfirmSend(false);
+    const suppressAgentIds = suppressSupported
+      ? draftAgentMentions.filter(mention => mentionStart[`agent:${mention.id}`] === false).map(mention => mention.id)
+      : [];
+    const done = await onSubmit(draft, suppressAgentIds);
+    if (!done) return;
+    editorRef.current?.clear();
+    setDraft("");
+    onQuery(undefined);
+    setMentionStart({});
+    setStartMenuKey(undefined);
+    onCancel?.();
+  };
 
   return <div className={`mi-comment-form${cancelLabel === undefined ? "" : " mi-comment-reply-form"}`}>
     <div className="mi-comment-input">
@@ -164,22 +193,17 @@ export function MulticaCommentComposer({
         })}
       </div>
     </div> : null}
+    {agentRunning === true && draftStartsRun ? (confirmSend
+      ? <div className="mi-confirm" role="alert">
+        {copy("已有 Agent 在执行，发送会再排一次运行。仍要发送？", "An agent is already running this issue. Sending this queues another run. Send anyway?")}
+        <button type="button" className="btn small" disabled={disabled} onClick={() => void send()}>{copy("仍要发送", "Send anyway")}</button>
+        <button type="button" className="btn small outline" disabled={disabled} onClick={() => setConfirmSend(false)}>{copy("取消", "Cancel")}</button>
+      </div>
+      : <p className="mi-mention-warn" role="status">
+        {copy("已有 Agent 在执行，发送会再排一次运行。", "An agent is already running this issue; sending this queues another run.")}
+      </p>) : null}
     <div className="mi-comment-actions">
-      <button type="button" className="btn small primary" disabled={disabled || draft.trim() === ""}
-        onClick={() => {
-          const suppressAgentIds = suppressSupported
-            ? draftAgentMentions.filter(mention => mentionStart[`agent:${mention.id}`] === false).map(mention => mention.id)
-            : [];
-          void onSubmit(draft, suppressAgentIds).then(done => {
-            if (!done) return;
-            editorRef.current?.clear();
-            setDraft("");
-            onQuery(undefined);
-            setMentionStart({});
-            setStartMenuKey(undefined);
-            onCancel?.();
-          });
-        }}>
+      <button type="button" className="btn small primary" disabled={disabled || draft.trim() === ""} onClick={() => void send()}>
         {submitLabel}
       </button>
       {cancelLabel === undefined || onCancel === undefined ? null

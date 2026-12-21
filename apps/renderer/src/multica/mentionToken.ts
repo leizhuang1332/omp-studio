@@ -60,3 +60,9 @@ export function uniqueAgentMentions(text: string): ParsedMention[] {
   }
   return mentions;
 }
+
+/** True when sending `text` starts a run: a squad is mentioned, or an agent that `suppressAgentIds` does not cover. */
+export function mentionsStartRun(text: string, suppressAgentIds: readonly string[] = []): boolean {
+  return parseMentions(text).some(mention =>
+    mention.kind === "squad" || (mention.kind === "agent" && !suppressAgentIds.includes(mention.id)));
+}

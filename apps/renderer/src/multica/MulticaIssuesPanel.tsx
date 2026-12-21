@@ -44,14 +44,25 @@ import {
 import { CollapsibleDescription, CollapsibleMarkdown } from "./CollapsibleMarkdown";
 import { MulticaCommentComposer } from "./MulticaCommentComposer";
 import { requestMulticaIssue, requestMulticaLink } from "./multicaNavigation";
+import { mentionsStartRun } from "./mentionToken";
 import { projectLinkOf, useMulticaLinks } from "./multicaLinksStore";
 import { MulticaClaimBar } from "./MulticaClaimBar";
+import { activeRunsOf, duration, isRunActive, timestamp } from "./multicaRunActivity";
+import { MulticaRunElapsed } from "./MulticaRunElapsed";
+import { groupRunSteps, messageSummary, RECENT_STEPS, stepBadge, stepDetail, toolSummary, toolTone, type RunStep } from "./multicaRunSteps";
 import { openExternalUrl } from "./multicaExternalUrl";
 import "./multicaIssues.css";
 
 const STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
 const ASSIGN_START_KEY = "omp.multica.assignStart";
+/** How often an issue with an active run is re-read: just past the Host's 20s read cache, so each read reaches the CLI once. */
+const RUN_POLL_MS = 25_000;
+/** After a write asks for a run, the daemon takes a moment to start it: look this often, this many times. */
+const RUN_PICKUP_MS = 3_000;
+const RUN_PICKUP_ATTEMPTS = 5;
+/** Statuses that close the issue while an agent may still be working on it. */
+const CLOSING_STATUSES: ReadonlySet<string> = new Set(["done", "cancelled", "backlog"]);
 
 type StatusState = "loading" | "ready" | "error";
 
@@ -140,7 +151,13 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   const [runMessages, setRunMessages] = useState<Readonly<Record<string, readonly MulticaRunMessage[]>>>({});
   const [runMessagesLoading, setRunMessagesLoading] = useState<string | undefined>(undefined);
   const [expandedRunId, setExpandedRunId] = useState<string | undefined>(undefined);
+  /** Runs whose field grid the user folded, by run id. */
+  const [collapsedRunDetails, setCollapsedRunDetails] = useState<ReadonlySet<string>>(() => new Set());
   const [messagesOpenId, setMessagesOpenId] = useState<string | undefined>(undefined);
+  /** The step whose detail is open, as `<runId>:<stepId>`. */
+  const [openStepKey, setOpenStepKey] = useState<string | undefined>(undefined);
+  /** The run whose earlier steps the user asked to see in full. */
+  const [stepsExpanded, setStepsExpanded] = useState<{ readonly runId: string; readonly open: boolean } | undefined>(undefined);
   const [showResolved, setShowResolved] = useState(false);
   const [activityCollapsed, setActivityCollapsed] = useState(false);
   const [detailStuck, setDetailStuck] = useState(false);
@@ -173,6 +190,20 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   const prefetchedWorkspaces = useRef(new Set<string>());
   const [detailLoading, setDetailLoading] = useState(false);
   const [commentsLoading, setCommentsLoading] = useState(false);
+  const [runsStale, setRunsStale] = useState(false);
+  /** The closing status the user picked while an agent run is active, waiting for a confirmation. */
+  const [statusConfirm, setStatusConfirm] = useState<string | undefined>(undefined);
+  const [pageHidden, setPageHidden] = useState(() => document.hidden);
+  const pollBusy = useRef(false);
+  // Set when the page or the panel comes back into view, so the next poll reads at once.
+  const resumePoll = useRef(false);
+  const shownBefore = useRef(false);
+  const pickupToken = useRef(0);
+  // A run that can still do work: it drives the detail-head chip, the strip above the activity feed and the polling.
+  const hasActiveRuns = runs.some(isRunActive);
+  const issueId = issue?.id;
+  const openMessages = messagesOpenId === undefined ? undefined : runMessages[messagesOpenId];
+  const openSteps = useMemo(() => openMessages === undefined ? [] : groupRunSteps(openMessages), [openMessages]);
 
   const applyPreview = useCallback(() => {
     setStatusModel(previewMulticaStatus);
@@ -389,6 +420,8 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     setNotice("");
     setActionError("");
     setRuns([]);
+    setRunsStale(false);
+    setStatusConfirm(undefined);
     setIssueLabels(undefined);
     setSubscribers(undefined);
     setPullRequests(undefined);
@@ -399,7 +432,10 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     setRunMessages({});
     setRunMessagesLoading(undefined);
     setExpandedRunId(undefined);
+    setCollapsedRunDetails(new Set());
     setMessagesOpenId(undefined);
+    setOpenStepKey(undefined);
+    setStepsExpanded(undefined);
     setShowResolved(false);
     setActivityCollapsed(false);
     commentRefreshTokens.current.clear();
@@ -490,6 +526,14 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     setExpandedRunId(current => current === run.id ? undefined : run.id);
   }, []);
 
+  const toggleRunDetails = useCallback((runId: string) => {
+    setCollapsedRunDetails(previous => {
+      const next = new Set(previous);
+      if (next.has(runId)) next.delete(runId); else next.add(runId);
+      return next;
+    });
+  }, []);
+
   const toggleRunMessages = useCallback(async (run: MulticaRun) => {
     if (issue === undefined) return;
     if (messagesOpenId === run.id) {
@@ -497,6 +541,9 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
       return;
     }
     setMessagesOpenId(run.id);
+    setOpenStepKey(undefined);
+    setStepsExpanded(undefined);
+    setActionError("");
     if (runMessages[run.id] !== undefined) return;
     if (preview) {
       setRunMessages(previous => ({ ...previous, [run.id]: previewMulticaRunMessages }));
@@ -616,6 +663,107 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     return loadAssignees();
   }, [loadAssignees, preview]);
 
+  // Back in view, after the tab or the panel was away: the status on screen may be minutes old.
+  useEffect(() => {
+    const sync = () => {
+      if (!document.hidden) resumePoll.current = true;
+      setPageHidden(document.hidden);
+    };
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  }, []);
+  useEffect(() => {
+    if (shownBefore.current && visible) resumePoll.current = true;
+    shownBefore.current = true;
+  }, [visible]);
+
+  /**
+   * After a write asks Multica to start a run, watch for the daemon to pick it
+   * up: the run appears a few seconds later, and until it does the panel would
+   * still say nothing is running.
+   */
+  const awaitRunPickup = useCallback(async (target: string) => {
+    const ticket = detailGeneration.current;
+    const token = ++pickupToken.current;
+    for (let attempt = 0; attempt < RUN_PICKUP_ATTEMPTS; attempt += 1) {
+      await new Promise(resolve => window.setTimeout(resolve, RUN_PICKUP_MS));
+      if (detailGeneration.current !== ticket || pickupToken.current !== token) return;
+      try {
+        const page = await client.query("multica.issues.runs", { issueId: target, refresh: true });
+        if (detailGeneration.current !== ticket || pickupToken.current !== token) return;
+        setRuns(page.runs);
+        setRunsStale(false);
+        if (page.runs.some(isRunActive)) return;
+      } catch {
+        return; // The write went through; the run shows up on the next refresh.
+      }
+    }
+  }, [client]);
+
+  /**
+   * A run just ended. Its agent usually posts its result and sets the status on
+   * the way out, so the comments and the issue are reread in the same pass.
+   * Expanded threads, the open run card and reply drafts are left as they are.
+   */
+  const settleRun = useCallback(async (target: string) => {
+    const ticket = detailGeneration.current;
+    await Promise.allSettled([
+      loadComments(target, undefined, true),
+      client.query("multica.issues.get", { issueId: target, refresh: true })
+        .then(detail => { if (detailGeneration.current === ticket) setIssue(detail.issue); })
+        .catch(cause => {
+          if (detailGeneration.current === ticket) setActionError(hostErrorMessage(cause, copy("工单详情读取失败", "Could not read the issue")));
+        }),
+    ]);
+  }, [client, copy, loadComments]);
+
+  // While a run is active, keep its state current. The read goes through the
+  // Host's 20s cache (no `refresh`), so several windows watching one issue share
+  // one CLI call per interval. It stops with the run, a hidden page or a hidden panel.
+  useEffect(() => {
+    if (preview || !visible || pageHidden || issueId === undefined || !hasActiveRuns) return;
+    const ticket = detailGeneration.current;
+    let probed = false;
+    // One forced read that only refreshes the runs: a retry shows up, and polling then follows on its own.
+    const probe = async () => {
+      if (detailGeneration.current !== ticket) return;
+      try {
+        const page = await client.query("multica.issues.runs", { issueId, refresh: true });
+        if (detailGeneration.current === ticket) setRuns(page.runs);
+      } catch { /* nothing was promised */ }
+    };
+    const read = async () => {
+      if (pollBusy.current || detailGeneration.current !== ticket) return;
+      pollBusy.current = true;
+      try {
+        const page = await client.query("multica.issues.runs", { issueId });
+        if (detailGeneration.current !== ticket) return;
+        setRunsStale(false);
+        setRuns(page.runs);
+        if (page.runs.some(isRunActive)) return;
+        await settleRun(issueId);
+        // A failed attempt is often retried within seconds: look once more before going quiet.
+        if (probed) return;
+        probed = true;
+        window.setTimeout(() => void probe(), RUN_POLL_MS);
+      } catch {
+        // The last read stands; the strip says so instead of going quiet about a run that may be over.
+        if (detailGeneration.current === ticket) setRunsStale(true);
+      } finally {
+        pollBusy.current = false;
+      }
+    };
+    if (resumePoll.current) {
+      resumePoll.current = false;
+      void read();
+    }
+    const timer = window.setInterval(() => void read(), RUN_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [client, hasActiveRuns, issueId, pageHidden, preview, settleRun, visible]);
+
+  // Whatever this panel started stops writing state once the panel is gone.
+  useEffect(() => () => { detailGeneration.current += 1; pickupToken.current += 1; }, []);
+
   const execute = useCallback(async (operation: MulticaOperation): Promise<MulticaOperationResult | undefined> => {
     if (preview) {
       setActionError(copy("演示数据不能写入；关闭预览后可用", "Demo data is read-only; turn preview off to write"));
@@ -638,6 +786,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
           setCommentsLoading(false);
           setDetailLoading(false);
           setRuns([]);
+          setRunsStale(false);
           setIssueLabels(undefined);
           setSubscribers(undefined);
           setPullRequests(undefined);
@@ -646,7 +795,10 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
           setReplyTarget(undefined);
           setRunMessages({});
           setExpandedRunId(undefined);
+          setCollapsedRunDetails(new Set());
           setMessagesOpenId(undefined);
+          setOpenStepKey(undefined);
+          setStepsExpanded(undefined);
           commentRefreshTokens.current.clear();
           setCommentRefreshing(new Set());
           setCommentRefreshErrors({});
@@ -659,6 +811,11 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
         return result;
       }
       if ("issueId" in operation) {
+        // The write may have asked for a run: watch for it instead of waiting for a manual refresh.
+        if (operation.kind === "issue.assign" ? operation.noStart === false
+          : operation.kind === "issue.comment.add" && mentionsStartRun(operation.body, operation.suppressAgentIds ?? [])) {
+          void awaitRunPickup(operation.issueId);
+        }
         if (operation.kind === "issue.comment.add") {
           await loadComments(operation.issueId, undefined, true);
           if (operation.parentId === undefined) {
@@ -688,7 +845,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     } finally {
       setBusy(false);
     }
-  }, [client, copy, preview, workspaceId, loadIssues, loadComments, loadThread]);
+  }, [client, copy, preview, workspaceId, loadIssues, loadComments, loadThread, awaitRunPickup]);
 
   const switchWorkspace = useCallback(async (next: string | undefined) => {
     if (preview || next === workspaceId) return;
@@ -715,6 +872,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     setExpandedThreads({});
     setReplyTarget(undefined);
     setRuns([]);
+    setRunsStale(false);
     setRunsLoading(false);
     setIssueLabels(undefined);
     setSubscribers(undefined);
@@ -723,7 +881,10 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     setRunMessages({});
     setRunMessagesLoading(undefined);
     setExpandedRunId(undefined);
+    setCollapsedRunDetails(new Set());
     setMessagesOpenId(undefined);
+    setOpenStepKey(undefined);
+    setStepsExpanded(undefined);
     commentRefreshTokens.current.clear();
     setCommentRefreshing(new Set());
     setCommentRefreshErrors({});
@@ -763,9 +924,9 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   const assigneeOptions = useMemo(() => [
     // Multica stores a person's user UUID on issue.assignee_id, not the
     // per-workspace membership record id.
-    ...members.map(member => ({ id: member.userId ?? member.id, label: `${member.name} · ${copy("成员", "member")}`, group: copy("成员", "Members") })),
-    ...agents.map(agent => ({ id: agent.id, label: `${agent.name} · ${copy("代理", "agent")}`, group: copy("代理", "Agents") })),
-    ...squads.map(squad => ({ id: squad.id, label: `${squad.name} · ${copy("小队", "squad")}`, group: copy("小队", "Squads") })),
+    ...members.map(member => ({ id: member.userId ?? member.id, kind: "member" as const, label: `${member.name} · ${copy("成员", "member")}`, group: copy("成员", "Members") })),
+    ...agents.map(agent => ({ id: agent.id, kind: "agent" as const, label: `${agent.name} · ${copy("代理", "agent")}`, group: copy("代理", "Agents") })),
+    ...squads.map(squad => ({ id: squad.id, kind: "squad" as const, label: `${squad.name} · ${copy("小队", "squad")}`, group: copy("小队", "Squads") })),
   ], [members, agents, squads, copy]);
 
   const resolveName = useCallback((id: string | null, type?: string | null): string => {
@@ -830,6 +991,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   const runsByOutput = new Map<string, MulticaRun[]>();
   const runsByTrigger = new Map<string, MulticaRun[]>();
   const claimedOutputIds = new Set<string>();
+  const unattachedActive: MulticaRun[] = [];
   let attachedRunCount = 0;
   for (const run of [...runs].sort((left, right) => timestamp(runTime(left)) - timestamp(runTime(right)))) {
     let outputComment = sourceTaskCommentByTask.get(run.id);
@@ -851,6 +1013,25 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
         }
       }
     }
+    // A run with no trigger comment (a `direct` or `quick_create` run) answers for
+    // the top-level comment its own agent posted while it ran. The CLI's paged
+    // comment reads drop `source_task_id`, so the time window is what is left.
+    if (outputComment === undefined && triggerId === null) {
+      const window = runWindow(run);
+      if (window !== undefined) {
+        for (const candidate of visibleRoots) {
+          if (claimedOutputIds.has(candidate.id)) continue;
+          if (candidate.sourceTaskId !== null) continue;
+          if (candidate.authorType !== "agent" || candidate.authorId !== run.agentId) continue;
+          const at = timestamp(candidate.createdAt);
+          if (at < window.start || at > window.end) continue;
+          if (outputComment === undefined || at > timestamp(outputComment.createdAt)
+            || (at === timestamp(outputComment.createdAt) && candidate.id > outputComment.id)) {
+            outputComment = candidate;
+          }
+        }
+      }
+    }
     if (outputComment !== undefined) {
       claimedOutputIds.add(outputComment.id);
       const attached = runsByOutput.get(outputComment.id) ?? [];
@@ -859,13 +1040,18 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
       attachedRunCount += 1;
       continue;
     }
-    if (triggerId === null || !visibleCommentsById.has(triggerId)) continue;
+    if (triggerId === null || !visibleCommentsById.has(triggerId)) {
+      // A finished run with nothing to hang on stays out of the feed. One still
+      // running is the work in progress itself: it gets the strip above the feed.
+      if (isRunActive(run)) unattachedActive.push(run);
+      continue;
+    }
     const attached = runsByTrigger.get(triggerId) ?? [];
     attached.push(run);
     runsByTrigger.set(triggerId, attached);
     attachedRunCount += 1;
   }
-  const activityCount = 1 + visibleRoots.length + attachedRunCount;
+  const activityCount = 1 + visibleRoots.length + attachedRunCount + unattachedActive.length;
   const activityItems: ActivityItem[] = issue === undefined ? [] : [
     { kind: "created" as const, id: "created", at: issue.createdAt },
     ...visibleRoots.map(comment => ({ kind: "comment" as const, id: comment.id, at: comment.createdAt, comment })),
@@ -883,20 +1069,84 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     ? `${appUrl.replace(/\/$/u, "")}/${encodeURIComponent(issueWorkspaceSlug)}/issues/${encodeURIComponent(issue.id)}`
     : undefined;
 
-  const renderRun = (run: MulticaRun): ReactNode => {
+  // The run the detail head names: one already executing goes ahead of any that is only queued.
+  const activeRun = activeRunsOf(runs)[0];
+  const runStart = (run: MulticaRun): string => run.startedAt ?? run.dispatchedAt ?? run.createdAt;
+  // The demo is a still: its runs are read against the moment the issue was last updated.
+  const frozenClock = preview ? issue?.updatedAt : undefined;
+  // With "start agent on assign" on, assigning to an agent or squad would queue a second run next to the active one.
+  const assigneeChoices = activeRun !== undefined && startOnAssign ? assigneeOptions.filter(option => option.kind === "member") : assigneeOptions;
+
+  // The message list as steps: tool calls with their arguments, tool results
+  // folded into the call they answered, thinking folded into one row per
+  // stretch, and the newest steps first in view when a run has many.
+  const renderSteps = (run: MulticaRun): ReactNode => {
+    const steps = openSteps;
+    const showAll = stepsExpanded?.runId === run.id && stepsExpanded.open;
+    const hidden = showAll ? 0 : Math.max(0, steps.length - RECENT_STEPS);
+    const visible = hidden > 0 ? steps.slice(-RECENT_STEPS) : steps;
+    return <>
+      {hidden > 0 ? <p className="mi-steps-more">
+        <button type="button" className="mi-link" onClick={() => setStepsExpanded({ runId: run.id, open: true })}>
+          <Icon name="chevron-d" extra="sm" />{copy(`显示前面的 ${hidden} 个步骤`, `Show ${hidden} earlier steps`)}
+        </button>
+      </p> : null}
+      {visible.map(step => {
+        const key = `${run.id}:${step.id}`;
+        const open = openStepKey === key;
+        const summary = stepSummaryText(step, copy);
+        const badge = stepBadge(step);
+        const tone = step.kind === "thinking" ? "think" : step.kind === "tool" ? toolTone(step.message.tool) : "plain";
+        const detail = open ? stepDetail(step) : undefined;
+        return <div key={step.id} className={`mi-step${open ? " open" : ""}`}>
+          <button type="button" className="mi-step-row" aria-expanded={open} onClick={() => setOpenStepKey(open ? undefined : key)}>
+            <span className="mi-step-seq">#{step.seq}</span>
+            <span className="mi-step-time">{formatClock(step.at)}</span>
+            <span className={`mi-tool mi-tool-${tone}`} title={badge}>{badge}</span>
+            <span className={`mi-step-text${step.kind === "tool" ? "" : " is-ui"}`} title={summary.length > 80 ? summary.slice(0, 400) : undefined}>{summary}</span>
+            <Icon name="chevron-r" extra="sm" />
+          </button>
+          {detail === undefined ? null : <div className="mi-step-detail">
+            {detail.input === undefined ? null : <><span className="mi-run-label">{copy("输入", "Input")}</span><pre>{detail.input}</pre></>}
+            {detail.output === undefined ? null : <>
+              <span className="mi-run-label">{copy("输出", "Output")}{step.kind === "tool" && step.result?.outputTruncated === true ? copy(" · 已截断", " · truncated") : ""}</span>
+              <pre>{detail.output}</pre>
+            </>}
+            {detail.text === undefined ? null : <pre>{detail.text}</pre>}
+            {step.kind === "tool" ? (step.result === undefined
+              ? <span className="mi-hint">{copy("尚无输出。", "No output yet.")}</span>
+              : detail.output === undefined ? <span className="mi-hint">{copy("没有输出内容。", "No output.")}</span> : null) : null}
+          </div>}
+        </div>;
+      })}
+    </>;
+  };
+
+  const renderRun = (run: MulticaRun, placement?: "strip"): ReactNode => {
     const open = expandedRunId === run.id;
     const messagesVisible = messagesOpenId === run.id;
     const messages = runMessages[run.id];
     const agentName = resolveName(run.agentId, "agent") || run.agentId;
-    return <div key={`run-${run.id}`} className={`mi-run-card mi-run-attached${open ? " open" : ""}`}>
+    const active = isRunActive(run);
+    const detailsCollapsed = collapsedRunDetails.has(run.id);
+    return <div key={`run-${run.id}`} className={`mi-run-card ${placement === "strip" ? "mi-run-active" : "mi-run-attached"}${open ? " open" : ""}`}>
       <button type="button" className="mi-run-row" aria-expanded={open} onClick={() => toggleRun(run)}>
         <Icon name="chevron-r" extra="sm" />
         <span className={`mi-aevent-icon mi-run-icon-${runTone(run.status)}`}><Icon name={runIcon(run.status)} extra="sm" /></span>
         <span className="mi-aevent-text"><strong>{agentName}</strong> {runStatusLabel(run.status, zh)}{run.kind === "" ? "" : ` · ${run.kind}`}{run.maxAttempts > 0 ? ` · ${copy("尝试", "attempt")} ${run.attempt}/${run.maxAttempts}` : ""}</span>
-        <span className="mi-aevent-time" title={formatDateTime(runTime(run))}>{relativeTime(runTime(run), zh)}</span>
+        <span className="mi-aevent-time" title={formatDateTime(runTime(run))}>
+          {active
+            ? <>{copy("已运行 ", "")}<MulticaRunElapsed startedAt={runStart(run)} frozenAt={frozenClock} />{copy("", " elapsed")}</>
+            : relativeTime(runTime(run), zh)}
+        </span>
       </button>
       {open ? <div className="mi-run-body">
-        <div className="mi-run-grid">
+        <div className="mi-run-details">
+          <button type="button" className="mi-run-details-toggle" aria-expanded={!detailsCollapsed} onClick={() => toggleRunDetails(run.id)}>
+            <Icon name={detailsCollapsed ? "chevron-r" : "chevron-d"} extra="sm" />
+            <span>{copy("运行信息", "Run details")}</span>
+          </button>
+          {detailsCollapsed ? null : <div className="mi-run-grid">
           <RunField label={copy("Agent", "Agent")} value={agentName} />
           <RunField label={copy("发起人", "Initiator")} value={run.initiatorName ?? "—"} />
           <RunField label={copy("运行时", "Runtime")} value={runtimeName(run.runtimeId, runtimes) ?? "—"} />
@@ -914,23 +1164,19 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
           <RunField wide label={copy("Session", "Session")} value={run.sessionId ?? "—"} mono />
           {run.output !== undefined && run.output !== "" ? <div className="mi-run-field wide"><span className="mi-run-label">{copy("输出", "Output")}</span><pre className="mi-run-out">{run.output}</pre></div> : <RunField label={copy("输出", "Output")} value="—" />}
           <RunField wide label={copy("Run ID", "Run ID")} value={run.id} mono />
+          </div>}
         </div>
         <div className="mi-run-msgs-head">
           <button type="button" className="mi-link" aria-expanded={messagesVisible} onClick={() => void toggleRunMessages(run)}>
             {messagesVisible ? copy("收起消息记录", "Hide messages") : copy("展开消息记录", "Show messages")}{messages === undefined ? "" : ` (${messages.length})`}
           </button>
-          <span className="mi-hint">run-messages · --since</span>
+          {messagesVisible && openSteps.length > 0 ? <span className="mi-hint">{copy(`${openSteps.length} 个步骤`, `${openSteps.length} steps`)}</span> : null}
         </div>
         {messagesVisible ? <div className="mi-run-messages">
           {runMessagesLoading === run.id ? <p className="mi-empty">{copy("正在读取消息记录…", "Reading run messages…")}</p>
             : messages === undefined ? null
             : messages.length === 0 ? <p className="mi-empty">{copy("没有消息记录。", "No messages.")}</p>
-            : messages.map(message => <div key={message.seq} className="mi-rmsg">
-              <span className="mi-rmsg-seq">#{message.seq}</span>
-              <span className="mi-rmsg-time">{formatClock(message.createdAt)}</span>
-              <span className="mi-rmsg-role">{message.type || "message"}</span>
-              <span className="mi-rmsg-body">{message.content}</span>
-            </div>)}
+            : renderSteps(run)}
         </div> : null}
       </div> : null}
     </div>;
@@ -1039,6 +1285,14 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
           <div className={`mi-detail-head${detailStuck ? " is-stuck" : ""}`}>
             <span className="mi-identifier">{issue.identifier}</span>
             <StatusChip value={issue.status} zh={zh} />
+            {activeRun === undefined ? null : <span className="mi-exec-chip" role="status"
+              aria-label={copy("Agent 正在执行这个任务", "An agent is running this issue")}
+              title={`${copy("开始", "Started")} ${formatDateTime(runStart(activeRun))}`}>
+              <span className="dot green pulse" aria-hidden="true" />
+              <b>{resolveName(activeRun.agentId, "agent") || activeRun.agentId}</b>{copy("执行中", "running")}
+              <span className="mi-exec-sep" aria-hidden="true">·</span>
+              <MulticaRunElapsed startedAt={runStart(activeRun)} frozenAt={frozenClock} />
+            </span>}
             {detailLoading ? <span className="mi-hint">{copy("正在更新…", "Updating…")}</span> : null}
             <span className="mi-spacer" />
             {issueUrl !== undefined && !preview ? <button type="button" className="btn small outline" onClick={() => requestMulticaIssue(issueUrl)}><Icon name="external" extra="sm" />{copy("在 Multica 打开", "Open in Multica")}</button> : null}
@@ -1047,7 +1301,10 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
           <h2 className="mi-detail-title">{issue.title}</h2>
           <MulticaClaimBar client={client} issue={issue} comments={comments?.items ?? []} me={statusModel?.user?.id} multicaWorkspaceId={workspaceId}
             agents={agents} authorName={assigneeName} preview={preview}
-            onIssueChanged={setIssue} />
+            onIssueChanged={setIssue}
+            activeRun={activeRun}
+            readRuns={async () => (await client.query("multica.issues.runs", { issueId: issue.id, refresh: true })).runs}
+            onRunStarted={() => void awaitRunPickup(issue.id)} />
 
           <div className="mi-detail-grid">
             <div className="mi-detail-main">
@@ -1081,6 +1338,17 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                   <span className="mi-hint-pill">{copy("仅含评论与运行记录", "Comments and runs only")}</span>
                   <span>{copy("状态与指派变更历史 CLI 暂不可取", "Status and assignment history is unavailable from the CLI")}</span>
                 </p>
+                {unattachedActive.length > 0 ? <div className="mi-active-runs" role="region"
+                  aria-label={copy(unattachedActive.length === 1 ? "进行中的运行" : `进行中的运行 · ${unattachedActive.length}`, unattachedActive.length === 1 ? "Active run" : `Active runs · ${unattachedActive.length}`)}>
+                  <div className="mi-active-head">
+                    <span className="dot green pulse" aria-hidden="true" />
+                    <span>{copy("进行中的运行", "Active run")}{unattachedActive.length > 1 ? ` · ${unattachedActive.length}` : ""}</span>
+                    {preview ? null : runsStale
+                      ? <span className="mi-hint is-stale">{copy("刷新失败，显示的是上次读到的状态", "Could not refresh; showing the last read status")}</span>
+                      : <span className="mi-hint">{copy("自动刷新中", "Auto-refreshing")}</span>}
+                  </div>
+                  {unattachedActive.map(run => renderRun(run, "strip"))}
+                </div> : null}
                 <div className={`mi-agroup${activityCollapsed ? " collapsed" : ""}`}>
                   <button type="button" className="mi-agroup-head" aria-expanded={!activityCollapsed} onClick={() => setActivityCollapsed(value => !value)}>
                     <Icon name={activityCollapsed ? "chevron-r" : "chevron-d"} extra="sm" />
@@ -1170,6 +1438,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                                 squads={squads}
                                 members={members}
                                 suppressSupported={suppressSupported}
+                                agentRunning={activeRun !== undefined}
                                 onEnsureMentions={ensureMentionCatalogs}
                                 onSubmit={(body, suppressAgentIds) => submitReply(reply.id, body, suppressAgentIds)}
                                 onCancel={() => setReplyTarget(undefined)} /> : null}
@@ -1230,6 +1499,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                           squads={squads}
                           members={members}
                           suppressSupported={suppressSupported}
+                          agentRunning={activeRun !== undefined}
                           onEnsureMentions={ensureMentionCatalogs}
                           onSubmit={(body, suppressAgentIds) => submitReply(comment.id, body, suppressAgentIds)}
                           onCancel={() => setReplyTarget(undefined)} /> : null}
@@ -1250,6 +1520,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                   squads={squads}
                   members={members}
                   suppressSupported={suppressSupported}
+                  agentRunning={activeRun !== undefined}
                   onEnsureMentions={ensureMentionCatalogs}
                   onSubmit={async (body, suppressAgentIds) => {
                     const result = await execute({
@@ -1271,12 +1542,28 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
               <div className="mi-prop-group">
                 <label className="mi-prop-row"><span className="mi-prop-label">{copy("状态", "Status")}</span>
                   <AppSelect className="mi-prop-select" aria-label={copy("状态", "Status")} value={issue.status} disabled={preview || busy} onChange={event => {
-                    if (event.target.value === issue.status) return;
-                    void execute({ kind: "issue.status", issueId: issue.id, status: event.target.value, noStart: true });
+                    const next = event.target.value;
+                    if (next === issue.status) return;
+                    // The agent sets the status again when its run ends, so closing the issue now would be undone.
+                    if (activeRun !== undefined && CLOSING_STATUSES.has(next)) {
+                      setStatusConfirm(next);
+                      return;
+                    }
+                    void execute({ kind: "issue.status", issueId: issue.id, status: next, noStart: true });
                   }}>
                     {[...new Set([...STATUSES, issue.status])].map(value => <option key={value} value={value}>{statusLabel(value, zh)}</option>)}
                   </AppSelect>
                 </label>
+                {statusConfirm === undefined ? null : <div className="mi-confirm" role="alert">
+                  {copy(`Agent 正在运行，改成「${statusLabel(statusConfirm, zh)}」不会停止它，它结束时可能再改一次状态。仍要改？`,
+                    `An agent is running. Setting “${statusLabel(statusConfirm, zh)}” does not stop it, and it may set the status again when it finishes. Change anyway?`)}
+                  <button type="button" className="btn small" disabled={preview || busy} onClick={() => {
+                    const next = statusConfirm;
+                    setStatusConfirm(undefined);
+                    void execute({ kind: "issue.status", issueId: issue.id, status: next, noStart: true });
+                  }}>{copy("仍要改", "Change anyway")}</button>
+                  <button type="button" className="btn small outline" onClick={() => setStatusConfirm(undefined)}>{copy("取消", "Cancel")}</button>
+                </div>}
                 <label className="mi-prop-row"><span className="mi-prop-label">{copy("优先级", "Priority")}</span>
                   <AppSelect className="mi-prop-select" aria-label={copy("优先级", "Priority")} value={issue.priority} disabled={preview || busy} onChange={event => {
                     if (event.target.value === issue.priority) return;
@@ -1294,8 +1581,8 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                         : { kind: "issue.assign", issueId: issue.id, assigneeId: value, noStart: !startOnAssign });
                     }}>
                       <option value="">{copy("未指派", "Unassigned")}</option>
-                      {assigneeOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
-                      {issue.assigneeId !== null && !assigneeOptions.some(option => option.id === issue.assigneeId)
+                      {assigneeChoices.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+                      {issue.assigneeId !== null && !assigneeChoices.some(option => option.id === issue.assigneeId)
                         ? <option value={issue.assigneeId}>{assigneeName(issue.assigneeId)}</option> : null}
                     </AppSelect>
                     <label className="mi-check mi-assign-option"
@@ -1308,6 +1595,11 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                         }} />
                       {copy("指派后启动 Agent", "Start agent on assign")}
                     </label>
+                    {activeRun === undefined || preview ? null : <span className={`mi-prop-note${startOnAssign ? " warn" : ""}`}>
+                      {startOnAssign
+                        ? copy("有 Agent 在执行，暂时不能把任务派给 Agent 或小队。", "While an agent is running, the issue cannot be assigned to an agent or squad.")
+                        : copy("Agent 运行不受指派变更影响。", "The agent run is not affected by assignee changes.")}
+                    </span>}
                   </div>
                 </div>
                 <div className="mi-prop-row"><span className="mi-prop-label">{copy("项目", "Project")}</span><span className="mi-prop-value">{currentProject?.name ?? (issue.projectId === null ? "—" : issue.projectId)}</span></div>
@@ -1465,7 +1757,7 @@ function runStatusLabel(value: string, zh: boolean): string {
     failed: ["运行失败", "run failed"],
     error: ["运行出错", "run errored"],
     running: ["正在运行", "is running"],
-    queued: ["开始运行", "started the run"],
+    queued: ["排队中", "queued"],
     cancelled: ["取消了运行", "cancelled the run"],
   };
   const label = labels[value];
@@ -1489,13 +1781,15 @@ function runtimeName(id: string | null, runtimes: readonly MulticaRuntimeInfo[])
   return runtimes.find(runtime => runtime.id === id)?.name ?? id;
 }
 
-function timestamp(value: string): number {
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? 0 : parsed;
-}
-
 function runTime(run: MulticaRun): string {
   return run.completedAt ?? run.startedAt ?? run.createdAt;
+}
+
+/** The single line a step shows before its detail is opened. */
+function stepSummaryText(step: RunStep, copy: (cn: string, en: string) => string): string {
+  if (step.kind === "thinking") return copy(`思考片段 ${step.count} 条`, `${step.count} thinking fragment${step.count === 1 ? "" : "s"}`);
+  if (step.kind === "tool") return toolSummary(step.message) || copy("（无参数）", "(no arguments)");
+  return messageSummary(step.message) || copy("（空）", "(empty)");
 }
 
 function runWindow(run: MulticaRun): { readonly start: number; readonly end: number } | undefined {
@@ -1539,17 +1833,6 @@ function relativeTime(value: string, zh: boolean): string {
   if (hours < 24) return zh ? `${hours} 小时前` : `${hours}h ago`;
   const days = Math.floor(hours / 24);
   return zh ? `${days} 天前` : `${days}d ago`;
-}
-
-function duration(start: string, end: string | null): string {
-  if (end === null || end === "") return "";
-  const ms = timestamp(end) - timestamp(start);
-  if (ms < 0) return "";
-  const seconds = Math.floor(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 function initials(name: string): string {

@@ -288,6 +288,33 @@
 .mi-status-cancelled { color: var(--text-3); background: var(--surface-2); }
 .mi-status-todo { color: var(--text-2); background: var(--surface-2); }
 
+/* An agent run in flight, named in the detail head: green ink and the shared
+   pulsing dot, the same signal the conversation windows use for "running". */
+.mi-exec-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  height: 20px;
+  padding: 0 var(--sp-8);
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+  color: var(--green);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.mi-exec-chip > b {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--fw-semibold);
+}
+
+.mi-exec-sep { opacity: 0.6; }
+.mi-run-elapsed { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); }
+
 /* ---------- Detail ---------- */
 .mi-detail {
   --mi-detail-head-h: calc(26px + var(--sp-6) * 2 + 1px);
@@ -515,6 +542,48 @@
   font-size: var(--fs-11);
 }
 
+/* The strip above the activity feed: a run that is still going and has no
+   comment to hang on yet. Pinned on top so later comments cannot bury it. */
+.mi-active-runs {
+  margin: 0 0 var(--sp-10);
+  padding: var(--sp-6) var(--sp-10) var(--sp-8);
+  border: 1px solid color-mix(in srgb, var(--green) 30%, transparent);
+  border-radius: var(--r-8);
+  background: color-mix(in srgb, var(--green) 6%, transparent);
+}
+
+.mi-active-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  margin-bottom: var(--sp-2);
+  color: var(--green);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-semibold);
+}
+
+.mi-active-head .mi-hint { margin: 0 0 0 auto; }
+.mi-active-head .mi-hint.is-stale { color: var(--amber); }
+.mi-active-runs .mi-run-card { background: var(--surface); }
+.mi-active-runs .mi-run-card + .mi-run-card { margin-top: var(--sp-6); }
+
+/* A write that would run alongside an agent asks first, in place. */
+.mi-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  padding: var(--sp-6) var(--sp-10);
+  border: 1px solid color-mix(in srgb, var(--amber) 38%, transparent);
+  border-radius: var(--r-6);
+  background: var(--amber-soft);
+  color: var(--text);
+  font-size: var(--fs-11);
+}
+
+.mi-confirm > span { flex: 1 1 200px; }
+.mi-comment-form > .mi-confirm { justify-self: stretch; }
+
 .mi-agroup {
   border: 1px solid var(--border-subtle, var(--border));
   border-radius: var(--r-8);
@@ -624,6 +693,28 @@
   padding: 0 var(--sp-10) var(--sp-10) calc(var(--sp-10) + 20px);
 }
 
+/* The run's field grid, foldable so the message steps can be reached without scrolling past it. */
+.mi-run-details { display: grid; gap: var(--sp-6); min-width: 0; }
+
+.mi-run-details-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--sp-4);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--fs-11);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease);
+}
+
+.mi-run-details-toggle:hover { color: var(--text); }
+
 .mi-run-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -668,18 +759,84 @@
   border-top: 1px solid var(--border-subtle, var(--border));
 }
 
-.mi-rmsg {
+/* Run steps: one line per tool call, one per stretch of thinking, one per
+   message. A tool's result is folded into its call; clicking a row opens the
+   full input and output underneath. */
+.mi-steps-more { margin: 0; }
+
+.mi-step-row {
   display: grid;
-  grid-template-columns: 32px 64px 72px minmax(0, 1fr);
+  grid-template-columns: 44px 50px 60px minmax(0, 1fr) 14px;
   gap: var(--sp-6);
-  align-items: baseline;
+  align-items: center;
+  width: 100%;
+  min-height: 24px;
+  padding: var(--sp-2) var(--sp-4);
+  border: 0;
+  border-radius: var(--r-4);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
   font-size: var(--fs-11);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease);
 }
 
-.mi-rmsg-seq { color: var(--text-faint, var(--text-3)); font-family: var(--font-mono); text-align: right; }
-.mi-rmsg-time { color: var(--text-faint, var(--text-3)); font-family: var(--font-mono); }
-.mi-rmsg-role { color: var(--text-3); font-weight: var(--fw-medium); }
-.mi-rmsg-body { color: var(--text-2); overflow-wrap: anywhere; }
+.mi-step-row:hover { background: var(--surface-hover); }
+.mi-step-row > .icon { color: var(--text-3); transition: rotate var(--dur) var(--ease-out); }
+.mi-step.open .mi-step-row > .icon { rotate: 90deg; }
+
+.mi-step-seq { color: var(--text-faint, var(--text-3)); font-family: var(--font-mono); font-size: 10.5px; text-align: right; font-variant-numeric: tabular-nums; }
+.mi-step-time { color: var(--text-faint, var(--text-3)); font-family: var(--font-mono); font-size: 10.5px; }
+.mi-step-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 11px; color: var(--text-2); }
+.mi-step-text.is-ui { font-family: var(--font-ui); font-size: var(--fs-11); }
+
+.mi-tool {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  height: 16px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: var(--fw-semibold);
+  line-height: 16px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mi-tool-bash { background: var(--amber-soft); color: var(--amber); }
+.mi-tool-read { background: var(--blue-soft); color: var(--blue); }
+.mi-tool-grep { background: var(--green-soft); color: var(--green); }
+.mi-tool-accent, .mi-tool-think { background: var(--accent-soft); color: var(--accent); }
+.mi-tool-plain { background: var(--surface-2); color: var(--text-3); }
+
+.mi-step-detail {
+  display: grid;
+  gap: var(--sp-4);
+  margin: var(--sp-2) 0 var(--sp-6) calc(44px + 50px + 60px + var(--sp-6) * 3);
+  padding: var(--sp-6) var(--sp-8);
+  border: 1px solid var(--border-subtle, var(--border));
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+}
+
+.mi-step-detail pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 .mi-link {
   padding: 0;
@@ -992,6 +1149,8 @@
 .mi-mention-hint { margin: 4px 0 0; padding: 6px 8px 2px; border-top: 1px solid var(--border-subtle, var(--border)); font-size: var(--fs-11); color: var(--text-3); }
 .mi-mention-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); width: 100%; }
 .mi-mention-summary { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-11); color: var(--text-3); }
+/* Sending this comment starts another run while one is already going. */
+.mi-mention-warn { display: flex; align-items: center; gap: 4px; margin: 0; font-size: var(--fs-11); color: var(--amber); }
 .mi-mention-chips { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
 .mi-mention-chip-wrap { position: relative; }
 .mi-mention-chip {
@@ -1065,6 +1224,9 @@
 .mi-prop-value.muted { color: var(--text-3); }
 .mi-prop-value.mono { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); }
 .mi-prop-dim { color: var(--text-faint, var(--text-3)); font-size: var(--fs-11); }
+/* A note under a property control: what an active agent run means for it. */
+.mi-prop-note { color: var(--text-3); font-size: var(--fs-11); }
+.mi-prop-note.warn { color: var(--amber); }
 .mi-prop-stack { min-width: 0; display: grid; gap: var(--sp-6); }
 
 .mi-prop-select { width: 100%; min-width: 0; height: 28px; font-size: var(--fs-12); }
@@ -1240,8 +1402,9 @@
   .mi-output-runs { margin-left: 0; }
   .mi-reply-target { margin-left: 0; }
   .mi-run-grid { grid-template-columns: minmax(0, 1fr); }
-  .mi-rmsg { grid-template-columns: 28px 58px minmax(0, 1fr); }
-  .mi-rmsg-time { display: none; }
+  .mi-step-row { grid-template-columns: 44px 56px minmax(0, 1fr) 14px; }
+  .mi-step-time { display: none; }
+  .mi-step-detail { margin-left: 0; }
 }
 
 /* 项目关联：列表跟随当前项目时的标记，以及未关联时的提示 */

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MulticaComment, MulticaIssueSummary, MulticaOperation, StudioClient } from "@omp-studio/client-contract";
+import type { MulticaComment, MulticaIssueSummary, MulticaOperation, MulticaRun, StudioClient } from "@omp-studio/client-contract";
 import { buildTaskBrief, claimBlockReason, claimTitle, CLAIM_EXECUTOR, planClaimSteps, runClaim } from "./multicaClaim";
 
 const receipts = new Map<string, unknown>();
@@ -79,6 +79,14 @@ describe("claimBlockReason", () => {
     expect(claimBlockReason({ ...base, issue: { ...ISSUE, status: "in_progress" } })).toBe("status");
     expect(claimBlockReason({ ...base, me: undefined })).toBe("no-user");
   });
+
+  it("keeps a claim off while an agent run is executing, whoever the issue is assigned to", () => {
+    const mine = { ...ISSUE, assigneeId: ME, assigneeType: "member", status: "in_progress" };
+    expect(claimBlockReason({ ...base, issue: mine })).toBeUndefined();
+    expect(claimBlockReason({ ...base, issue: mine, agentRunning: true })).toBe("agent-running");
+    // Assigned to an agent, the assignment itself names the reason; the bar adds that it is running.
+    expect(claimBlockReason({ ...base, issue: { ...ISSUE, assigneeId: "a-1", assigneeType: "agent" }, agentRunning: true })).toBe("assigned-to-agent");
+  });
 });
 
 describe("planClaimSteps", () => {
@@ -111,6 +119,18 @@ describe("runClaim", () => {
     const host = fakeHost(ISSUE, { reRead: { ...ISSUE, assigneeId: "u-other", assigneeType: "member", status: "in_progress" } });
     const outcome = await runClaim({ client: host.client, issue: ISSUE, me: ME, bound: false, project: PROJECT });
     expect(outcome).toMatchObject({ ok: false, reason: "assigned-to-other" });
+    expect(host.writes).toEqual([]);
+  });
+
+  it("writes nothing when a run started since the panel last read", async () => {
+    const host = fakeHost(ISSUE);
+    const running: MulticaRun = {
+      id: "run-1", issueId: "issue-1", agentId: "a-1", status: "running", createdAt: "", dispatchedAt: null, startedAt: "", completedAt: null, error: null,
+      attempt: 1, maxAttempts: 2, kind: "direct", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: null, triggerSummary: null,
+      runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "mw",
+    };
+    const outcome = await runClaim({ client: host.client, issue: ISSUE, me: ME, bound: false, project: PROJECT, readRuns: async () => [running] });
+    expect(outcome).toMatchObject({ ok: false, reason: "agent-running" });
     expect(host.writes).toEqual([]);
   });
 

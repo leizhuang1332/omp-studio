@@ -270,7 +270,7 @@ export const previewMulticaComments: MulticaCommentPage = {
 };
 
 export const previewMulticaAgents: readonly MulticaAgent[] = [
-  { id: "preview-agent-1", name: "资深 Java 工程师", description: "Backend fixes and reviews", status: "idle", provider: "oms", runtimeId: null, visibility: "private" },
+  { id: "preview-agent-1", name: "资深 Java 工程师", description: "Backend fixes and reviews", status: "working", provider: "oms", runtimeId: null, visibility: "private" },
   { id: "preview-agent-2", name: "Docs helper", description: "Writes and edits documentation", status: "idle", provider: "claude", runtimeId: "preview-runtime-1", visibility: "workspace" },
 ];
 
@@ -312,9 +312,41 @@ export const previewMulticaRuns: readonly MulticaRun[] = [
     prepareLeaseSupported: true,
     workspaceId: WORKSPACE_ID,
   },
+  // A run in flight: assigned work the daemon is executing, with no comment to hang on yet.
+  {
+    id: "preview-run-2",
+    issueId: "preview-issue-1",
+    agentId: "preview-agent-1",
+    status: "running",
+    createdAt: "2026-12-17T09:00:00+08:00",
+    dispatchedAt: "2026-12-17T09:00:00+08:00",
+    startedAt: "2026-12-17T09:00:05+08:00",
+    completedAt: null,
+    error: null,
+    attempt: 1,
+    maxAttempts: 2,
+    kind: "direct",
+    executionMode: "normal",
+    priority: 0,
+    initiatorName: "陈伟伟",
+    triggerCommentId: null,
+    triggerSummary: null,
+    runtimeId: null,
+    relativeWorkDir: "multica_workspaces/preview/demo-12/workdir",
+    canSupplement: true,
+    startClaimSupported: true,
+    prepareLeaseSupported: true,
+    workspaceId: WORKSPACE_ID,
+  },
 ];
 
 export const previewMulticaRunMessages: readonly MulticaRunMessage[] = [
   { seq: 1, taskId: "preview-run-1", issueId: "preview-issue-1", type: "system", content: "Task started: DEMO-12", createdAt: "2026-12-16T20:47:06+08:00", occurredAt: "2026-12-16T20:47:06+08:00" },
-  { seq: 2, taskId: "preview-run-1", issueId: "preview-issue-1", type: "assistant", content: "Inspecting the import parser and its validation path.", createdAt: "2026-12-16T20:47:30+08:00", occurredAt: "2026-12-16T20:47:30+08:00" },
+  { seq: 2, taskId: "preview-run-1", issueId: "preview-issue-1", type: "thinking", content: "Inspecting the import parser and its ", createdAt: "2026-12-16T20:47:10+08:00", occurredAt: "2026-12-16T20:47:10+08:00" },
+  { seq: 3, taskId: "preview-run-1", issueId: "preview-issue-1", type: "thinking", content: "validation path.", createdAt: "2026-12-16T20:47:10+08:00", occurredAt: "2026-12-16T20:47:10+08:00" },
+  { seq: 4, taskId: "preview-run-1", issueId: "preview-issue-1", type: "tool_use", content: "", tool: "Read", callId: "call-1", input: { file_path: "src/import/statementParser.ts" }, createdAt: "2026-12-16T20:47:12+08:00", occurredAt: "2026-12-16T20:47:12+08:00" },
+  { seq: 5, taskId: "preview-run-1", issueId: "preview-issue-1", type: "tool_result", content: "", tool: "Read", callId: "call-1", output: "export function parseRow(row: RawRow): ParsedRow | undefined { ... }", createdAt: "2026-12-16T20:47:13+08:00", occurredAt: "2026-12-16T20:47:13+08:00" },
+  { seq: 6, taskId: "preview-run-1", issueId: "preview-issue-1", type: "tool_use", content: "", tool: "Bash", callId: "call-2", input: { command: "npm test -- statementParser" }, createdAt: "2026-12-16T20:47:20+08:00", occurredAt: "2026-12-16T20:47:20+08:00" },
+  { seq: 7, taskId: "preview-run-1", issueId: "preview-issue-1", type: "tool_result", content: "", tool: "Bash", callId: "call-2", output: "All 12 tests passed.", createdAt: "2026-12-16T20:47:30+08:00", occurredAt: "2026-12-16T20:47:30+08:00" },
+  { seq: 8, taskId: "preview-run-1", issueId: "preview-issue-1", type: "text", content: "Inspecting the import parser and its validation path.", createdAt: "2026-12-16T20:47:30+08:00", occurredAt: "2026-12-16T20:47:30+08:00" },
 ];

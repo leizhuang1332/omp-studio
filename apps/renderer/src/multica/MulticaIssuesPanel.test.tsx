@@ -127,7 +127,19 @@ const REAL_ISSUE = {
   position: 0, workspaceId: "ws",
 };
 
-function realClient(options: { commentsGate?: () => Promise<void>; suppressAgentRun?: boolean; extraComments?: Array<Record<string, unknown>>; runs?: Array<Record<string, unknown>>; refreshedRuns?: Array<Record<string, unknown>> } = {}) {
+const RUN_FIELDS = {
+  issueId: "issue-1", agentId: "a1", createdAt: "2026-12-17T00:00:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null,
+  attempt: 1, maxAttempts: 2, executionMode: "normal", priority: 0, initiatorName: null, runtimeId: null, relativeWorkDir: null,
+  canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws",
+};
+
+/** The runs the fixture issue already has: one answered a comment, one was a direct run. Both finished. */
+const DEFAULT_RUNS: Array<Record<string, unknown>> = [
+  { ...RUN_FIELDS, id: "r1", status: "completed", output: "Run finished", kind: "comment", triggerCommentId: "c2", triggerSummary: "See [@Agent One](mention://agent/a1)" },
+  { ...RUN_FIELDS, id: "r2", status: "completed", createdAt: "2026-12-17T00:01:00+08:00", output: "Bootstrap run", kind: "direct", triggerCommentId: null, triggerSummary: null },
+];
+
+function realClient(options: { commentsGate?: () => Promise<void>; suppressAgentRun?: boolean; extraComments?: Array<Record<string, unknown>>; runs?: Array<Record<string, unknown>>; refreshedRuns?: Array<Record<string, unknown>>; messages?: Array<Record<string, unknown>> } = {}) {
   const counts: Record<string, number> = {};
   const inputs: Array<{ name: string; input: Record<string, unknown> }> = [];
   const listeners = new Set<(event: unknown) => void>();
@@ -189,14 +201,11 @@ function realClient(options: { commentsGate?: () => Promise<void>; suppressAgent
         return { items: [root, ...comments.filter(comment => comment.id !== root.id && threadRoot(comment).id === root.id)], threadId: root.id };
       }
       case "multica.issues.runs":
-        return { runs: input.refresh === true && options.refreshedRuns !== undefined ? options.refreshedRuns : options.runs ?? [
-          { id: "r1", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:00:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null, output: "Run finished", attempt: 1, maxAttempts: 2, kind: "comment", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: "c2", triggerSummary: "See [@Agent One](mention://agent/a1)", runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws" },
-          { id: "r2", issueId: "issue-1", agentId: "a1", status: "completed", createdAt: "2026-12-17T00:01:00+08:00", dispatchedAt: null, startedAt: null, completedAt: null, error: null, output: "Bootstrap run", attempt: 1, maxAttempts: 2, kind: "direct", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: null, triggerSummary: null, runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "ws" },
-        ] };
+        return { runs: input.refresh === true && options.refreshedRuns !== undefined ? options.refreshedRuns : options.runs ?? DEFAULT_RUNS };
       case "multica.issues.labels.list": return { labels: [] };
       case "multica.issues.subscribers.list": return { subscribers: [] };
       case "multica.issues.pullRequests.list": return { pullRequests: [] };
-      case "multica.issues.runMessages.list": return { messages: [{ seq: 1, taskId: "r1", issueId: "issue-1", type: "assistant", content: "Run log line", createdAt: "2026-12-17T00:00:01+08:00", occurredAt: null }] };
+      case "multica.issues.runMessages.list": return { messages: options.messages ?? [{ seq: 1, taskId: "r1", issueId: "issue-1", type: "assistant", content: "Run log line", createdAt: "2026-12-17T00:00:01+08:00", occurredAt: null }] };
       case "multica.labels.list": return { labels: [] };
       case "multica.runtimes.list": return { runtimes: [] };
       case "multica.agents.list": return { agents: [{ id: "a1", name: "Agent One", description: "", status: "idle", provider: "claude", runtimeId: null, visibility: "workspace" }] };
@@ -205,7 +214,7 @@ function realClient(options: { commentsGate?: () => Promise<void>; suppressAgent
       default: throw new Error(`unexpected query ${name}`);
     }
   });
-  const command = vi.fn(async (name: string, input: { kind?: string; workspaceId?: string; assigneeId?: string; priority?: string; noStart?: boolean; parentId?: string; body?: string; suppressAgentIds?: readonly string[] } = {}) => {
+  const command = vi.fn(async (name: string, input: { kind?: string; workspaceId?: string; assigneeId?: string; priority?: string; status?: string; noStart?: boolean; parentId?: string; body?: string; suppressAgentIds?: readonly string[] } = {}) => {
     const requestId = `req-${++sequence}`;
     let result: unknown;
     if (name === "multica.execute" && input.kind === "issue.comment.add") {
@@ -215,6 +224,9 @@ function realClient(options: { commentsGate?: () => Promise<void>; suppressAgent
     } else if (name === "multica.execute" && input.kind === "issue.update") {
       issue = { ...issue, ...(input.priority === undefined ? {} : { priority: input.priority }) };
       result = { operation: "issue.update", message: "Updated", issue };
+    } else if (name === "multica.execute" && input.kind === "issue.status") {
+      issue = { ...issue, ...(input.status === undefined ? {} : { status: input.status }) };
+      result = { operation: "issue.status", message: "Status changed", issue };
     } else if (name === "multica.execute" && input.kind === "issue.assign") {
       issue = { ...issue, assigneeId: input.assigneeId ?? null, assigneeType: input.assigneeId === undefined ? null : "agent" };
       result = { operation: "issue.assign", message: "Assigned", issue };
@@ -421,6 +433,189 @@ it("refreshes a single reply in place without collapsing the thread, run details
   expect(fake.counts["multica.issues.get"]).toBe(1);
 });
 
+// ---------- 运行中：看不出任务正在被执行，就会被改派、再派发或再 @ 一次 ----------
+
+/** A direct run the daemon is executing right now: no trigger comment and no result yet. */
+const RUNNING_RUN = {
+  ...RUN_FIELDS, id: "r3", status: "running", kind: "direct", triggerCommentId: null, triggerSummary: null,
+  createdAt: "2026-12-17T00:02:00+08:00", dispatchedAt: "2026-12-17T00:02:00+08:00", startedAt: "2026-12-17T00:02:01+08:00",
+  initiatorName: "Member One", canSupplement: true,
+};
+/** `RUN_POLL_MS` in MulticaIssuesPanel.tsx. */
+const RUN_POLL_MS = 25_000;
+
+async function openWithRun(runs: Array<Record<string, unknown>>, options: { startOnAssign?: boolean } = {}) {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  if (options.startOnAssign === true) localStorage.setItem("omp.multica.assignStart", "1");
+  const fake = realClient({ runs });
+  const view = renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  expect(await screen.findByRole("status", { name: "Agent 正在执行这个任务" })).toBeTruthy();
+  return { fake, view };
+}
+
+it("shows a run that is still going and has no comment yet in the detail head and above the activity feed", async () => {
+  const { fake, view } = await openWithRun([DEFAULT_RUNS[0]!, RUNNING_RUN]);
+
+  // The agent catalog loads after the list, so the chip names the agent once it has arrived.
+  const chip = screen.getByRole("status", { name: "Agent 正在执行这个任务" });
+  await waitFor(() => expect(chip.textContent).toContain("Agent One"));
+  expect(chip.textContent).toContain("执行中");
+  const strip = screen.getByRole("region", { name: "进行中的运行" });
+  expect(within(strip).getByRole("button", { name: /正在运行/ })).toBeTruthy();
+  // Created + two comments + the run that answered one of them + the run in flight.
+  expect(screen.getByText("5 条动态")).toBeTruthy();
+  // A second worker cannot be queued from here.
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "派给 Agent" })).toHaveProperty("disabled", true));
+  expect(screen.getByText("Agent 正在执行这个任务，不能再派一次。")).toBeTruthy();
+
+  // The same state in English, switched in place.
+  view.rerender(<I18nProvider forcedLanguage="en"><PreviewModeProvider switchEnabled>
+    <MulticaIssuesPanel client={fake.client} visible />
+  </PreviewModeProvider></I18nProvider>);
+  const english = await screen.findByRole("status", { name: "An agent is running this issue" });
+  expect(english.textContent).toContain("running");
+  expect(screen.getByRole("region", { name: "Active run" })).toBeTruthy();
+});
+
+it("puts a finished run without a trigger comment on the comment its agent posted while it ran", async () => {
+  const agentComment = {
+    id: "c3", parentId: null, authorId: "a1", authorType: "agent", body: "Review report saved",
+    sourceTaskId: null, createdAt: "2026-12-17T00:03:00+08:00", updatedAt: "2026-12-17T00:03:00+08:00",
+    replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [],
+  };
+  // The same agent posted this before the run started: it belongs to an earlier run.
+  const earlierComment = { ...agentComment, id: "c4", body: "Earlier note", createdAt: "2026-12-17T00:01:30+08:00", updatedAt: "2026-12-17T00:01:30+08:00" };
+  const finished = { ...RUNNING_RUN, status: "completed", completedAt: "2026-12-17T00:04:00+08:00", output: "Review report saved" };
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient({ extraComments: [agentComment, earlierComment], runs: [finished] });
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  expect(await screen.findByText("Earlier note")).toBeTruthy();
+
+  const card = document.getElementById("mi-comment-c3")!;
+  expect(within(card).getByRole("button", { name: /完成了运行/ })).toBeTruthy();
+  expect(card.querySelector(".mi-output-runs")?.nextElementSibling?.className).toBe("mi-comment-inset");
+  expect(document.getElementById("mi-comment-c4")!.querySelector(".mi-output-runs")).toBeNull();
+  expect(screen.queryByRole("status", { name: "Agent 正在执行这个任务" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "进行中的运行" })).toBeNull();
+});
+
+it("keeps an active run current while it is shown, and rereads the issue when the run ends", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const runs = [DEFAULT_RUNS[0]!, { ...RUNNING_RUN }];
+    const fake = realClient({ runs });
+    renderReal(fake.client);
+    fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+    expect(await screen.findByRole("status", { name: "Agent 正在执行这个任务" })).toBeTruthy();
+    const runReads = () => fake.inputs.filter(entry => entry.name === "multica.issues.runs");
+    expect(runReads()).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(RUN_POLL_MS);
+    expect(runReads()).toHaveLength(2);
+    // Read through the Host's cache, so windows watching the same issue share one CLI call.
+    expect(runReads()[1]!.input).toEqual({ issueId: "issue-1" });
+
+    // The run ends. Its agent posts the result and sets the status on the way out, so both are reread.
+    runs.splice(0, runs.length, DEFAULT_RUNS[0]!, { ...RUNNING_RUN, status: "completed", completedAt: "2026-12-17T00:04:00+08:00" });
+    await vi.advanceTimersByTimeAsync(RUN_POLL_MS);
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Agent 正在执行这个任务" })).toBeNull());
+    expect(screen.queryByRole("region", { name: "进行中的运行" })).toBeNull();
+    expect(fake.inputs.filter(entry => entry.name === "multica.issues.get" && entry.input.refresh === true)).toHaveLength(1);
+    expect(fake.inputs.filter(entry => entry.name === "multica.issues.comments.list" && entry.input.refresh === true)).toHaveLength(1);
+
+    // A failed attempt is often retried right away: one more forced look, then quiet.
+    await vi.advanceTimersByTimeAsync(RUN_POLL_MS);
+    expect(runReads()).toHaveLength(4);
+    expect(runReads()[3]!.input).toEqual({ issueId: "issue-1", refresh: true });
+    await vi.advanceTimersByTimeAsync(RUN_POLL_MS * 2);
+    expect(runReads()).toHaveLength(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("stops refreshing a run while the tab is hidden and reads at once when it is back", async () => {
+  let hidden = false;
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const fake = realClient({ runs: [DEFAULT_RUNS[0]!, RUNNING_RUN] });
+    renderReal(fake.client);
+    fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+    expect(await screen.findByRole("status", { name: "Agent 正在执行这个任务" })).toBeTruthy();
+    const runReads = () => fake.inputs.filter(entry => entry.name === "multica.issues.runs").length;
+    expect(runReads()).toBe(1);
+
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(RUN_POLL_MS * 2);
+    expect(runReads()).toBe(1);
+
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    // Back in view, the run is read at once instead of after another whole interval.
+    await waitFor(() => expect(runReads()).toBe(2));
+  } finally {
+    vi.useRealTimers();
+    delete (document as { hidden?: boolean }).hidden;
+  }
+});
+
+it("closing an issue asks first while an agent is still running it", async () => {
+  const { fake } = await openWithRun([DEFAULT_RUNS[0]!, RUNNING_RUN]);
+  fireEvent.click(screen.getByRole("combobox", { name: "状态" }));
+  fireEvent.click(screen.getByRole("option", { name: "已完成" }));
+
+  const confirm = await screen.findByRole("alert");
+  expect(confirm.textContent).toContain("改成「已完成」不会停止它");
+  expect(fake.command).not.toHaveBeenCalled();
+  fireEvent.click(within(confirm).getByRole("button", { name: "仍要改" }));
+  await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", {
+    kind: "issue.status", issueId: "issue-1", status: "done", noStart: true,
+  }));
+
+  // A status that leaves the issue open is written straight away, once the first write has settled.
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "状态" })).toHaveProperty("disabled", false));
+  expect(screen.getByRole("combobox", { name: "状态" }).textContent).toContain("已完成");
+  fireEvent.click(screen.getByRole("combobox", { name: "状态" }));
+  fireEvent.click(screen.getByRole("option", { name: "进行中" }));
+  await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", {
+    kind: "issue.status", issueId: "issue-1", status: "in_progress", noStart: true,
+  }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("a comment that mentions an agent asks first while a run is active", async () => {
+  const { fake } = await openWithRun([DEFAULT_RUNS[0]!, RUNNING_RUN]);
+  await waitFor(() => expect(fake.counts["multica.agents.list"] ?? 0).toBe(1), { timeout: 2000 });
+  const editor = commentEditor();
+  typeComment(editor, "@Agent");
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(editor.querySelector('[data-mention-chip="agent:a1"]')).toBeTruthy());
+  expect(screen.getByText("已有 Agent 在执行，发送会再排一次运行。")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "发送评论" }));
+  const confirm = await screen.findByRole("alert");
+  expect(fake.command).not.toHaveBeenCalled();
+  fireEvent.click(within(confirm).getByRole("button", { name: "仍要发送" }));
+  await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", expect.objectContaining({
+    kind: "issue.comment.add", issueId: "issue-1", body: "[@Agent One](mention://agent/a1) ",
+  })));
+});
+
+it("keeps agents out of the assignee list while assigning one would start a second run", async () => {
+  const { fake } = await openWithRun([DEFAULT_RUNS[0]!, RUNNING_RUN], { startOnAssign: true });
+  await waitFor(() => expect(fake.counts["multica.members.list"] ?? 0).toBe(1), { timeout: 2000 });
+  expect(screen.getByText("有 Agent 在执行，暂时不能把任务派给 Agent 或小队。")).toBeTruthy();
+  fireEvent.click(screen.getByRole("combobox", { name: "指派" }));
+  expect(screen.queryByRole("option", { name: /Agent One/ })).toBeNull();
+  expect(screen.getByRole("option", { name: /Member One/ })).toBeTruthy();
+});
+
 it("expands run messages on demand and changes priority through issue.update", async () => {
 
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
@@ -439,6 +634,77 @@ it("expands run messages on demand and changes priority through issue.update", a
   fireEvent.click(priority!);
   fireEvent.click(screen.getByRole("option", { name: "高" }));
   await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", { kind: "issue.update", issueId: "issue-1", priority: "high" }));
+});
+
+const MESSAGE_FIELDS = { taskId: "r1", issueId: "issue-1", occurredAt: null };
+
+it("renders run messages as steps: tool calls keep their arguments, results fold into the call, and thinking folds into one row", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient({ messages: [
+    { ...MESSAGE_FIELDS, seq: 1, type: "thinking", content: "Let me ", createdAt: "2026-12-17T00:00:01+08:00" },
+    { ...MESSAGE_FIELDS, seq: 2, type: "thinking", content: "check.", createdAt: "2026-12-17T00:00:01+08:00" },
+    { ...MESSAGE_FIELDS, seq: 3, type: "tool_use", content: "", tool: "Bash", callId: "call-1", input: { command: "git status --short" }, createdAt: "2026-12-17T00:00:02+08:00" },
+    { ...MESSAGE_FIELDS, seq: 4, type: "tool_result", content: "", tool: "Bash", callId: "call-1", output: " M apps/renderer/src/a.ts", createdAt: "2026-12-17T00:00:03+08:00" },
+    { ...MESSAGE_FIELDS, seq: 5, type: "tool_use", content: "", tool: "Read", callId: "call-2", input: { file_path: "docs/prd.md" }, createdAt: "2026-12-17T00:00:04+08:00" },
+    { ...MESSAGE_FIELDS, seq: 6, type: "text", content: "All done.", createdAt: "2026-12-17T00:00:05+08:00" },
+  ] });
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: /完成了运行/ }));
+  fireEvent.click(screen.getByRole("button", { name: /展开消息记录/ }));
+
+  expect(await screen.findByText("思考片段 2 条")).toBeTruthy();
+  expect(screen.getByText("git status --short")).toBeTruthy();
+  expect(screen.getByText("docs/prd.md")).toBeTruthy();
+  expect(screen.getByText("All done.")).toBeTruthy();
+  // The tool result is folded into the call that produced it, not a row of its own.
+  expect(screen.getAllByText("Bash")).toHaveLength(1);
+  expect(document.querySelectorAll(".mi-step")).toHaveLength(4);
+
+  fireEvent.click(screen.getByRole("button", { name: /Bash.*git status --short/ }));
+  expect(screen.getByText(/"command": "git status --short"/)).toBeTruthy();
+  expect(screen.getByText(/M apps\/renderer\/src\/a\.ts/)).toBeTruthy();
+});
+
+it("shows only the newest steps of a long run until the earlier ones are asked for", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const messages = Array.from({ length: 12 }, (_, index) => ({
+    ...MESSAGE_FIELDS, seq: index + 1, type: "text", content: `Step ${index + 1}`, createdAt: "2026-12-17T00:00:01+08:00",
+  }));
+  const fake = realClient({ messages });
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: /完成了运行/ }));
+  fireEvent.click(screen.getByRole("button", { name: /展开消息记录/ }));
+
+  expect(await screen.findByText("Step 12")).toBeTruthy();
+  expect(screen.queryByText("Step 3")).toBeNull();
+  expect(screen.getAllByText("12 个步骤").length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button", { name: /显示前面的 3 个步骤/ }));
+  expect(await screen.findByText("Step 1")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /显示前面的/ })).toBeNull();
+});
+
+it("folds a run's field grid while keeping its messages reachable", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: /完成了运行/ }));
+  expect(screen.getByText("发起人")).toBeTruthy();
+  const toggle = screen.getByRole("button", { name: "运行信息" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+  fireEvent.click(toggle);
+  expect(screen.queryByText("发起人")).toBeNull();
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByRole("button", { name: /展开消息记录/ })).toBeTruthy();
+
+  fireEvent.click(toggle);
+  expect(await screen.findByText("发起人")).toBeTruthy();
 });
 
 it("a comment write reuses the returned issue instead of re-fetching detail", async () => {

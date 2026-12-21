@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState, type ComponentProps } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { MulticaIssueBinding, MulticaIssueSummary, MulticaLinkWriteInput, MulticaOperation, MulticaProjectLink, StudioClient } from "@omp-studio/client-contract";
+import type { MulticaAgent, MulticaIssueBinding, MulticaIssueSummary, MulticaLinkWriteInput, MulticaOperation, MulticaProjectLink, MulticaRun, StudioClient } from "@omp-studio/client-contract";
 import { createComposerDraftBook, type ComposerDraftBook } from "../composer/draftStore";
 import { snapshotFromText } from "../composer/serialize";
 import { emptySnapshot } from "../composer/types";
@@ -77,11 +78,27 @@ function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOp
 }
 
 const startSeededChat = vi.fn<StartSeededChat>(() => "draft-1");
-const tree = (client: StudioClient, state: MulticaIssueSummary, preview: boolean, onIssueChanged: (next: MulticaIssueSummary) => void = () => {}) =>
+const tree = (client: StudioClient, state: MulticaIssueSummary, preview: boolean, onIssueChanged: (next: MulticaIssueSummary) => void = () => {}, extra: Partial<ComponentProps<typeof MulticaClaimBar>> = {}) =>
   <I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
     <MulticaClaimBar client={client} issue={state} comments={[]} me={ME} multicaWorkspaceId="mw" agents={[]} authorName={id => id}
-      preview={preview} onIssueChanged={onIssueChanged} />
+      preview={preview} onIssueChanged={onIssueChanged} {...extra} />
   </PreviewModeProvider></I18nProvider>;
+
+/** A direct run the daemon is executing right now. */
+const RUNNING_RUN: MulticaRun = {
+  id: "run-1", issueId: "issue-1", agentId: "a-1", status: "running", createdAt: "", dispatchedAt: null, startedAt: "", completedAt: null, error: null,
+  attempt: 1, maxAttempts: 2, kind: "direct", executionMode: "normal", priority: 0, initiatorName: null, triggerCommentId: null, triggerSummary: null,
+  runtimeId: null, relativeWorkDir: null, canSupplement: false, startClaimSupported: true, prepareLeaseSupported: true, workspaceId: "mw",
+};
+const AGENTS: readonly MulticaAgent[] = [
+  { id: "a-1", name: "Agent One", description: "", status: "working", provider: "claude", runtimeId: null, visibility: "workspace" },
+];
+
+/** The bar inside a parent that keeps the issue the bar reports back. */
+function RunningClaim({ client, initial }: { client: StudioClient; initial: MulticaIssueSummary }) {
+  const [current, setCurrent] = useState(initial);
+  return tree(client, current, false, setCurrent, { activeRun: RUNNING_RUN, agents: AGENTS });
+}
 
 beforeEach(() => {
   receipts.clear();
@@ -107,6 +124,47 @@ it("keeps the claim off an issue an agent is assigned to, and says why", async (
   expect(await screen.findByRole("button", { name: "认领" })).toHaveProperty("disabled", true);
   expect(screen.getByText(/已指派给 Agent「a-1」，会由 daemon 无人值守执行/)).toBeTruthy();
   expect(host.writes).toEqual([]);
+});
+
+it("while an agent is running the issue, the bar says so, keeps a second worker off, and asks before reassigning", async () => {
+  const assigned = issue({ assigneeId: "a-1", assigneeType: "agent", status: "in_progress" });
+  const host = fakeHost(assigned);
+  multicaLinks().arm({ client: host.client, preview: false });
+  render(<RunningClaim client={host.client} initial={assigned} />);
+  // The static copy promised the daemon "will" run it; this one says it is running now.
+  expect(await screen.findByText(/Agent「a-1」正在执行这个任务/)).toBeTruthy();
+  expect(screen.queryByText(/会由 daemon 无人值守执行/)).toBeNull();
+  expect(screen.getByRole("button", { name: "认领" })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("combobox", { name: "派给 Agent" })).toHaveProperty("disabled", true);
+  expect(screen.getByText("Agent 正在执行这个任务，不能再派一次。")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "改派给我" }));
+  const confirm = await screen.findByRole("alert");
+  expect(confirm.textContent).toContain("仍要改派给我");
+  expect(host.writes).toEqual([]);
+  fireEvent.click(within(confirm).getByRole("button", { name: "取消" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: "改派给我" })).toBeTruthy();
+  expect(host.writes).toEqual([]);
+
+  fireEvent.click(screen.getByRole("button", { name: "改派给我" }));
+  fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "确认改派" }));
+  await waitFor(() => expect(host.writes).toEqual([{ kind: "issue.assign", issueId: "issue-1", assigneeId: ME, noStart: true }]));
+  // The issue is mine now, but the agent's run did not stop with the assignment: claiming stays off.
+  expect(await screen.findByText(/Agent「Agent One」仍在运行这个任务/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "认领" })).toHaveProperty("disabled", true);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("without a run in flight the reassignment is written at once, as before", async () => {
+  const assigned = issue({ assigneeId: "a-1", assigneeType: "agent" });
+  const host = fakeHost(assigned);
+  multicaLinks().arm({ client: host.client, preview: false });
+  render(tree(host.client, assigned, false, () => {}, { agents: AGENTS }));
+  fireEvent.click(await screen.findByRole("button", { name: "改派给我" }));
+  await waitFor(() => expect(host.writes).toEqual([{ kind: "issue.assign", issueId: "issue-1", assigneeId: ME, noStart: true }]));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("combobox", { name: "派给 Agent" })).toHaveProperty("disabled", false);
 });
 
 it("preview keeps the claim off with an honest reason", async () => {

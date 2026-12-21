@@ -1,6 +1,7 @@
-import type { MulticaComment, MulticaIssueSummary, MulticaOperation, SessionHistoryEntry, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { MulticaComment, MulticaIssueSummary, MulticaOperation, MulticaRun, SessionHistoryEntry, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { locateHistoryEntry } from "../sessionLifecycle";
 import { executeMultica } from "./multicaLink";
+import { isRunActive } from "./multicaRunActivity";
 
 /**
  * Claiming a Multica issue for the person at the keyboard.
@@ -22,6 +23,8 @@ export type ClaimBlock =
   /** An agent or squad is assigned: the daemon will run it. */
   | "assigned-to-agent"
   | "assigned-to-other"
+  /** An agent run is executing this issue, whoever it is assigned to: claiming would put two workers on it. */
+  | "agent-running"
   | "status"
   /** The signed-in member is not known, so there is nobody to assign to. */
   | "no-user";
@@ -36,6 +39,8 @@ export function claimBlockReason(input: {
   readonly bound: boolean;
   /** The local project the issue's Multica project is linked to. */
   readonly project: { readonly unavailable: boolean } | undefined;
+  /** An agent run is executing the issue now. */
+  readonly agentRunning?: boolean | undefined;
 }): ClaimBlock | undefined {
   const { issue } = input;
   if (input.project === undefined) return "unlinked";
@@ -43,6 +48,8 @@ export function claimBlockReason(input: {
   if (input.bound) return "bound";
   const mine = issue.assigneeId !== null && issue.assigneeId === input.me;
   if (!mine && (issue.assigneeType === "agent" || issue.assigneeType === "squad")) return "assigned-to-agent";
+  // After a reassign the issue is mine, but the agent's run did not stop with the assignment.
+  if (input.agentRunning === true) return "agent-running";
   if (!mine && issue.assigneeId !== null) return "assigned-to-other";
   // An issue already in progress under my name is one I started: a failed write or an unbind must not lock it.
   if (issue.status !== "backlog" && issue.status !== "todo" && !(issue.status === "in_progress" && mine)) return "status";
@@ -92,12 +99,15 @@ export async function runClaim(input: {
   readonly me: string;
   readonly bound: boolean;
   readonly project: { readonly unavailable: boolean } | undefined;
+  /** Reads the issue's runs once more before the first write; a run that started since the panel last read is caught there. */
+  readonly readRuns?: (() => Promise<readonly MulticaRun[]>) | undefined;
   readonly onEvent?: ((event: ClaimEvent) => void) | undefined;
 }): Promise<ClaimOutcome> {
   // Claiming writes three times; the issue must still be claimable when the first write lands.
   const fresh = (await input.client.query("multica.issues.get", { issueId: input.issue.id, refresh: true })).issue;
   const reason = claimBlockReason({ issue: fresh, me: input.me, bound: input.bound, project: input.project });
   if (reason !== undefined) return { ok: false, reason, issue: fresh };
+  if (input.readRuns !== undefined && (await input.readRuns()).some(isRunActive)) return { ok: false, reason: "agent-running", issue: fresh };
   const steps = planClaimSteps(fresh, input.me);
   let issue = fresh;
   for (const step of steps) {

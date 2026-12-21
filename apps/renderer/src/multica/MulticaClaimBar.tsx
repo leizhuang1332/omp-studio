@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { MulticaAgent, MulticaComment, MulticaIssueSummary, StudioClient } from "@omp-studio/client-contract";
+import type { MulticaAgent, MulticaComment, MulticaIssueSummary, MulticaRun, StudioClient } from "@omp-studio/client-contract";
 import { AppSelect } from "../AppSelect";
 import { hostErrorMessage } from "../hostError";
 import { Icon } from "../icons";
@@ -23,9 +23,11 @@ const ORDER: readonly ClaimStepKind[] = ["assign", "status", "executor"];
  * Claim: assign it to the signed-in member, set it in progress, mark who
  * handles it, then open a conversation in the linked local project with the
  * task in the composer. Nothing is sent until the user sends it. Assigning to
- * an agent is the other lane: the Multica daemon runs it unattended.
+ * an agent is the other lane: the Multica daemon runs it unattended. While a
+ * run of that lane is executing, the bar says so and keeps a second worker off
+ * the issue.
  */
-export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceId, agents, authorName, preview, onIssueChanged }: {
+export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceId, agents, authorName, preview, onIssueChanged, activeRun, readRuns, onRunStarted }: {
   client: StudioClient;
   issue: MulticaIssueSummary;
   comments: readonly MulticaComment[];
@@ -36,6 +38,12 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
   authorName: (id: string) => string;
   preview: boolean;
   onIssueChanged: (issue: MulticaIssueSummary) => void;
+  /** The agent run executing the issue now, when there is one. */
+  readonly activeRun?: MulticaRun | undefined;
+  /** Reads the issue's runs once more right before a claim writes. */
+  readonly readRuns?: (() => Promise<readonly MulticaRun[]>) | undefined;
+  /** Called once a write asked Multica to start a run, so the panel can watch for it. */
+  readonly onRunStarted?: (() => void) | undefined;
 }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -61,6 +69,7 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
   const [failure, setFailure] = useState<unknown>();
   const [blocked, setBlocked] = useState<ClaimBlock>();
   const [agentPick, setAgentPick] = useState<string>();
+  const [confirmReassign, setConfirmReassign] = useState(false);
   const [delivering, setDelivering] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -77,11 +86,16 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
   useEffect(() => {
     // A different issue is a different claim.
     setSteps([]); setCurrent(undefined); setDone(new Set()); setFailure(undefined); setBlocked(undefined); setAgentPick(undefined);
+    setConfirmReassign(false);
   }, [issue.id]);
+  // Once the run is over there is nothing a reassignment would run alongside.
+  useEffect(() => { if (activeRun === undefined) setConfirmReassign(false); }, [activeRun]);
 
   const linksReady = state.status === "ready" || state.status === "error";
   const project = link === undefined ? undefined : { unavailable: local.get(String(link.workspaceId))?.unavailable === true };
-  const reason = !linksReady ? undefined : claimBlockReason({ issue, me, bound: binding !== undefined, project });
+  const running = activeRun !== undefined;
+  const runAgentName = activeRun === undefined ? "" : agents.find(agent => agent.id === activeRun.agentId)?.name ?? activeRun.agentId;
+  const reason = !linksReady ? undefined : claimBlockReason({ issue, me, bound: binding !== undefined, project, agentRunning: running });
   const continuing = reason === undefined && issue.status === "in_progress" && binding === undefined;
 
   const reasonText = (code: ClaimBlock): string => {
@@ -89,7 +103,14 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
       case "unlinked": return copy("这个任务所属的 Multica 项目还没有关联本地项目。先在侧栏把一个本地项目关联到它。", "No local project is linked to this issue's Multica project yet. Link one from the sidebar first.");
       case "unavailable": return copy("关联的本地项目目录不可用。", "The linked local project's folder is unavailable.");
       case "bound": return copy("已经有一条对话在做这个任务。", "A conversation already works on this issue.");
-      case "assigned-to-agent": return copy(`已指派给 Agent「${issue.assigneeId === null ? "" : authorName(issue.assigneeId)}」，会由 daemon 无人值守执行。要走人在环内的通道，先改派给你。`, `Assigned to agent “${issue.assigneeId === null ? "" : authorName(issue.assigneeId)}”; the Multica daemon runs it unattended. Reassign it to yourself to do it here instead.`);
+      case "assigned-to-agent": {
+        const assignee = issue.assigneeId === null ? "" : authorName(issue.assigneeId);
+        // Whether a reassignment stops the run is the server's call and not documented; only cancel-task says it interrupts one.
+        return running
+          ? copy(`Agent「${assignee}」正在执行这个任务。改派给我不保证停止这次运行；要停止，请在 Multica 取消。`, `Agent “${assignee}” is running this issue now. Reassigning it to you does not stop the run for sure; cancel it on the Multica page to stop it.`)
+          : copy(`已指派给 Agent「${assignee}」，会由 daemon 无人值守执行。要走人在环内的通道，先改派给你。`, `Assigned to agent “${assignee}”; the Multica daemon runs it unattended. Reassign it to yourself to do it here instead.`);
+      }
+      case "agent-running": return copy(`Agent「${runAgentName}」仍在运行这个任务，先等它结束或在 Multica 取消，再在这里认领。`, `Agent “${runAgentName}” is still running this issue. Wait for it to finish or cancel it on Multica before claiming it here.`);
       case "assigned-to-other": return copy(`已指派给 ${issue.assigneeId === null ? "" : authorName(issue.assigneeId)}。需要先改派给你。`, `Assigned to ${issue.assigneeId === null ? "" : authorName(issue.assigneeId)}. It has to be reassigned to you first.`);
       case "status": return copy(`状态是「${issue.status}」，只有待办和 backlog 的任务可以认领。`, `Its status is “${issue.status}”; only issues in backlog or todo can be claimed.`);
       case "no-user": return copy("读不到当前登录的成员，没法把任务指派给你。", "The signed-in member is unknown, so the issue cannot be assigned to you.");
@@ -105,6 +126,7 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
     try {
       const outcome = await runClaim({
         client: host, issue, me: me ?? "", bound: binding !== undefined, project,
+        ...(readRuns === undefined ? {} : { readRuns }),
         onEvent: event => {
           if (event.kind === "start") { setSteps(steps => [...steps, event.step]); setCurrent(event.step.kind); }
           else { setDone(done => new Set([...done, event.step.kind])); setCurrent(undefined); if (event.issue) onIssueChanged(event.issue); }
@@ -139,6 +161,7 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
     if (busy || preview || !me) return;
     setBusy(true);
     setFailure(undefined);
+    setConfirmReassign(false);
     try {
       onIssueChanged((await executeMultica(host, { kind: "issue.assign", issueId: issue.id, assigneeId: me, noStart: true })).issue ?? issue);
     } catch (cause) {
@@ -156,6 +179,7 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
       // No `noStart`: assigning to an agent is how the daemon is asked to run the issue.
       onIssueChanged((await executeMultica(host, { kind: "issue.assign", issueId: issue.id, assigneeId: agentPick, noStart: false })).issue ?? issue);
       setAgentPick(undefined);
+      onRunStarted?.();
     } catch (cause) {
       setFailure(cause);
     } finally {
@@ -203,6 +227,9 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
           : null}
       </span>
     </div> : null}
+    {claimedHere && running ? <p className="mi-claim-note" role="status">
+      {copy(`Agent「${runAgentName}」也在执行这个任务，对话里的改动会和它冲突。`, `Agent “${runAgentName}” is also working on this issue; changes in the conversation may collide with it.`)}
+    </p> : null}
 
     <div className="mi-claim-actions">
       <button type="button" className="btn small primary" disabled={!canClaim} onClick={() => void claim()}>
@@ -210,7 +237,7 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
         {claimedHere ? copy("已认领", "Claimed") : continuing ? copy("继续", "Continue") : copy("认领", "Claim")}
       </button>
       {!claimedHere ? <AppSelect className="mi-claim-agent" aria-label={copy("派给 Agent", "Assign to an agent")}
-        value={agentPick ?? ""} disabled={preview || busy || agents.length === 0}
+        value={agentPick ?? ""} disabled={preview || busy || agents.length === 0 || running}
         onChange={event => setAgentPick(event.target.value === "" ? undefined : event.target.value)}>
         <option value="">{copy("派给 Agent…", "Assign to an agent…")}</option>
         {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
@@ -222,6 +249,9 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
       <button type="button" className="btn small" disabled={busy} onClick={() => void assignToAgent()}>{copy("派给", "Assign")}</button>
       <button type="button" className="btn small outline" disabled={busy} onClick={() => setAgentPick(undefined)}>{copy("取消", "Cancel")}</button>
     </p> : null}
+    {running && !preview && !claimedHere ? <p className="mi-claim-note" role="status">
+      {copy("Agent 正在执行这个任务，不能再派一次。", "An agent is already running this issue; it cannot be assigned again.")}
+    </p> : null}
 
     {!claimedHere ? <p className="mi-claim-reason">
       {!linksReady ? copy("正在读取项目关联…", "Reading project links…")
@@ -230,8 +260,14 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
             : onStartSeededChat === undefined ? copy("当前连接不支持打开新对话。", "This connection cannot open a new conversation.")
               : copy("指派给你、改为进行中、写入执行者标记。前两步带 --no-start，不会触发 Agent 运行。", "Assigns it to you, sets it in progress and marks the executor. The first two carry --no-start, so no agent run starts.")}
       {reason === "assigned-to-other" && me ? <button type="button" className="btn small outline" disabled={busy} onClick={() => void takeOver()}>{copy("改派给我", "Reassign to me")}</button> : null}
-      {reason === "assigned-to-agent" && me ? <button type="button" className="btn small outline" disabled={busy} onClick={() => void takeOver()}>{copy("改派给我", "Reassign to me")}</button> : null}
+      {reason === "assigned-to-agent" && me && !confirmReassign ? <button type="button" className="btn small outline" disabled={busy}
+        onClick={() => running ? setConfirmReassign(true) : void takeOver()}>{copy("改派给我", "Reassign to me")}</button> : null}
     </p> : null}
+    {reason === "assigned-to-agent" && me && confirmReassign ? <div className="mi-confirm" role="alert">
+      {copy("改派不会主动停止 Agent 运行，它结束时还会追加评论、可能改写状态。仍要改派给我？", "Reassigning does not stop the agent run: it will still add its comment and may set the status when it finishes. Reassign to me anyway?")}
+      <button type="button" className="btn small" disabled={busy} onClick={() => void takeOver()}>{copy("确认改派", "Reassign anyway")}</button>
+      <button type="button" className="btn small outline" disabled={busy} onClick={() => setConfirmReassign(false)}>{copy("取消", "Cancel")}</button>
+    </div> : null}
 
     {steps.length > 0 ? <ol className="mi-claim-progress" aria-label={copy("认领进度", "Claim progress")}>
       {ORDER.filter(kind => steps.some(step => step.kind === kind)).map(kind => <li key={kind} data-state={done.has(kind) ? "done" : current === kind ? "running" : "waiting"}>
