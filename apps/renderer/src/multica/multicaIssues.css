@@ -412,26 +412,6 @@
   letter-spacing: 0.02em;
 }
 
-/* Section title that toggles its body, like the properties rail toggle. */
-.mi-section-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-4);
-  margin: 0 0 var(--sp-8);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-3);
-  font: inherit;
-  font-size: var(--fs-11);
-  font-weight: var(--fw-semibold);
-  letter-spacing: 0.02em;
-  cursor: pointer;
-}
-
-.mi-section-toggle:hover { color: var(--text); }
-.mi-section-toggle[aria-expanded="false"] { margin-bottom: 0; }
-
 .mi-section-head {
   display: flex;
   align-items: center;
@@ -494,6 +474,142 @@
   gap: var(--sp-4);
   margin-top: var(--sp-4);
 }
+
+/* ---------- Document card ----------
+   The issue description and structured replies read as a formal document:
+   a quiet header (doc icon, one line of meta; a reply quote shares that line
+   with the meta on the right), a folded two-line preview, and a document body
+   whose headings, tables and inline code are restyled. */
+.mi-doc {
+  border: 1px solid var(--border-subtle, var(--border));
+  border-radius: var(--r-8);
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.mi-doc:hover { border-color: var(--border-strong); }
+
+.mi-doc-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  width: 100%;
+  padding: var(--sp-8) var(--sp-12);
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.mi-doc-head:hover { background: var(--surface-hover); }
+
+.mi-doc-ic { flex: none; display: inline-flex; color: var(--text-3); }
+
+.mi-doc-title { min-width: 0; flex: 1 1 auto; display: grid; gap: 1px; }
+.mi-doc-title.has-quote { display: flex; align-items: center; gap: var(--sp-8); }
+.mi-doc-meta { min-width: 0; color: var(--text-3); font-size: var(--fs-11); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mi-doc-meta b { color: var(--text-2); font-weight: var(--fw-medium); }
+.mi-doc-title.has-quote .mi-doc-meta { flex: none; text-align: right; }
+.mi-doc-quote {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-left: var(--sp-6);
+  border-left: 2px solid var(--border);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mi-doc-quote b { color: var(--text-2); font-weight: var(--fw-medium); }
+.mi-doc-chev { flex: none; display: inline-flex; color: var(--text-3); }
+
+.mi-doc-preview {
+  margin: 0;
+  padding: 0 var(--sp-12) var(--sp-2);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: 1.65;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mi-doc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  padding: var(--sp-6) var(--sp-12) var(--sp-10);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.mi-doc-more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+.mi-doc-more:hover { text-decoration: underline; }
+
+.mi-doc-body {
+  padding: var(--sp-10) var(--sp-12) var(--sp-12);
+  border-top: 1px solid var(--border-subtle, var(--border));
+}
+
+.mi-doc-body > .mi-doc-foot {
+  margin-top: var(--sp-12);
+  padding: var(--sp-8) 0 0;
+  border-top: 1px dashed var(--border-subtle, var(--border));
+}
+
+/* Markdown inside the card: small section headings with an accent bar, calmer
+   text, and tables that keep the rounded shell with row rules only. */
+.mi-doc-body .mi-doc-md .convo-md { color: var(--text-2); line-height: 1.7; }
+.mi-doc-body .convo-md > :first-child { margin-top: 0; }
+.mi-doc-body .convo-md > :last-child { margin-bottom: 0; }
+.mi-doc-body .convo-md :is(h1, h2, h3, h4, h5, h6) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 16px 0 8px;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+.mi-doc-body .convo-md :is(h1, h2, h3, h4, h5, h6)::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.mi-doc-body .convo-md p { margin: 0 0 var(--sp-8); color: var(--text-2); font-size: var(--fs-12); line-height: 1.7; }
+.mi-doc-body .convo-md :is(ul, ol) { margin: 0 0 var(--sp-8); padding-inline-start: 18px; color: var(--text-2); font-size: var(--fs-12); line-height: 1.65; }
+.mi-doc-body .convo-md li + li { margin-top: var(--sp-4); }
+.mi-doc-body .convo-md strong { color: var(--text); font-weight: var(--fw-semibold); }
+.mi-doc-body .convo-md .chip-code { padding: 1px 5px; border-radius: var(--r-4); background: var(--accent-soft); color: var(--accent); }
+.mi-doc-body .md-table-wrap { border-radius: var(--r-6); }
+.mi-doc-body .md-table-wrap th { color: var(--text-3); }
 
 /* Linked PR */
 .mi-pr-list { display: grid; gap: var(--sp-6); }
@@ -1377,7 +1493,7 @@
 .mi-state-icon { color: var(--text-3); }
 .mi-state strong { color: var(--text); font-size: var(--fs-14); font-weight: var(--fw-semibold); }
 
-/* Narrow detail: stack the properties under the main column. */
+/* Narrow detail: the properties rail sits above the main column. */
 @container (max-width: 960px) {
   .mi-detail-grid { grid-template-columns: minmax(0, 1fr); }
   .mi-rail {

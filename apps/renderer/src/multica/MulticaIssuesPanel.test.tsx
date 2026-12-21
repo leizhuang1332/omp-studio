@@ -56,10 +56,11 @@ it("renders issue prose as Markdown, folds long comment bodies, and keeps fold s
   fireEvent.click(await screen.findByRole("button", { name: /DEMO-12/ }));
   expect(await screen.findByRole("heading", { name: "Reconcile bank statement import failures" })).toBeTruthy();
   const description = () => document.querySelector<HTMLElement>(".mi-detail-main > .mi-section:first-child")!;
-  const descriptionToggle = () => within(description()).getByRole("button", { name: "描述" });
+  const descriptionToggle = () => within(description()).getByRole("button", { name: /任务描述/ });
 
-  // Description starts expanded and toggles from its title row.
+  // Description is a document card: starts expanded and folds from its header.
   expect(descriptionToggle().getAttribute("aria-expanded")).toBe("true");
+  expect(within(description()).getByText("任务描述")).toBeTruthy();
   expect(Array.from(description().querySelectorAll("strong"), node => node.textContent))
     .toEqual(["Import history", "stored with its parser error"]);
   expect(description().querySelector("table")).toBeTruthy();
@@ -67,6 +68,7 @@ it("renders issue prose as Markdown, folds long comment bodies, and keeps fold s
   expect(descriptionToggle().getAttribute("aria-expanded")).toBe("false");
   expect(description().querySelector("table")).toBeNull();
   expect(description().querySelector("strong")).toBeNull();
+  expect(within(description()).getByRole("button", { name: "展开全文" })).toBeTruthy();
   fireEvent.click(descriptionToggle());
   expect(descriptionToggle().getAttribute("aria-expanded")).toBe("true");
   expect(description().querySelector("table")).toBeTruthy();
@@ -76,10 +78,11 @@ it("renders issue prose as Markdown, folds long comment bodies, and keeps fold s
   expect(within(comment).getByRole("link", { name: "import log" }).getAttribute("href")).toBe("https://multica.example/logs/BATCH-2026-1216-04");
   expect(within(comment).queryByRole("button", { name: "展开全文" })).toBeNull();
   fireEvent.click(within(comment).getByRole("button", { name: "展开 1 条回复" }));
-  // A long reply folds to one plain summary line; opening it renders Markdown.
+  // A structured reply folds into a document card with a plain summary; opening it renders Markdown.
   const fold = await within(comment).findByRole("button", { name: "展开全文" });
-  expect(fold.textContent).toContain("Checked the parser");
-  expect(fold.textContent).not.toContain("**");
+  const preview = comment.querySelector<HTMLElement>(".mi-doc-preview")!;
+  expect(preview.textContent).toContain("Checked the parser");
+  expect(preview.textContent).not.toContain("**");
   expect(within(comment).queryByText("before")).toBeNull();
   fireEvent.click(fold);
   expect((await within(comment).findByText("before")).tagName).toBe("STRONG");
@@ -89,18 +92,18 @@ it("renders issue prose as Markdown, folds long comment bodies, and keeps fold s
   fireEvent.click(descriptionToggle());
   view.rerender(previewPanel("en"));
   expect(await screen.findByText("Multica issues")).toBeTruthy();
-  expect(within(description()).getByRole("button", { name: "Description" }).getAttribute("aria-expanded")).toBe("false");
+  expect(within(description()).getByRole("button", { name: /Issue description/ }).getAttribute("aria-expanded")).toBe("false");
   expect(within(comment).getByRole("button", { name: "Show less" }).getAttribute("aria-expanded")).toBe("true");
   view.rerender(previewPanel("zh"));
   expect(await screen.findByText("Multica 工单")).toBeTruthy();
-  expect(within(description()).getByRole("button", { name: "描述" }).getAttribute("aria-expanded")).toBe("false");
+  expect(within(description()).getByRole("button", { name: /任务描述/ }).getAttribute("aria-expanded")).toBe("false");
   expect(within(comment).getByRole("button", { name: "收起" }).getAttribute("aria-expanded")).toBe("true");
 
   // Reopening an issue starts expanded again.
   const rows = within(document.querySelector<HTMLElement>(".mi-rows")!);
   fireEvent.click(rows.getByRole("button", { name: /DEMO-11/ }));
   fireEvent.click(await rows.findByRole("button", { name: /DEMO-12/ }));
-  expect((await within(description()).findByRole("button", { name: "描述" })).getAttribute("aria-expanded")).toBe("true");
+  expect((await within(description()).findByRole("button", { name: /任务描述/ })).getAttribute("aria-expanded")).toBe("true");
 });
 
 it("real mode reads the Host and explains a missing CLI", async () => {
@@ -962,6 +965,67 @@ it("closes the picker on Escape and disables the no-start option when the CLI ca
   const skip = screen.getByRole("menuitemradio", { name: /本次不会开始/ }) as HTMLButtonElement;
   expect(skip.disabled).toBe(true);
   expect(screen.getByText("当前 Multica CLI 不支持，升级后可用")).toBeTruthy();
+});
+
+it("wraps structured or agent multi-paragraph comments in a document card and keeps short remarks as prose", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const docComment = {
+    id: "c3", parentId: null, authorId: "user-1", authorType: "member",
+    body: "## 评审结论\n\n- 第一条\n- 第二条\n- 第三条\n\n**注意**：需要复核。",
+    sourceTaskId: null, createdAt: "2026-12-17T00:02:00+08:00", updatedAt: "2026-12-17T00:02:00+08:00",
+    replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [],
+  };
+  const shortComment = { ...docComment, id: "c4", body: "Short remark." };
+  const agentReply = {
+    ...docComment, id: "c5", authorId: "a1", authorType: "agent",
+    body: "第一段结论。\n\n第二段说明。\n\n第三段收尾。",
+  };
+  const fake = realClient({ extraComments: [docComment, shortComment, agentReply] });
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+
+  const docEl = document.getElementById("mi-comment-c3")!;
+  expect(within(docEl).getByRole("button", { name: "展开全文" })).toBeTruthy();
+  expect(docEl.querySelector(".mi-doc")).toBeTruthy();
+  expect(docEl.querySelector(".mi-doc-meta")?.textContent).toContain("Fixture user");
+  // A short remark does not become a document card.
+  const shortEl = document.getElementById("mi-comment-c4")!;
+  expect(shortEl.querySelector(".mi-doc")).toBeNull();
+  expect(within(shortEl).getByText("Short remark.")).toBeTruthy();
+  // An agent's multi-paragraph reply is a document too, even without a heading.
+  const agentEl = document.getElementById("mi-comment-c5")!;
+  expect(agentEl.querySelector(".mi-doc")).toBeTruthy();
+  expect(within(agentEl).getByRole("button", { name: "展开全文" })).toBeTruthy();
+});
+
+it("puts a reply's quote into its document card header", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const reply = {
+    id: "c3", parentId: "c1", authorId: "user-2", authorType: "member", body: "What changed?",
+    sourceTaskId: null, createdAt: "2026-12-17T00:00:10+08:00", updatedAt: "2026-12-17T00:00:10+08:00",
+    replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [],
+  };
+  const nested = {
+    ...reply, id: "c4", parentId: "c3", authorId: "a1", authorType: "agent",
+    body: "## 结论\n\n第一条结论。\n\n第二条说明。\n\n第三条补充。",
+    createdAt: "2026-12-17T00:01:00+08:00", updatedAt: "2026-12-17T00:01:00+08:00",
+  };
+  const fake = realClient({ extraComments: [reply, nested] });
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  fireEvent.click(within(document.getElementById("mi-comment-c1")!).getByRole("button", { name: "展开 2 条回复" }));
+  const nestedEl = await waitFor(() => {
+    const node = document.getElementById("mi-comment-c4");
+    expect(node).toBeTruthy();
+    return node!;
+  });
+  // The quote is no longer a line of its own above the body; it shares the card header with the meta.
+  expect(nestedEl.querySelector(".mi-reply-target")).toBeNull();
+  const quote = nestedEl.querySelector(".mi-doc-quote");
+  expect(quote?.textContent).toContain("What changed?");
+  expect(nestedEl.querySelector(".mi-doc-title.has-quote")?.contains(quote!)).toBe(true);
 });
 
 // ---------- 项目关联：列表跟随当前项目 ----------

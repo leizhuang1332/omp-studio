@@ -41,7 +41,8 @@ import {
   previewMulticaSubscribers,
   previewMulticaWorkspaces,
 } from "../preview/multicaPreview";
-import { CollapsibleDescription, CollapsibleMarkdown } from "./CollapsibleMarkdown";
+import { CollapsibleMarkdown } from "./CollapsibleMarkdown";
+import { isDocWorthy, MulticaDocCard } from "./MulticaDocCard";
 import { MulticaCommentComposer } from "./MulticaCommentComposer";
 import { requestMulticaIssue, requestMulticaLink } from "./multicaNavigation";
 import { mentionsStartRun } from "./mentionToken";
@@ -1310,7 +1311,13 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
           <div className="mi-detail-grid">
             <div className="mi-detail-main">
               {/* Keyed per issue: reopening one starts from the expanded default. */}
-              <CollapsibleDescription key={issue.id} text={issue.description} />
+              <section className="mi-section" aria-label={copy("描述", "Description")}>
+                {issue.description === null || issue.description.trim() === ""
+                  ? <p className="mi-empty">{copy("没有描述。", "No description.")}</p>
+                  : <MulticaDocCard key={issue.id} text={issue.description}
+                    lead={copy("任务描述", "Issue description")} defaultOpen
+                    foldedTime={copy(`更新于 ${formatDateTime(issue.updatedAt)}`, `Updated ${formatDateTime(issue.updatedAt)}`)} />}
+              </section>
 
               <section className="mi-section" aria-label={copy("关联 PR", "Linked pull requests")}>
                 <div className="mi-section-head"><h3>{copy("关联 PR", "Linked pull requests")} <span className="mi-section-meta">{pullRequests?.length ?? 0}</span></h3></div>
@@ -1388,6 +1395,10 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                             const parentAuthor = parent === undefined ? "" : resolveName(parent.authorId, parent.authorType);
                             const quote = reply.parentId !== null && reply.parentId !== comment.id;
                             const quoteFull = parent === undefined ? "" : markdownPlainText(parent.body);
+                            const replyIsDoc = isDocWorthy(reply.body, reply.authorType);
+                            const replyQuote = quote
+                              ? { author: parentMissing ? copy("更早的评论", "an earlier comment") : parentAuthor || parent?.authorId || reply.parentId, text: parentMissing ? "" : quoteFull }
+                              : undefined;
                             const replyIsRefreshing = commentRefreshing.has(reply.id);
                             const replyRefreshError = commentRefreshErrors[reply.id];
                             return <div key={reply.id} id={`mi-comment-${reply.id}`} className="mi-comment-reply">
@@ -1410,13 +1421,16 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                               {(runsByOutput.get(reply.id) ?? []).length > 0 ? <div className="mi-output-runs">
                                 {(runsByOutput.get(reply.id) ?? []).map(run => renderRun(run))}
                               </div> : null}
-                              {quote ? <div className="mi-reply-target">
+                              {quote && !replyIsDoc ? <div className="mi-reply-target">
                                 {parentMissing
                                   ? <strong>{copy("回复更早的评论", "Replying to an earlier comment")}</strong>
                                   : <><strong>{copy("回复", "Reply to")} {parentAuthor || parent?.authorId || reply.parentId}</strong>{parent === undefined ? null : <span data-tip={quoteFull === "" ? undefined : quoteFull}>{quoteFull.slice(0, 80)}</span>}</>}
                               </div> : null}
                               <div className="mi-comment-inset">
-                                <CollapsibleMarkdown text={reply.body} />
+                                {replyIsDoc
+                                  ? <MulticaDocCard text={reply.body} lead={replyAuthor || reply.authorId} quote={replyQuote}
+                                    foldedTime={relativeTime(reply.createdAt, zh)} />
+                                  : <CollapsibleMarkdown text={reply.body} />}
                                 <div className="mi-comment-foot">
                                   <button type="button" className="mi-link" disabled={preview || busy}
                                     data-tip={preview ? copy("演示数据只读；关闭预览后可用", "Demo data is read-only; turn preview off to write") : undefined}
@@ -1471,7 +1485,10 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                           {(runsByOutput.get(comment.id) ?? []).map(run => renderRun(run))}
                         </div> : null}
                         <div className="mi-comment-inset">
-                          <CollapsibleMarkdown key={issue.id} text={comment.body} />
+                          {isDocWorthy(comment.body, comment.authorType)
+                            ? <MulticaDocCard key={issue.id} text={comment.body} lead={author || comment.authorId}
+                              foldedTime={relativeTime(comment.createdAt, zh)} />
+                            : <CollapsibleMarkdown key={issue.id} text={comment.body} />}
                           <div className="mi-comment-foot">
                             {(comment.reactions ?? []).map((reaction, index) => <span key={`${reaction.emoji}-${index}`} className="mi-reaction">{reaction.emoji} {reaction.count}</span>)}
                             {comment.resolved ? <span className="mi-resolved-flag"><Icon name="check" extra="sm" />{copy("已解决", "Resolved")}{resolver === "" ? "" : ` · ${resolver}`}</span> : null}

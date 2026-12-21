@@ -28,23 +28,6 @@ function summarize(text: string): string {
     .trim();
 }
 
-/** Issue description: the section title row toggles the Markdown body, like the properties rail. */
-export function CollapsibleDescription({ text }: { text: string | null }) {
-  const { resolvedLanguage } = useI18n();
-  const zh = resolvedLanguage === "zh";
-  const [collapsed, setCollapsed] = useState(false);
-  return <section className="mi-section" aria-label={zh ? "描述" : "Description"}>
-    <button type="button" className="mi-section-toggle" aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)}>
-      <Icon name={collapsed ? "chevron-r" : "chevron-d"} extra="sm" />
-      <span>{zh ? "描述" : "Description"}</span>
-    </button>
-    {collapsed ? null
-      : text === null || text === ""
-        ? <p className="mi-empty">{zh ? "没有描述。" : "No description."}</p>
-        : <div className="mi-markdown"><div className="mi-markdown-clip"><ContentView preset="multica-content" text={text} /></div></div>}
-  </section>;
-}
-
 /**
  * Issue prose shown as a Markdown preview. A long body folds to a single
  * summary line until expanded; the state belongs to this body, so the caller
