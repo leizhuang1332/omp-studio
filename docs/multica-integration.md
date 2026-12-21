@@ -249,6 +249,8 @@ interface MulticaSettings {
 
 ## 6. 链路 C2：认领 Multica 任务
 
+> 修订（2026-12-20）：人工认领已经实现，做法和下文不同，改成人在环内。认领后在前台新开一条对话，任务简报放进输入框，用户发送才开始；交付由用户在检查清单里确认后再写回。同时新增「项目关联」，任务和本地项目的对应靠它，不再用 `claimWorkspacePath` 一个全局路径。差异表、落点和验证计划见 [`dev-docs/multica-project-link-claim-plan.md`](../dev-docs/multica-project-link-claim-plan.md) 第 1.1 节。下文保留为自动认领（P5）的设计，`claim*` 设置字段留给它，第一期不读不写。
+
 ### 6.1 结论
 
 Multica 不能直接拉起 OMP Studio。可行且可控的方式是 OMP Studio 主动认领：

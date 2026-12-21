@@ -287,6 +287,84 @@ IdeaGit 给每个用过的仓库建一份索引（`apps/desktop/src/idea-git-ind
 - 清理：关掉 OMP Studio，删掉整个 `idea-git` 目录。下次打开面板自动重建，提交多的仓库第一次会慢一些。
 - 位置来自 `platform/desktop-paths.ts` 的 `desktopPaths().stateRoot`，由 `main.ts` 的接缝交给 `idea-git-ipc.ts`。
 
+## Multica 项目关联与任务认领
+
+把本地项目关联到 Multica 项目（新建，或选已有的），工单面板跟着当前项目走；在面板里认领一条任务，在项目里开一条预填任务简报的对话，做完后交付回 Multica。设计、与旧设计的差异和验证计划见 `dev-docs/multica-project-link-claim-plan.md`。
+
+数据只有一份本地记录：`<stateRoot>/multica/links.json`，里面是项目关联和「哪条对话在做哪个任务」。它属于本机 Host，不经过 CLI，不含 token 和任务正文。
+
+### 接缝
+
+上游文件只有插入。`Header.tsx` 那处靠在原返回语句之前加一个带会话的分支实现，原行不动。
+
+| 文件 | 锚点 | 内容 |
+|---|---|---|
+| `packages/client-contract/src/operations.ts` | 查询输入表 `multica.settings.get` 之后；查询结果表同名的之后；命令输入表 `multica.settings.set` 之后；命令结果表同名的之后 | `multica.links.list`、`multica.links.set`、`multica.links.remove`。插入 |
+| `packages/client/src/reducer.ts` | `SENSITIVE_COMMANDS` 里 `"multica.settings.set": true` 之后 | 两个链接命令记为敏感。插入 |
+| `packages/host-client-api/src/services.ts` | `HostMulticaService` 的 `setSettings` 之后 | `links`、`setLink`、`removeLink`。插入 |
+| `packages/testkit/src/fixtures.ts` | multica 查询输入和查询结果两处 | `multica.links.list` 的 fixture。插入 |
+| `apps/renderer/src/workbench/AppShell.tsx` | ① `composerDraftBook` 之后 ② `startNewChatInProject` 之后 ③ chrome 对象之后、`insertPreparedPrompt` 之前 ④ `<MoveProjectDialog …>` 挂载处之后 ⑤ import 区 | ① 给关联表接上本机 Host、监听项目菜单的 `MULTICA_LINK_EVENT`、挂绑定补全 hook、「打开任务面板」的处理 ② `startSeededChatInProject` ③ `multicaLinkStore.armShell(…)` ④ `<MulticaLinkPopover>` 和 `<MulticaLinkDialog>` ⑤ 相关 import。全部插入 |
+| `apps/renderer/src/sidebar/directory/DirectoryRowMenu.tsx` | import 区；project-head 分支的「展开 / 折叠」之后 | `<MulticaLinkMenuItem row={row} anchor={trigger} />`。插入 |
+| `apps/renderer/src/sidebar/directory/ProjectHeaderRow.tsx` | import 区；`.project-flags` 里告警图标之后 | `<MulticaProjectBadge …>`。插入 |
+| `apps/renderer/src/conversationWorkspace/Header.tsx` | import 区；`ConversationFloatingHeader` 的返回语句之前 | 会话有 id 时头部多一个交付按钮。插入 |
+| `apps/renderer/src/i18n/locales/zh.ts`、`en.ts` | `forkExt` 段开头 | `forkExt.multica.*`，是项目菜单项和禁用原因的文案。插入 |
+
+`WorkbenchCanvas.tsx`、`workbench/types.ts` 没有改：面板自己从 `useExecutionTarget()` 读当前项目，shell 的两个回调经关联表登记，不穿过工作台。
+
+Multica 工单面板和嵌入页早先的接缝没有登记过，这里补上，都是插入：
+
+- `packages/client-contract/src/operations.ts` 的 `multica.*` 名字；`packages/client-contract/src/git.ts` 的 `OperationProgress.domain` 加 `multica`（这一处改了已有行）。
+- `packages/client/src/reducer.ts` 的 `SENSITIVE_COMMANDS`；`packages/host-client-api/src/facade.ts` 的 `#multica` 域；`packages/host-client-api/src/facade/shared.ts` 的 `multicaProgress`；`packages/host-client-api/src/read-models.ts` 的 `mul_` 脱敏；`packages/testkit/src/fixtures.ts`。
+- `apps/desktop/src/host-factory.ts` 创建并注入服务；`apps/desktop/src/git-process.ts` 的 `domain` 联合和 `mul_` 脱敏。
+- `apps/renderer/src/NavRail.tsx`、`SecondaryPage.tsx`、`workbench/shellState.ts`、`secondaryPanels.ts` 的 `multica` 路由；`dock/{types,model,toolGroups,windowTint}.ts`、`panels/registry.ts`、`dock/DockLauncher.tsx` 的 `multica-issues` 面板；`workbench/WorkbenchCanvas.tsx` 的面板挂载；`managed-browser` 的 `space-ensure`；词典 `nav.multica`。
+
+### fork 自有文件
+
+| 文件 | 职责 |
+|---|---|
+| `apps/desktop/src/multica-links-store.ts` | 本地记录的唯一读写和校验：读、存、删、按草稿找绑定；临时文件加 rename 写入，损坏的文件先备份成 `.bak` |
+| `apps/desktop/src/multica-service.ts`（已有） | 多了 `links`、`setLink`、`removeLink`，以及 `multica.execute` 的 `project.create`、`project.resource.add` 两个分支 |
+| `packages/client-contract/src/multica.ts`（已有） | 多了两种写操作、关联与绑定的类型、链接表的输入输出 |
+| `packages/host-client-api/src/facade/multica.ts`（已有） | 多了三个名字的分发 |
+| `apps/renderer/src/multica/multicaLinksStore.ts` | 每个窗口一份的关联表快照（`useMulticaLinks()`）；shell 在这里接上本机 Host，并登记「打开预填对话」和「选中会话」两个回调 |
+| `apps/renderer/src/multica/multicaLink.ts` | 关联的步骤：检测远端、查同名项目、新建或选已有、保存关联、重试挂载；都是纯函数加一次 CLI 调用 |
+| `apps/renderer/src/multica/MulticaLinkDialog.tsx`、`multicaLink.css` | 「关联 Multica 项目」对话框，两个页签 |
+| `apps/renderer/src/multica/MulticaLinkPopover.tsx` | 已关联项目的操作浮层：打开任务面板、在 Multica 打开、重试挂载、解除关联 |
+| `apps/renderer/src/multica/MulticaLinkMenuItem.tsx` | 侧栏项目菜单的那一项，经窗口事件请 shell 打开对话框或浮层 |
+| `apps/renderer/src/multica/MulticaProjectBadge.tsx` | 项目行上的 `M` / `!` 标记 |
+| `apps/renderer/src/multica/multicaClaim.ts` | 认领：七种不能认领的原因、还差哪几步写入、先重读再写、任务简报 |
+| `apps/renderer/src/multica/MulticaClaimBar.tsx` | 工单详情里的认领、派给 Agent、关联对话卡片 |
+| `apps/renderer/src/multica/useMulticaIssueBindingSync.ts` | 对话首次发送后把会话 id 补进绑定，并把会话标题设成「编号 标题」。会话 id 是在草稿簿调用 `bindSession` 的那一刻拿到的：给草稿簿的 `bindSession` 包一层，每个簿只包一次 |
+| `apps/renderer/src/multica/multicaDeliver.ts`、`MulticaDeliverDialog.tsx`、`MulticaDeliverButton.tsx` | 交付：提交、推送、合并请求三项检查，评论和状态写回 Multica |
+| `apps/renderer/src/multica/multicaExternalUrl.ts` | 在应用外打开一个地址（从工单面板里提出来的） |
+| `apps/renderer/src/preview/multicaPreview.ts`（已有） | 多了 `previewMulticaLinks` |
+| `apps/desktop/test/multica-links-store.test.ts`、`multica-service.test.ts` | Host 测试 |
+| `apps/renderer/src/multica/{multicaLink.test.ts,MulticaLinkDialog.test.tsx,multicaClaim.test.ts,multicaClaimBar.test.tsx,multicaDeliver.test.tsx,MulticaIssuesPanel.test.tsx}`、`sidebar/directory/__tests__/multicaLink.test.tsx` | 界面测试 |
+
+### 依赖的上游符号
+
+除词典键外，这些名字改了都会被类型检查发现：
+
+- **对话**：`AppShell.tsx` 的 `startNewChatInProject`、`beginDockDraft`、`mdi.store.openFromDirectory`、`openUnifiedProject`、`chrome.onSelectThread`、`dock.store.openIn`；`composer/draftStore.ts` 的 `sessionComposerDraftBook`、`ComposerDraftBook.set` 和 `bindSession`；`composer/serialize.ts` 的 `snapshotFromText`；`sessionLifecycle.ts` 的 `locateHistoryEntry`；命令 `session.history.rename`。
+- **草稿簿可以被包一层**（只有事实，没有类型）：`useMulticaIssueBindingSync.ts` 把草稿簿对象的 `bindSession` 换成自己的函数，所以依赖三件事——草稿簿是普通对象、没有被 freeze；所有绑定草稿和会话的调用都走这个公开方法（现在有 6 处：`AppShell.tsx` 4 处、`composer/outbox.ts` 1 处、`WorkbenchCanvas.tsx` 1 处）；方法体只用闭包变量，不依赖 `this`。上游把草稿簿冻结、改成 class 的私有方法，或者在内部直接调闭包里的绑定逻辑，绑定就拿不到会话 id，任务卡会一直停在「发送后开始」。
+- **停靠草稿的归属**（只有约定，没有类型）：停靠模式下 `dockSelectionRef.current.session` 形如 `draft:<key>`，`key` 就是草稿簿的 owner。`AppShell.tsx` 里 `beginDockDraft` 和另外三处拼这个前缀；上游换了写法，认领后的对话会打开但没有预填文本。
+- **目录与工作台**：`DirectoryRowMenu.tsx` 的 `trigger`、`MenuItem`；`sidebar/directory/types.ts` 的 `ProjectHeaderRow`；`workspaces/ExecutionTargets.tsx` 的 `useExecutionTarget` 和它的 `targetCatalogs`；`conversationWorkspace/Header.tsx` 的 `useConversationView`、`view.document.ref.sessionId`、`ConversationHeaderStatus.tone`。
+- **界面组件**：`AppSelect`、`workspaces/sshParts.tsx` 的 `SshSegmented`、`fileBrowser/FileBrowserChrome.tsx` 的 `Popover` 和 `MenuEntries`。
+- **读模型**：`git.remotes.list`、`git.repository.get`、`git.execute` 的 `push`、`multica.issues.get`、`multica.projects.list`、`multica.issues.pullRequests.list`。
+- **样式**（不会报错，只会掉样式）：`.modal-backdrop`、`.create-project-*`、`.btn`、`.mi-banner`、`.project-flags`、`.input`、`.spinner`。
+
+### 约定
+
+- 只支持本机项目。SSH / WSL 目标上的项目，菜单项禁用并说明原因。
+- Renderer 不直接请求 Multica，也不读 token；CLI 仍是唯一出口，每种写操作一次调用。认领的指派和改状态带 `--no-start`，不触发 Agent 运行。
+- 新建项目只发标题。远端和默认分支由紧随的 `project.resource.add` 挂上；重复挂返回的冲突当成功处理。
+- 徽标只是标记，不响应点击：上游项目行在悬停时会藏起标记、显示动作按钮，所以关联的操作放在行菜单里。
+- 预览读 `previewMulticaLinks`；关联确认、认领、交付在预览下一律禁用并写明原因。预览下认领不会预填对话。
+- 交付对话框不代建合并请求，只打开 forge 的新建页；GitHub 打开比较页，由用户选基准分支。
+- 绑定拿不到会话 id 时无法事后补：发送时草稿记录已经删了，草稿和会话的对应只存在于 `bindSession` 那一刻。所以任务卡上有「解除绑定」，只删本地记录，不动 Multica 上的任务；解除后重新认领不重复任何写入，只开一条新对话。
+- 任务在进行中、指派给当前用户时可以再认领：写入中途失败后的重试，以及解除绑定之后，都靠这一条。
+- 测试不在 `scripts/core-suites.mjs` 的核心名单里。desktop 构建后跑 `node --test apps/desktop/dist/test/multica-*.test.js`；在 `apps/renderer` 下跑 `npx vitest run src/multica src/sidebar/directory/__tests__/multicaLink.test.tsx`。改了词典跑 `i18n.test.ts`。
+
 ## 对话小地图换皮
 
 把对话左侧小地图的外观换成图2 的样子（原型 A 档，只换皮）：轨道透明，圆点改成左对齐的灰色短横线，只有错误保留红色；不画参考线；视口指示从灰块改成贴轨道右缘的细线，仍然可拖；底部工具保留，改成不显眼的样式；悬停卡改成「标题 + 摘要」。设计与验证记录见 `dev-docs/conversation-minimap-skin-plan.md`，决策见 `adrs/009`。

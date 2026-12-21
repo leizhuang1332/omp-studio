@@ -1,0 +1,650 @@
+# Multica 项目关联与任务认领开发计划
+
+状态：第一期（P0 到 P8）已实现，待手测；实施中和本计划的差异见第 12 节
+日期：2026-12-20
+范围：项目关联（新建或选已有）、工单面板跟随项目、人工认领（前台预填对话）、交付、失败按步恢复
+不包含：自动认领 worker、steer、`local_directory` 资源、SSH / WSL 项目、接力（第 11 节，二期）
+前置：[`multica-integration.md`](../docs/multica-integration.md)（链路 A、B 已实现；它的第 6 节链路 C2 是本计划要修订的旧设计）。交互原型在 `tmp/multica-claim-prototype.html`，不入库；它的 27 步引导流程和本计划第 3 节对应，步骤编号在文中直接引用。`tmp/` 会被清理，要长期保留原型就把它挪进 `dev-docs/`。
+
+## 1. 结论
+
+这套功能由两个需求合成：把 omp-studio 的项目同步到 Multica，在 omp-studio 里认领 Multica 的任务。两者的交点是一个本地记录，叫项目关联。同步创建它，认领消费它：认领时靠它知道对话该开在哪个本地项目，面板靠它知道该显示哪个 Multica 项目的任务。
+
+本计划实现原型的 A 到 D 四组流程。认领是一条人在环内的通道：认领后在项目里新建对话并预填任务简报，用户发送才开始；回合结束后由用户在清单里确认再交付。它和 Multica 自己的 Agent 通道并存，按任务选。
+
+### 1.1 与 `multica-integration.md` 第 6 节的差异
+
+旧设计把认领做成 Host 里的 worker。本计划保留它的一致性约束，改掉执行方式：
+
+| 项 | 旧设计（第 6 节） | 本计划 | 理由 |
+|---|---|---|---|
+| 认领后的会话 | 后台 `openContextSession`，`core.prompt` 自动开始 | 前台新对话，预填任务简报，用户发送 | 这条通道的价值是人在环内；需求模糊的任务要先改范围 |
+| 交付 | 回合结束自动评论并改待评审 | 会话头部的「交付」打开清单，用户确认后写回 | 交付前要提交、推送、建合并请求，自动评论会漏掉这些 |
+| 指派 | 只写 metadata，不改 assignee | 指派给当前用户，另写 `executor=omp-studio` | Multica 的「我的任务」和看板按指派人工作。指派给成员不会触发 agent run，和 6.8 的「指派保持人类」一致 |
+| 工作区 | 设置里的 `claimWorkspacePath`，全局一个路径 | 项目关联表，按任务所属的 Multica 项目找本地项目 | 一个路径只能对应一个项目 |
+| 本地记录 | `claims.json`，带阶段的状态机 | `links.json`，只有关联和绑定 | 没有自动执行，就不需要 running、stale、lost 这些阶段 |
+| 审批、并发上限、超时、steer | 6.5 到 6.7 | 不做 | 会话在前台，用户自己处理 |
+
+保留的部分：
+
+- 只走 CLI 和 issue metadata，不把 omp-studio 注册成 Multica runtime。
+- 状态和指派的写操作默认带 `--no-start`。
+- 认领前先重读任务。
+- 不和 daemon 抢执行，而且更严：指派给 Agent 的任务，认领按钮直接禁用。旧设计允许在「agent 的 runtime 不在本机、daemon 已停、没有活跃运行」三种情况下认领，这些放宽第一期不做。
+- 状态走向不变：进行中，到待评审、阻塞或退回待办，只是每一步由用户触发。
+- 写入的评论不带 `mention://agent` 和 `mention://squad`。
+
+`MulticaSettings` 里的 `autoClaim` 和 `claim*` 字段第一期不读不写，留给旧设计的 P5。
+
+### 1.2 和原型不一致的地方
+
+- 对话框里没有描述框。原因见 4.1。
+- 执行者标记的键是 `executor`，沿用旧设计 6.2 的名字；原型里写的是 `omp_studio`。
+- 侧栏会话行不加任务徽标。会话标题本身以任务编号开头，已经能认出来。
+- 「派给 Agent」复用面板已有的指派操作，不另做一套。
+
+## 2. 已核实的事实
+
+### 2.1 omp-studio 侧
+
+- 项目只是登记的一个目录。`WorkspaceRecord`（`packages/client-contract/src/read-models.ts:476`）只有 `workspaceId`、`name`、`root`、`lastOpenedAt`、`active`、`unavailable`，没有描述、状态和远端地址。
+- 工作区登记表按规范路径复用 id。同一路径移除后再登记，`workspaceId` 不变，见 `packages/studio-host/src/workspace-registry.ts` 的 `upsertByPath`。
+- `multica.execute` 现有的 11 种写操作都是 issue 级，没有 project 级。每种操作对应一次 CLI 调用。
+- `MulticaCli`（`apps/desktop/src/multica-cli.ts`）只用 `spawn(command, argv)`，正文写在私有工作目录的文件里。读超时 20 秒，写超时 60 秒。
+- `apps/desktop/src/multica-service.ts` 有读缓存和写后失效，`projects:` 前缀的缓存 60 秒。
+- 仓库远端用 `git.remotes.list` 读（`packages/client-contract/src/git.ts:117` 的 `GitRemoteRecord`），只看工作区根仓库。当前分支在 `git.repository.get` 的 `branch`。fork 给 `git.repository.get` 和 `git.execute` 加的 `repositoryPath` 没有加到 `git.remotes.list`。
+- 在前台给项目新建对话是 `apps/renderer/src/workbench/AppShell.tsx:2239` 的 `startNewChatInProject`。多窗口模式走 `mdi.store.openFromDirectory({ targetId, workspaceId, draftId })`，停靠模式走同文件 357 行的 `beginDockDraft`。
+- 草稿文本存在草稿簿里：`sessionComposerDraftBook(targetId, preview).set(owner, snapshot, meta)`。纯文本转快照用 `snapshotFromText`（`apps/renderer/src/composer/serialize.ts:105`）。
+- 会话改名是 `session.history.rename`（`apps/renderer/src/history/useSessionRename.ts:107`）。
+- 判断会话是否在运行用 `residentIsRunning`（`apps/renderer/src/sidebar/threadRunning.ts:18`）。
+- 对话头部的动作槽在 `apps/renderer/src/conversationWorkspace/Header.tsx:110`，是 `ConversationChromeSurface` 的 `actions`。
+- GitHub 有创建合并请求的操作 `pr.create`（`packages/client-contract/src/git.ts:293`）。GitLab 只有读，`HostGitLabService` 只有 `query`。
+
+### 2.2 Multica 侧
+
+以下是按已安装的 CLI（`release-33dc9840`）和本机 multica 源码核对的：
+
+- `multica project create --title … --repo <url>`。`--repo` 可以重复，用来挂 `github_repo` 资源。返回带 `id` 的项目 JSON。
+- `multica project resource add <id> --type github_repo --url <url> --default-branch-hint <branch> --label <text>`。
+- 没有 `issue claim` 命令。Multica 里的「认领」是 daemon 内部领取排队任务的动作，CLI 不暴露。
+- 资源类型只有 `github_repo` 和 `local_directory`。
+- 建项目只校验登录，member 可以建。标题不查重。同一个资源重复挂到同一个项目返回 409。
+- 项目状态是 `planned`、`in_progress`、`paused`、`completed`、`cancelled`，默认 `planned`。
+- `project create` 的描述只有 `--description` 参数，没有 `--description-file`。
+- `issue assign` 和 `issue status` 有 `--no-start`。`issue metadata set` 不会触发运行。
+- 项目页的路由是 `/:workspaceSlug/projects/:id`，来自本机 multica 源码的 `apps/desktop/src/renderer/src/routes.tsx:171`，和面板已有的任务链接同构。没有在浏览器里实测。
+- daemon 跑 agent 时，会话文件由它自己管理，路径在 `~/.multica/pi-sessions/`（`docs/multica-bidirectional.md` 2.2 的探针结果）。omp-studio 的历史目录按会话头里的 `cwd` 归属会话（`packages/studio-host/src/session-catalog.ts:186`），看不到这些会话。这是第 11 节的接力只能重建上下文的原因。
+- 本机 multica 源码的 `CLI_AND_DAEMON.md` 把 `omp` 列为 daemon 支持的 agent。`docs/multica-bidirectional.md` 2.1 在 2026-12-17 探到的 family 名单里没有 `omp`。已安装的 daemon 是否支持 `omp` 没有验证。
+
+## 3. 总体设计
+
+### 3.1 两个本地记录
+
+都存在 `<stateRoot>/multica/links.json`，带版本号，临时文件加 rename 写入。
+
+```ts
+interface MulticaLinksFile {
+  readonly version: 1;
+  readonly projects: readonly MulticaProjectLink[];  // 本地项目对应哪个 Multica 项目
+  readonly issues: readonly MulticaIssueBinding[];   // 哪条对话在做哪个任务
+}
+
+interface MulticaProjectLink {
+  readonly workspaceId: WorkspaceId;
+  readonly multicaWorkspaceId: string; // Multica 工作区 id
+  readonly projectId: string;          // Multica 项目 id，CLI 返回的 id
+  readonly via: "created" | "existing";
+  readonly resources: readonly MulticaLinkResource[];
+  readonly warning?: "remote";         // 远端没挂上。有值时徽标显示 !。只存代码，文案由 Renderer 生成
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+interface MulticaLinkResource {
+  readonly type: "github_repo";
+  readonly url: string;
+  readonly branchHint?: string;
+}
+
+interface MulticaIssueBinding {
+  readonly issueId: string;            // CLI 返回的 id
+  readonly issueKey: string;           // 显示用，如 SPM-412
+  readonly issueTitle: string;
+  readonly multicaWorkspaceId: string;
+  readonly workspaceId: WorkspaceId;   // 对话所在的本地项目
+  readonly draftId: string;            // 认领时就有
+  readonly sessionId?: string;         // 首次发送后才有
+  readonly createdAt: string;
+  readonly deliveredAt?: string;
+}
+```
+
+约定：
+
+- 一个本地项目只对应一个 Multica 项目，键是 `workspaceId`。一个 Multica 项目可以被多个本地项目关联。
+- 记录里不存 token，不存 issue 正文。
+- 文件损坏时先把原文件备份成 `.bak`，再当空表起步，沿用 `apps/desktop/src/repo-pool-store.ts` 的做法。
+
+### 3.2 流程与命令
+
+每一步后面标的是原型里的步骤编号。
+
+**A 关联项目**
+
+1. 项目行右键菜单多一项「关联 Multica 项目…」。A1、A2
+2. 对话框有两个页签。「新建」的标题默认是项目名，资源自动带出 `git.remotes.list` 里 `origin` 的地址和当前分支。「选已有」列出当前 Multica 工作区的项目，可以勾选补挂远端。A2
+3. 新建页签顶部查重。`multica.projects.list` 里有同名项目就提示，并提供一步到位的「关联已有」。A3
+4. 新建是两次 CLI 调用：先 `project create`，只带标题；再 `project resource add` 挂远端和默认分支。不在 `project create` 里用 `--repo`：那样第二次调用会因为是同一个资源而返回 409，默认分支就写不进去。第二次失败时关联照常保存，`warning` 设为 `"remote"`，徽标显示 `!`。A5
+5. 浮层里的「重试」只重做 `project resource add`。A6
+
+**B 面板跟随项目**
+
+1. 面板的项目筛选默认是当前项目关联的 Multica 项目。B1
+2. 当前项目没有关联时，面板顶部给一行提示和「关联当前项目」按钮，打开的是同一个对话框。B2、B3
+3. 用户手动改过筛选后以手动为准。`workspaceId` 变化时恢复跟随。B5
+
+**C 认领**
+
+1. 认领按钮可用的条件有四个：任务状态是 `backlog` 或 `todo`；没有指派或指派给当前用户；没有绑定对话；任务所属的 Multica 项目已关联到一个可用的本地项目。其余情况禁用，原因写在按钮下面。C4
+2. 点认领先重读任务，发 `multica.issues.get` 并带 `refresh`。读到的状态不满足条件就停，不写任何东西。F3
+3. 三次写入。每一步先看读模型里是否已经满足，满足就跳过：
+
+   | 步骤 | 已满足的条件 | 命令 |
+   |---|---|---|
+   | 指派给你 | `assigneeId` 是当前用户 | `issue assign <id> --to-id <我> --no-start` |
+   | 状态改进行中 | `status` 是 `in_progress` | `issue status <id> in_progress --no-start` |
+   | 写执行者标记 | metadata 的 `executor` 是 `omp-studio` | `issue metadata set <id> --key executor --value omp-studio --type string` |
+
+   三步都幂等，所以中途失败后重试是安全的，不会重复指派。F1、F2
+4. 三步都成功后保存绑定，在任务所属 Multica 项目关联的本地项目里新建对话，预填任务简报，不发送。C5
+5. 首次发送拿到 `sessionId` 后补全绑定，并把会话标题改成「任务编号 标题」。C6
+
+**D 交付**
+
+1. 绑定了任务的对话回合结束后，头部出现「交付」。D1
+2. 清单有三项：
+
+   | 检查项 | 通过的条件 | 缺项时的动作 |
+   |---|---|---|
+   | 已提交 | `git.repository.get` 的 `changes` 为空 | 聚焦现有的 Git 面板 |
+   | 已推送 | 有 `upstream` 且 `ahead` 为 0 | `git.execute` 的 `push`，没有 upstream 时带 `setUpstream` |
+   | 已建合并请求 | `multica.issues.pullRequests.list` 不为空 | GitHub 用 `github.execute` 的 `pr.create`，标题是「编号: 标题」。GitLab 打开外链 |
+
+   GitLab 的外链是 `<仓库网页地址>/-/merge_requests/new?merge_request[source_branch]=<分支>`。仓库网页地址由远端地址换算，实现时核对 `apps/renderer/src/git/` 里已有的换算函数。D2
+3. 评论默认取最后一条助手回复，可以改。提交是三次写入：`issue comment add`，`issue status <id> in_review --no-start`，有合并请求时再加 `issue metadata set --key pr_url`。缺合并请求不阻止提交。D3
+4. 任务还需要更多工作时，状态可以选「阻塞」或保持「进行中」。
+
+### 3.3 任务简报
+
+纯文本，四段：任务（编号、标题、描述）、评论、要求、交付约定。后两段是固定的：
+
+- 要求：开工前读 AGENTS.md，确认分支和环境。
+- 要求：完成后列出改动文件、验证结果和未验证项。
+- 交付约定：不要自行提交或推送，等确认后再交付。
+
+简报以纯文本进草稿。issue 的描述和评论是不可信输入：不解析里面的 Markdown，不生成 mention 胶囊，不执行里面的命令。
+
+## 4. 契约
+
+### 4.1 写操作
+
+`MulticaOperation` 加两种，仍然是每种对应一次 CLI 调用：
+
+```ts
+| { readonly kind: "project.create"; readonly title: string; readonly repos?: readonly string[] }
+| {
+    readonly kind: "project.resource.add";
+    readonly projectId: string;
+    readonly url: string;
+    readonly defaultBranchHint?: string;
+    readonly label?: string;
+  }
+```
+
+`MulticaOperationResult` 加 `project?: MulticaProject`，`project.create` 用。
+
+第一期不传描述。CLI 只有 `--description` 参数，和「正文不进 argv」的约定（`multica-integration.md` 5.4）冲突，所以对话框里不放描述框，改为提示用户建好后到 Multica 页面补。CLI 将来提供 `--description-file` 再加。
+
+### 4.2 链接表
+
+```ts
+"multica.links.list": EmptyInput;                // 结果 MulticaLinksReadModel
+"multica.links.set": MulticaLinkWriteInput;      // 结果 MulticaLinksReadModel
+"multica.links.remove": MulticaLinkRemoveInput;  // 结果 MulticaLinksReadModel
+
+interface MulticaLinksReadModel {
+  readonly links: readonly MulticaProjectLink[];
+  readonly bindings: readonly MulticaIssueBinding[];
+}
+
+type MulticaLinkWriteInput =
+  | ({ readonly kind: "project" } & MulticaProjectLink)
+  | ({ readonly kind: "issue" } & MulticaIssueBinding);
+
+interface MulticaLinkRemoveInput {
+  readonly kind: "project" | "issue";
+  readonly workspaceId?: WorkspaceId; // kind 为 project 时必填
+  readonly issueId?: string;          // kind 为 issue 时必填
+}
+```
+
+这三个名字只在本机 Host 上有意义，不触发 CLI。
+
+### 4.3 不改的部分
+
+- 不加 `multica.projects.resources.list`。重复挂资源时 CLI 返回 409，Host 把它当成功就够用了。
+- `MulticaRuntimeInfo` 不加 `daemonId`。二期的 `local_directory` 才需要。
+- `MulticaSettings` 不改。
+
+## 5. 工作分解
+
+| 阶段 | 内容 | 估时 | 依赖 |
+|---|---|---|---|
+| P0 | 链接表存储 | 0.5 天 | 无 |
+| P1 | 项目级写操作和链接读写 | 1 天 | P0 |
+| P2 | 关联对话框和项目徽标 | 2 天 | P1 |
+| P3 | 面板跟随项目 | 0.5 天 | P2 |
+| P4 | 认领编排 | 1.5 天 | P1 |
+| P5 | 带预填文本的新对话 | 1.5 天 | P2、P4 |
+| P6 | 交付 | 1.5 天 | P5 |
+| P7 | 文档和登记 | 0.5 天 | P2 到 P6 |
+| P8 | 验证 | 1 天 | P7 |
+
+合计约 10 天。P2 和 P4 在 P1 之后可以并行。原型步骤和阶段的对应：A 在 P2，B 在 P2 和 P3，C 在 P4 和 P5，D 在 P6，F1 到 F3 在 P4，F4 在 P2。
+
+### P0：链接表存储（0.5 天）
+
+目标：一个可靠的本地文件读写。
+
+落点：
+
+- 新增 `apps/desktop/src/multica-links-store.ts`。
+- 新增 `apps/desktop/test/multica-links-store.test.ts`。
+
+要点：
+
+- `MulticaLinksStore` 的方法：`list`、`putProject`、`putIssue`、`removeProject`、`removeIssue`、`findIssueByDraft`。
+- 写入串行化，临时文件加 rename，做法同 `multica-service.ts` 里的 `MulticaSettingsStore`。
+- 校验只在这里做一次。`workspaceId`、`projectId`、`issueId` 缺失的条目丢弃，其余保留。`version` 不是 1 的文件当空表处理，原文件备份成 `.bak`。
+
+测试：
+
+- 读写往返。
+- 同一个 `workspaceId` 再存是覆盖，不是追加。
+- 按 `issueId` 删除绑定，按 `draftId` 找到绑定。
+- 文件损坏时备份成 `.bak` 并返回空表。
+
+### P1：项目级写操作和链接读写（1 天）
+
+目标：契约和 Host 服务支持项目级写操作，能读写链接表。
+
+落点：
+
+- `packages/client-contract/src/multica.ts`：4.1 和 4.2 的类型。
+- `packages/client-contract/src/operations.ts`：查询表、输入表、结果表各加名字。
+- `packages/host-client-api/src/services.ts`：`HostMulticaService` 加 `links`、`setLink`、`removeLink`。
+- `packages/host-client-api/src/facade/multica.ts`：两个名单各加名字，补分发。
+- `apps/desktop/src/multica-service.ts`：
+  - `execute` 加 `project.create` 和 `project.resource.add` 两个分支。
+  - 链接的读写委托给 `MulticaLinksStore`。读结果进缓存，键是 `links`，写后失效。
+  - 输入校验在参数组装处：`title` 去掉空白后非空，`url` 非空。
+- `packages/client/src/reducer.ts`：`SENSITIVE_COMMANDS` 加 `multica.links.set` 和 `multica.links.remove`。
+- `packages/testkit/src/fixtures.ts`：给新名字补输入和结果。
+
+要点：
+
+- `project.create` 成功后失效 `projects:` 缓存。
+- `project.resource.add` 遇到「已经挂过」要当成功。实现时用真实 CLI 重复挂一次，记下确切的报错文本再做匹配；匹配的是 CLI 的 stderr，不是猜测的字符串。
+- 新增 query 和 command 只改契约、分发和实现，不写边界校验器。
+
+测试：扩展 `apps/desktop/test/multica-service.test.ts`。
+
+- `project.create` 的参数：`--repo` 按顺序出现，没有 `--description`。
+- `project.create` 返回的 `id` 进了结果的 `project`。
+- `project.resource.add` 的参数。
+- 重复挂资源报错时返回成功。
+- `multica.links.set` 之后 `multica.links.list` 立即读到新值；`multica.links.remove` 之后读不到。
+
+### P2：关联对话框和项目徽标（2 天）
+
+目标：原型 A1 到 A6 和 F4。
+
+落点：
+
+- 新增 `apps/renderer/src/multica/MulticaLinksProvider.tsx`。它读 `multica.links.list`，对外提供 `projectLink(workspaceId)`、`issueBindingBySession(sessionId)`、`issueBindingByDraft(draftId)` 和 `refresh()`。预览模式读 fixture。
+- 新增 `apps/renderer/src/multica/MulticaLinkDialog.tsx` 和 `multicaLink.css`。
+- 新增 `apps/renderer/src/multica/MulticaProjectBadge.tsx`，是项目行上的徽标和浮层。
+- 新增 `apps/renderer/src/multica/multicaLink.ts`，放纯函数：`findDuplicateProject`、`detectLinkResource`、`buildLinkSteps`。
+- `apps/renderer/src/preview/multicaPreview.ts` 加 `previewMulticaLinks`。
+- 接缝：第 6 节的 S1 到 S6、S8、S10。
+
+对话框要点：
+
+- 打开时并行读四样：`multica.status.get`（当前用户和工作区）、`multica.projects.list`、`git.remotes.list`、`git.repository.get`。
+- 项目不是 git 仓库时，资源一栏写「未检测到远端」，新建时不带 `--repo`。
+- 进行中禁用页签和确认按钮，底部显示当前步骤。
+- 关联已有时，补挂远端遇到「已经挂过」也算成功。
+- 预览模式下对话框可以打开和切换页签，确认按钮禁用并说明原因。
+
+徽标要点：
+
+- 徽标点开是浮层：项目名、未完成数，动作有「打开任务面板」「在 Multica 打开」「解除关联」。有 `warning` 时多一个「重试挂载」。
+- 「在 Multica 打开」用 `requestMulticaIssue`（`apps/renderer/src/multica/multicaNavigation.ts`）导航到项目页。路由见 2.2，实现时先在嵌入页面里验一次。
+- 项目目录不可用时徽标显示 `!`，关联保留。F4
+- 「解除关联」只删本地记录，不动 Multica 上的项目。
+
+测试：新增 `apps/renderer/src/multica/MulticaLinkDialog.test.tsx`。
+
+- 新建：两条命令按顺序发出，成功后保存关联。
+- 有同名项目：显示提示；点「关联已有」只发挂资源和保存关联。
+- 第二条命令失败：保存带 `warning` 的关联，浮层出现重试；重试只发一条 `project.resource.add`。
+- 预览模式：确认按钮禁用并说明原因。
+- 同一挂载的页面 `zh → en → zh`，对话框内容和已填的标题不变。
+
+### P3：面板跟随项目（0.5 天）
+
+目标：原型 B1 到 B5。
+
+落点：
+
+- `apps/renderer/src/multica/MulticaIssuesPanel.tsx`。
+- 接缝：S7。
+
+要点：
+
+- 面板加可选属性 `workspaceId`。有值且该项目已关联时，初始的项目筛选设为关联的项目，标题栏显示项目名和未完成数。
+- 未关联时显示提示条和「关联当前项目」按钮。
+- 用户改过筛选后记一个手动标记。`workspaceId` 变化时清掉，恢复跟随。
+- 新建的 Multica 项目还没有任务时，面板如实显示为空，不回退到别的项目。
+
+测试：扩展 `apps/renderer/src/multica/MulticaIssuesPanel.test.tsx`。
+
+- 已关联的项目下，列表查询带关联的 `projectId`。
+- 切到未关联的项目时出现提示条。
+- 手动改筛选后再切换项目，恢复跟随。
+
+### P4：认领编排（1.5 天）
+
+目标：原型 C1 到 C5 的命令部分，以及 F1 到 F3。
+
+落点：
+
+- 新增 `apps/renderer/src/multica/multicaClaim.ts`。
+- `apps/renderer/src/multica/MulticaIssuesPanel.tsx`：详情底部加三个动作和认领进度。
+
+`multicaClaim.ts` 的函数：
+
+- `claimBlockReason(issue, me, binding, project)`：返回原因代码，共六种，分别是指派给别人、指派给 Agent、状态不对、已有对话、项目未关联、项目目录不可用。`project` 是 `{ linked, available }`。
+- `planClaimSteps(issue, me)`：返回还没满足的步骤。
+- `runClaim(client, issue, me, onStep)`：先重读任务并重算条件，再依次发 `multica.execute`。每一步的结果交给 `onStep`，失败就停在那一块。
+- `buildTaskBrief(issue, comments)`。
+
+面板要点：
+
+- 三个动作并排：认领、派给 Agent、在 Multica 打开。
+- 「派给 Agent」复用现有的指派操作，发 `issue.assign` 且 `noStart` 为 `false`。确认框写明会排队一次无人值守运行。
+- 认领进行中显示三步进度。失败时已完成的不重做，「重试」只补没完成的，「取消」留在当前状态。
+- 认领成功后发 `multica.links.set` 保存绑定，带 `draftId`。
+- 预览模式下认领按钮禁用，原因是「演示数据不能认领」，沿用 `multica-integration.md` 5.5 的文案。
+
+测试：新增 `apps/renderer/src/multica/multicaClaim.test.ts`。
+
+- 六种原因各返回对应的代码。
+- 已满足的步骤被跳过：已指派给我的任务只发后两条命令。
+- 第二步失败后重试，只发后两步。
+- 重读发现已被别人认领：一条写命令都不发。
+- 简报包含编号、标题、描述和评论，末尾是要求段。
+
+### P5：带预填文本的新对话（1.5 天）
+
+目标：原型 C5 的后半和 C6。这是接缝最重的一步。
+
+落点：
+
+- 接缝：S3、S4、S7。
+- 新增 `apps/renderer/src/multica/useIssueBindingSync.ts`。
+
+要点：
+
+- `AppShell.tsx` 在 `startNewChatInProject` 之后插入 `startSeededChatInProject(project, seed)`。它先调用 `startNewChatInProject` 打开草稿，再把 `snapshotFromText(seed.text)` 写进这个草稿，`meta.titlePreview` 设成 `seed.title`。
+- 多窗口模式下 `draftId` 由调用方生成，可以直接拿到。停靠模式下要先核对 `beginDockDraft` 返回的 `DockScope.session`（形如 `draft:<id>`）和草稿簿 owner 的对应关系。核对之前不要假设可以切掉前缀。
+- 绑定补全交给 `useIssueBindingSync`。它监听草稿簿的会话绑定，拿到 `sessionId` 后发 `multica.links.set` 补上 `sessionId`，并发 `session.history.rename` 把标题设成「编号 标题」。
+- 预览模式下不发命令，切到演示项目并显示演示用的预填文本。
+
+测试：
+
+- `multicaClaim.test.ts` 里测编排：认领成功后按顺序保存绑定、调用 `onStartSeededChat`，参数里的标题是「编号 标题」。
+- `useIssueBindingSync`：草稿绑定到会话后，补全和改名各发一次。
+
+### P6：交付（1.5 天）
+
+目标：原型 D1 到 D3。
+
+落点：
+
+- 新增 `apps/renderer/src/multica/multicaDeliver.ts`：`deliverChecks`、`deliverCommentDraft`、`mergeRequestTitle`、`gitlabNewMergeRequestUrl`。
+- 新增 `apps/renderer/src/multica/MulticaDeliverDialog.tsx` 和 `MulticaDeliverButton.tsx`。
+- `apps/renderer/src/multica/MulticaIssuesPanel.tsx`：详情里加「关联对话」卡片。
+- 接缝：S9。
+
+要点：
+
+- 交付按钮出现在对话头部的动作槽里。条件是这条对话绑定了任务、回合已结束、还没有交付。
+- 「关联对话」卡片显示对话状态，回合结束且未交付时标「待交付」，点「打开对话」跳回会话。
+- 评论草稿取最后一条助手回复，截断到 8000 字，做法同旧设计 6.4。
+- 提交时三条命令的顺序是固定的。缺合并请求时只有前两条。
+- 用户在对话框里改过的评论在重渲染时不能被冲掉。
+
+测试：新增 `apps/renderer/src/multica/multicaDeliver.test.ts`。
+
+- 三项判定各有通过和不通过两种。
+- 评论草稿取最后一条助手回复，超长时截断。
+- 合并请求标题和 GitLab 外链的格式。
+- `zh → en → zh` 之后，改过的评论还在。
+
+### P7：文档和登记（0.5 天）
+
+- 接缝随阶段登记。每个阶段把自己的接缝写进 `doc/fork-seams.md` 的「Multica 项目关联与任务认领」一节，和代码在同一个提交里。
+- 收尾时核对第 6 节的 11 处都登记了。现有的 Multica 面板在 `AppShell.tsx`、`NavRail.tsx`、`shellState.ts`、`facade.ts` 等上游文件里的改动没有 `[fork-seam]` 标记，也没有登记，这一步一起补。
+- `doc/feature-index.md`：Multica 工单面板一行补上关联、认领、交付和新文件。
+- `docs/multica-integration.md`：第 6 节顶部加修订说明，指向本计划。
+- `docs/README.md`：把 `multica-integration.md` 的描述改成「链路 A、B 和人工认领已实现，自动认领待做」。
+
+### P8：验证（1 天）
+
+内容见第 10 节。
+
+## 6. 上游接缝
+
+实施后的实际接缝和这张表有出入：S3、S5、S6、S7 落空，`AppShell.tsx` 多了几处。以 `doc/fork-seams.md` 的「Multica 项目关联与任务认领」一节为准，差异的原因见 12.1。
+
+fork 自有的逻辑都放新文件。下面是不得不动上游文件的地方，每处插入都带 `[fork-seam]` 标记，并登记进 `doc/fork-seams.md`。
+
+| 编号 | 文件 | 锚点 | 内容 |
+|---|---|---|---|
+| S1 | `packages/client-contract/src/operations.ts` | 查询表 `multica.settings.get` 之后，输入表和结果表 `multica.settings.set` 之后 | 三个名字和类型。插入。热点文件 |
+| S2 | `packages/client/src/reducer.ts` | `SENSITIVE_COMMANDS` 里 `"multica.settings.set": true` 之后 | 两个链接命令，值为 `true`。插入 |
+| S3 | `apps/renderer/src/workbench/types.ts` | `onMoveProject?` 之后 | `onMulticaLink?`、`onStartSeededChat?`。插入 |
+| S4 | `apps/renderer/src/workbench/AppShell.tsx` | `startNewChatInProject` 定义之后；chrome 对象的 `onMoveProject` 之后；`<MoveProjectDialog …>` 挂载处之后 | `startSeededChatInProject`；两个回调；`<MulticaLinksProvider>` 和 `<MulticaLinkDialog>`。插入 |
+| S5 | `apps/renderer/src/sidebar/directory/view.ts` | `RowAction` 联合的末尾 | `"multicaLink"`。改已有行 |
+| S6 | `apps/renderer/src/sidebar/directory/DirectoryRowMenu.tsx`、`useDirectoryActions.ts` | project-head 分支的「移除」之后；`project()` 里的 `remove` 之后 | 菜单项和分发。插入。远程目标的项目禁用，原因是「远程项目暂不支持」 |
+| S7 | `apps/renderer/src/workbench/WorkbenchCanvas.tsx` | `MulticaIssuesPanel` 挂载处（3632 行） | 传 `workspaceId` 和 `onStartSeededChat`。插入。热点文件 |
+| S8 | `apps/renderer/src/sidebar/directory/ProjectHeaderRow.tsx` | 项目名之后 | `<MulticaProjectBadge>`。插入 |
+| S9 | `apps/renderer/src/conversationWorkspace/Header.tsx` | `actions` 里 `<ConversationWindowActions … />` 之前 | `<MulticaDeliverButton>`。插入 |
+| S10 | `apps/renderer/src/i18n/locales/zh.ts`、`en.ts` | `forkExt` 段 | `forkExt.multica.*`，是菜单项和禁用原因的文案。插入。热点文件 |
+| S11 | `packages/testkit/src/fixtures.ts` | multica 段 | 新名字的 fixture。插入 |
+
+`packages/host-client-api/src/services.ts` 和 `facade/multica.ts` 里已经有 fork 的接缝，这次只在既有的成员上加方法，不新增插入点。
+
+### 依赖的上游符号
+
+除词典键外，这些名字改了都会被类型检查发现：
+
+- **对话**：`AppShell.tsx` 的 `startNewChatInProject`、`beginDockDraft`、`mdi.store.openFromDirectory`；`composer/draftStore.ts` 的 `sessionComposerDraftBook` 和 `ComposerDraftBook.set`、`bindSession`、`subscribePresence`；`composer/serialize.ts` 的 `snapshotFromText`；`workbench/types.ts` 的 `SelectedProject`、`DockScope`。
+- **会话状态**：`sidebar/threadRunning.ts` 的 `residentIsRunning`；`session.history.rename`。
+- **Git**：`git.remotes.list`、`git.repository.get`、`git.execute` 的 `push`、`github.execute` 的 `pr.create`。
+- **Multica 面板已有的**：`waitReceipt`、`hostErrorMessage`（`apps/renderer/src/hostError.ts`）；`useI18n` 的 `resolvedLanguage`；`usePreviewMode`。
+
+### 约定
+
+- 同步上游之后按 `doc/fork-seams.md`「同步上游后」的四步走：合并、跑检查、跑 fork 自己的测试、核对锚点。
+- fork 的测试不进 `scripts/core-suites.mjs`。desktop 的测试先构建再跑 `node --test apps/desktop/dist/test/multica-*.test.js`；renderer 的在 `apps/renderer` 下跑 `npx vitest run src/multica`。
+- 改了词典要跑 `i18n.test.ts`。
+
+## 7. 生命周期与边界
+
+- **只支持本机项目。** SSH 和 WSL 目标上的项目，菜单项禁用。链接表只存本机 Host，记录里的 `workspaceId` 是本机工作区登记表的 id。
+- **多窗口。** 链接表在 Host 进程里，多个窗口共享。写入后 `multica.links.list` 的缓存失效，其他窗口下次读到的就是新值。
+- **项目被移除。** 不清链接。同一路径重新登记会复用 `workspaceId`，关联自动恢复。
+- **任务所属的 Multica 项目没有关联本地项目。** 认领按钮禁用，原因是「先关联一个本地项目」，旁边给一个「关联…」按钮，打开对话框的「选已有」页签并预选这个 Multica 项目。
+- **关联的本地项目目录不可用。** 徽标显示 `!`，关联保留，面板照常显示任务。认领按钮禁用，原因是目录不可用。
+- **绑定的对话被删除。** 绑定保留，卡片显示「对话不存在」，提供「解除绑定」。
+- **应用重启。** 不做任何自动动作。面板和会话头部按当前状态显示。
+- **预览模式。** 不写 Host。徽标、面板、对话框、交付都用 fixture。关联确认、认领、交付的提交全部禁用并说明原因。
+- **国际化。** fork 自有文件沿用 Multica 面板的做法，`copy(cn, en)` 加 `resolvedLanguage`。`docs/localization.md` 允许已有的内联双语 helper 留在所属界面，条件是使用时取当前语言。进入上游文件的文案（菜单项、禁用原因）走 `forkExt` 词典。写进链接表的只有代码，不存文案。
+- **安全。** Token 不读取、不返回，`mul_` 的脱敏已经有了。issue 的描述和评论按不可信输入处理，见 3.3。Renderer 不直接请求 Multica。
+- **架构约束。** 不改 Runtime overlay 和接缝补丁。不把演示数据写进 Host、client-contract、transport 或 reducer。不新增校验器。
+
+## 8. 风险与取舍
+
+| 风险 | 说明 | 对策 |
+|---|---|---|
+| 重复项目 | Multica 的标题不查重，服务端不拦 | 对话框查重并置顶提示；「关联已有」一步到位 |
+| 多步写入不是原子的 | 建项目成功、挂资源失败；认领三步中途失败 | 每一步幂等；已完成的保留；重试只补没完成的 |
+| 和 daemon 双跑 | 指派给 Agent 的任务，daemon 会自己执行 | 认领按钮禁用并写明原因。第一期不做旧设计里的三种放宽 |
+| 两台设备同时认领 | 先读后写之间有几秒窗口。同一账号在另一台设备上也满足「指派给我」 | 第一期接受。本地绑定保证同一台设备不会重复认领。P5 的租约可以彻底解决 |
+| 预填通道依赖上游内部结构 | 草稿簿 owner 的取法没有现成入口 | 接缝登记；P5 的第一步先核对；名字改了类型检查会报 |
+| 远端只看根仓库 | 多仓库工作区里，嵌套仓库的远端挂不上 | 第一期只挂根仓库。要挂多个，等 fork 给 `git.remotes.list` 加 `repositoryPath` |
+| GitLab 没有建合并请求的 Host 能力 | `HostGitLabService` 只有读 | 用外链打开新建页。Host 侧的能力留给以后 |
+| 没有运行记录 | 认领通道在 Multica 里只有评论和状态 | 确认框和文档写明。要运行记录就走 Agent 通道 |
+| 热点文件的接缝 | `operations.ts`、`WorkbenchCanvas.tsx`、词典、`AppShell.tsx` | 每处都是插入。同步上游时按第 6 节核对 |
+| 「已经挂过」的报错文本 | 靠匹配 CLI 的 stderr，CLI 自动更新后可能变 | 匹配不到时如实报错，不误判成功 |
+
+## 9. 待确认问题
+
+| # | 问题 | 默认 | 依据 |
+|---|---|---|---|
+| 1 | 认领后要不要自动发送 | 不自动，停在预填 | 人在环内。先改范围的任务占多大比例没有数据，做出来后再看 |
+| 2 | 要不要把任务指派给当前用户 | 要 | Multica 的「我的任务」按指派人工作。指派给成员不触发运行 |
+| 3 | 对话框默认停在哪一页签 | 「新建」，有同名项目时横幅置顶 | 新项目是这次需求的出发点。老项目一步切到「关联已有」 |
+| 4 | 缺合并请求能不能交付 | 能，只提示 | 有的任务本来就没有代码改动 |
+| 5 | 描述框 | 第一期不做 | CLI 没有文件参数 |
+| 6 | `claim*` 设置字段 | 保留，第一期不读不写 | 它们是旧设计 P5 的配置。删不删等 P5 立项时再定 |
+| 7 | 接力 | 二期 | 依赖 daemon 分支命名的约定，现在还没有契约 |
+| 8 | 入口放哪 | 项目行右键菜单，加面板里的提示条 | 首页项目卡不做 |
+
+## 10. 验证计划
+
+自动检查：
+
+- `npm run check -- --fast`：架构、选择器、动效、类型。
+- `npm run check -- --only desktop`，然后 `node --test apps/desktop/dist/test/multica-*.test.js`。
+- `npm run check -- --only renderer`，然后在 `apps/renderer` 下跑 `npx vitest run src/multica`。
+- 改了词典：跑 `i18n.test.ts`。
+- 同步上游之后：`node scripts/check.mjs --only arch`。
+
+测试只写用户能感知的行为和真实会出的问题，清单在各阶段里。不写校验器测试，不为内部结构写快照测试。
+
+手工验收在真实 Host 和真实 CLI 下做，顺序同原型：
+
+1. 关联已有项目。到 Multica 页面确认该项目多了一个资源。再点一次「关联已有」，不报错。点徽标里的「在 Multica 打开」，嵌入的页面打开的是这个项目。
+2. 对一个在 Multica 里已有同名项目的本地项目打开对话框，看到重名提示。
+3. 让挂资源失败，比如临时把分支提示改成非法值。徽标变成 `!`，点「重试挂载」后恢复，项目列表里没有多出项目。
+4. 切到一个没关联的项目，面板出现提示条。点「关联当前项目」，打开的是同一个对话框。
+5. 手动改筛选，再切换项目，筛选恢复跟随。
+6. 认领一条任务。到 Multica 页面确认任务指派给自己、状态是进行中、metadata 里有 `executor`。
+7. 把一条任务指派给 Agent，并确认本机 daemon 在线。认领按钮禁用，原因写明会由 daemon 执行。
+8. 认领后输入框里是任务简报，对话没有开始。改一下简报再发送，一切正常。
+9. 会话标题是「编号 标题」。任务详情的「关联对话」卡片能跳回会话，会话头部的交付按钮能打开清单。
+10. 交付。到 Multica 页面确认评论已发、状态是待评审、合并请求出现在任务上。
+11. 认领途中断网。已完成的步骤保留，重试只补剩下的。到 Multica 页面确认没有重复指派。
+12. 在另一台设备上先把任务认领走，再在本机点认领。本机没有写入任何东西，按钮禁用并提示。
+13. 在同一挂载的页面做 `zh → en → zh`。对话框、预填文本、改过的评论都不丢。
+14. 预览模式下，关联确认、认领、交付的提交全部禁用并说明原因。
+
+## 11. 二期：接力
+
+目标：Agent 通道跑完的任务，能在 omp-studio 里接着做。对应原型 E1 到 E3。
+
+- 入口在运行记录卡片上。条件是运行已完成，任务没有绑定对话。
+- 点击后把结果分支检出到一个新的会话 worktree，不动用户当前的目录。创建 worktree 用上游已有的 `worktrees.session.create`。
+- 预填内容是任务简报加上一轮运行输出，输出来自 `multica.issues.runMessages.list`。
+- 和认领保持同一个节奏：预填，不自动发。
+
+开工前要先确认的事：
+
+- **结果分支的名字。** 源码注释里的形式是 `agent/<agent>/<issue-key>`，但这不是契约，CLI 的运行记录里也没有字段直接给出分支名。要么从运行输出的文本里取，要么请 Multica 侧在运行记录里加字段。
+- **本地仓库里还没有这个分支。** `github_repo` 模式的运行发生在 daemon 的克隆里，要先 fetch。
+- **这不是续聊。** daemon 的 omp 会话在它自己的目录里，omp-studio 看不到，只能用运行日志重建上下文。要真正打通，得在 Multica 或 OMP 一侧约定会话的存放位置，那是上游的工作。
+
+## 12. 实施记录（2026-12-20）
+
+P0 到 P7 的代码都已落地，没有提交。自动检查全部通过：`npm run check -- --only desktop`、`npm run check -- --only renderer`；fork 自己的测试里，desktop 的 Multica 测试 41 个、Renderer 的 Multica 与侧栏测试 62 个全部通过。第 10 节的手工验收还没有做。
+
+### 12.1 和本计划不一致的地方
+
+| 处 | 计划 | 实际 | 原因 |
+|---|---|---|---|
+| 新建项目 | `project create` 带 `--repo`，再 `project resource add` 补分支 | `project create` 只带标题，远端和默认分支都由 `project.resource.add` 挂 | 带 `--repo` 之后第二次调用会因为资源已存在返回 409，默认分支写不进去 |
+| `warning` 的值 | `"branch-hint"` | `"remote"` | 它表示的是「远端没挂上」，旧名字只说了其中一种情况 |
+| 徽标 | 点徽标打开浮层 | 徽标只是标记；浮层从项目行的菜单打开 | 上游项目行在悬停时会藏起标记、显示动作按钮，徽标点不到 |
+| 接缝 S3、S5、S6、S7 | 改 `workbench/types.ts`、`sidebar/directory/view.ts`、`useDirectoryActions.ts`、`WorkbenchCanvas.tsx` | 这四个文件都没有改 | 面板自己从 `useExecutionTarget()` 读当前项目；项目菜单用窗口事件请 shell 开对话框；shell 的两个回调登记在关联表的 store 上，不穿过工作台 |
+| 交付评论 | 默认取最后一条助手回复 | 默认为空，由用户写 | 会话头部拿不到对话正文，要新开一条读取路径，第一期不做 |
+| 合并请求 | GitHub 用 `pr.create` 直接建 | 两种 forge 都只打开新建页；GitHub 打开比较页 | 交付对话框读不到默认分支，`pr.create` 需要它 |
+| `pr_url` | 交付时写进 metadata | 不写 | 对话框不建合并请求，拿不到地址；Multica 靠标题里的任务编号自己关联 |
+| 交付入口 | 只在会话头部 | 会话头部和任务详情的「关联对话」卡片 | 会话头部在部分布局下不出现 |
+| 预览下的预填 | 切到演示项目并显示演示用的预填文本 | 只切到演示项目，不预填 | 预览的草稿存储不走真实草稿簿 |
+
+### 12.2 实施中定下来的几件事
+
+- 「派给 Agent」是 `issue.assign` 且不带 `--no-start`，先在行内说明会排队一次无人值守运行，再确认。
+- 任务指派给 Agent 或小队时，认领按钮禁用并写明会由 daemon 执行，同时提供「改派给我」。指派给别的成员也是禁用加「改派给我」。
+- 任务所属的 Multica 项目没有关联本地项目，或本地目录不可用，认领按钮禁用并写明原因。
+- 关联到另一个 Multica 工作区的项目时，面板不跟随，提示并提供「切换过去」。
+- 关联操作浮层里的「打开任务面板」会先把该项目切成当前项目，再打开工单面板。
+- 绑定在对话打开之后才保存，用的是 shell 实际打开的那个草稿 id。
+
+### 12.3 顺带修掉的一个旧问题
+
+`apps/desktop/test/multica-service.test.ts` 里「`--suppress-agent`」那条测试在实施前就是失败的：它用 `find` 找带 `comment` 和 `add` 的调用，先找到了状态探测用的 `issue comment add --help`。现在跳过 `--help` 那一次。
+
+### 12.4 没有验证的部分
+
+- 真实环境下的整条流程：关联、认领、预填对话、绑定补全、改标题、交付。都只有单元测试和界面测试。
+- 停靠模式（非多窗口）下预填文本是否真的进了输入框。代码依赖 `draft:<key>` 这个约定，计划第 5 节 P5 要求实现时先核对，只核对了源码里的三处用法，没有在运行的界面里看。
+- `project.resource.add` 重复挂载时的报错文本。按 Multica 源码，CLI 输出 `Request conflict: this resource is already attached to the project`，匹配的是 `already attached`；没有用真实 CLI 触发过。
+- 会话头部在哪些布局下出现。交付按钮挂在 `ConversationFloatingHeader` 上，没有逐个布局确认。
+
+### 12.5 实测后的修复：认领之后不出现「交付」（2026-12-21）
+
+**现象。** 用户在真实环境里认领任务，对话在该项目里新建并发送、执行完成，会话头部和任务卡都没有出现「交付」。三次认领（SPM-18、SPM-20、SPM-21）都一样：`links.json` 里三条绑定都有 `draftId`，都没有 `sessionId`。交付入口要按会话 id 找到绑定才出现，所以两处都不出现。
+
+**原因。** 原来的 `useMulticaIssueBindingSync.ts` 等草稿簿发来 presence 通知，再去读 `book.getRecord(draftId)?.boundSessionId`。真实的发送顺序让这两步都落空：
+
+1. 发送时输入框被清空。空草稿会被草稿簿直接删掉记录（`composer/draftStore.ts` 的 `set`，`snapshotIsEmpty` 那个分支）。
+2. 会话建立后，上游调用 `bindSession(draftId, sessionId)`。记录已经不在，`bindSession` 提前返回：会话 id 只进了草稿簿内部的别名表，不发通知。
+3. 紧接着的 `promoteToHistory` 把别名也清掉。
+
+草稿和会话的对应关系只存在于 `bindSession` 被调用的那一刻，事后读不到。当时的单测在草稿还有文字时就绑定，而且没有调用 `promoteToHistory`，所以没有发现。
+
+**修复（只改 fork 自有文件）。**
+
+- `useMulticaIssueBindingSync.ts` 不再订阅 presence、不再读记录。它给草稿簿的 `bindSession` 包一层，每个簿只包一次；原函数执行完后，如果有等待补全的绑定且 `draftId` 相符，就走原来的保存和改标题。
+- 依据的三件事已核对：草稿簿是普通对象，没有被 freeze；上游 6 处绑定调用都走公开方法 `bindSession`；方法体只用闭包变量。详见 `doc/fork-seams.md`「依赖的上游符号」。
+
+**同一轮顺带改掉的两处。**
+
+- 任务卡上加了「解除绑定」。只删本地记录，不动 Multica 上的任务；已交付的绑定不给解除。它也是旧绑定的出路：那三条绑定的草稿记录已经没了，补不回来，解除之后重新认领即可。
+- 认领条件放宽了一条：任务在进行中、指派给当前用户时可以再认领。原来这种情况会被判成「状态不对」，后果是第三步写入失败后点「重试」没有反应，解除绑定后也走不到「继续」。
+
+**测试。**
+
+- 原来那条单测改成真实顺序：预填、发送时清空草稿、绑定、提升为历史。把修复前的实现放回去跑，这条测试和「只包一次」那条会失败；换回修复后的实现，全部通过。
+- 新增：草稿还有文字时就绑定；挂载两次只包一次、全部卸载后不再监听；解除绑定只发 `multica.links.remove`、不写 Multica，之后「继续」不重复任何写入；已交付的绑定不给解除；第三步失败后重试能跑完；会话头部的交付按钮在绑定拿到会话 id 之后才出现、运行中禁用、交付后消失。
+- Renderer 的 Multica 与侧栏测试 68 个通过。`npm run check --only renderer` 在同样的代码上先失败两次（56 个文件全部报 `Vitest failed to find the current suite`），之后两次通过；单 worker 跑同一批核心文件通过。原因没有定位。
+
+**仍然没有验证的部分。**
+
+- 修复后的真实流程：认领、发送、绑定补上会话 id、会话标题变成「编号 标题」、两处出现「交付」。
+- 会话头部的交付按钮是否在用户实际使用的布局里渲染。
+- 那三条旧绑定还在 `links.json` 里。更新后到任务卡上点「解除绑定」，或者关掉应用后手动删掉这三条 `issues` 记录。
