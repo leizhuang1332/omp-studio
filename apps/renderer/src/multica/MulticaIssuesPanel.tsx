@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type {
   MulticaAgent,
   MulticaComment,
@@ -132,6 +132,8 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   // The list only ever shows one Multica workspace, so a link into another one cannot be followed here.
   const followable = link !== undefined && (workspaceId === undefined || link.multicaWorkspaceId === workspaceId);
   const projectId = manualProject ?? (followable ? link.projectId : "");
+  /** The scope the list and detail both belong to: changing it drops the open issue. */
+  const scopeKey = `${workspaceId ?? ""}|${projectId}`;
   useEffect(() => { setManualProject(undefined); }, [project?.workspaceId]);
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
@@ -203,6 +205,55 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   // A run that can still do work: it drives the detail-head chip, the strip above the activity feed and the polling.
   const hasActiveRuns = runs.some(isRunActive);
   const issueId = issue?.id;
+
+  /** Drop the selected issue and everything read for it; in-flight reads stop writing state. */
+  const clearDetail = useCallback(() => {
+    detailGeneration.current += 1;
+    setSelectedId(undefined);
+    setIssue(undefined);
+    setComments(undefined);
+    setCommentsLoading(false);
+    setDetailLoading(false);
+    setExpandedThreads({});
+    setReplyTarget(undefined);
+    setThreadLoading(undefined);
+    setRuns([]);
+    setRunsStale(false);
+    setRunsLoading(false);
+    setIssueLabels(undefined);
+    setSubscribers(undefined);
+    setPullRequests(undefined);
+    setParentIssue(undefined);
+    setRunMessages({});
+    setRunMessagesLoading(undefined);
+    setExpandedRunId(undefined);
+    setCollapsedRunDetails(new Set());
+    setMessagesOpenId(undefined);
+    setOpenStepKey(undefined);
+    setStepsExpanded(undefined);
+    setShowResolved(false);
+    setActivityCollapsed(false);
+    commentRefreshTokens.current.clear();
+    setCommentRefreshing(new Set());
+    setCommentRefreshErrors({});
+    setMoreOpen(false);
+    setRailCollapsed(false);
+    setDetailStuck(false);
+    setStatusConfirm(undefined);
+  }, []);
+
+  // A project/workspace/link change invalidates both the list and the open issue.
+  // Layout effect: the detail is gone before the new scope paints.
+  useLayoutEffect(() => {
+    generation.current += 1;
+    if (preview) {
+      setIssues(previewMulticaIssuePage(projectId || undefined, search));
+    } else {
+      setIssues(undefined);
+      setIssuesLoading(false);
+    }
+    clearDetail();
+  }, [scopeKey, preview, clearDetail]);
   const openMessages = messagesOpenId === undefined ? undefined : runMessages[messagesOpenId];
   const openSteps = useMemo(() => openMessages === undefined ? [] : groupRunSteps(openMessages), [openMessages]);
 
@@ -864,35 +915,9 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     setManualProject(undefined);
     setStatusFilter("");
     setSearch("");
-    detailGeneration.current += 1;
-    setSelectedId(undefined);
-    setIssue(undefined);
-    setComments(undefined);
-    setCommentsLoading(false);
-    setDetailLoading(false);
-    setExpandedThreads({});
-    setReplyTarget(undefined);
-    setRuns([]);
-    setRunsStale(false);
-    setRunsLoading(false);
-    setIssueLabels(undefined);
-    setSubscribers(undefined);
-    setPullRequests(undefined);
-    setParentIssue(undefined);
-    setRunMessages({});
-    setRunMessagesLoading(undefined);
-    setExpandedRunId(undefined);
-    setCollapsedRunDetails(new Set());
-    setMessagesOpenId(undefined);
-    setOpenStepKey(undefined);
-    setStepsExpanded(undefined);
-    commentRefreshTokens.current.clear();
-    setCommentRefreshing(new Set());
-    setCommentRefreshErrors({});
+    clearDetail();
     setActionError("");
     setNotice("");
-    setRailCollapsed(false);
-    setDetailStuck(false);
     assigneesToken.current += 1;
     assigneesRequested.current = false;
     setBusy(true);
@@ -905,7 +930,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     } finally {
       setBusy(false);
     }
-  }, [client, copy, preview, workspaceId]);
+  }, [client, copy, preview, workspaceId, clearDetail]);
 
   const linkedName = link === undefined ? "" : projects.find(project => project.id === link.projectId)?.name ?? "";
 

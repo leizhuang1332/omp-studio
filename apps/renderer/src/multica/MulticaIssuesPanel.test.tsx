@@ -1081,6 +1081,43 @@ it("follows the current project's Multica link, lets a manual choice win, and fo
   await waitFor(() => expect(lastListInput(fake).projectId).toBe("p1"));
 });
 
+it("clears the open issue when the current project switches to another linked project", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = linkedClient({ "local-1": "p1", "local-2": "p2" });
+  multicaLinks().arm({ client: fake.client, preview: false });
+  const view = renderWithProject(fake.client, { workspaceId: "local-1", name: "ops-bill-api" });
+
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+
+  view.rerender(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
+    <MulticaIssuesPanel client={fake.client} visible project={{ workspaceId: "local-2", name: "settlement-calc" }} />
+  </PreviewModeProvider></I18nProvider>);
+  await waitFor(() => expect(lastListInput(fake).projectId).toBe("p2"));
+  expect(screen.queryByRole("heading", { name: "Real issue" })).toBeNull();
+  expect(screen.getByText("从左侧选择一个工单。")).toBeTruthy();
+
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+});
+
+it("clears the open issue when the project filter changes", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = linkedClient({ "local-1": "p1" });
+  multicaLinks().arm({ client: fake.client, preview: false });
+  renderWithProject(fake.client, { workspaceId: "local-1", name: "ops-bill-api" });
+
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+
+  const projectSelect = screen.getAllByRole("combobox").find(button => button.textContent?.includes("跟随当前项目"));
+  fireEvent.click(projectSelect!);
+  fireEvent.click(screen.getByRole("option", { name: "全部项目" }));
+  await waitFor(() => expect(lastListInput(fake).projectId).toBeUndefined());
+  expect(screen.queryByRole("heading", { name: "Real issue" })).toBeNull();
+  expect(screen.getByText("从左侧选择一个工单。")).toBeTruthy();
+});
+
 it("a project without a link gets an honest note and a one-click way to link it", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   const fake = linkedClient({ "local-1": "p1" });
