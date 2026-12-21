@@ -51,23 +51,28 @@ export function SharedSurface({ region, children }: { region: SharedRegion; chil
     return node;
   }, [region]);
   const owner = view?.document.id;
+  const store = view?.store;
+  const measureDockPanels = () => { if (owner !== undefined) store?.hosts.existing(owner)?.tools?.hosts.schedule(); };
   useLayoutEffect(() => { if (owner !== undefined) host.dataset.conversationOwner = owner; }, [host, owner]);
   useLayoutEffect(() => {
     host.inert = !ready && ["conversationTitle", "right", "bottom"].includes(region);
     host.setAttribute("aria-busy", String(!ready));
-  }, [host, ready, region]);
+    // Readiness covers the dock panels; an inert ancestor hides them in PanelHosts, so measure again when it lifts.
+    measureDockPanels();
+  }, [host, ready, region, owner, store]);
   const slot = workspace?.slots[region];
   const workbenchRegion = ["sidebar", "conversationTitle", "right", "bottom", "bottomReveal"].includes(region);
   const presented = view?.active && !(workbenchRegion && view.document.page);
-  const store = view?.store;
   useLayoutEffect(() => {
     if (presented && slot) {
       slot.append(host);
       const scroller = region === "sidebar" ? host.querySelector<HTMLElement>("#projectList") : null;
       if (scroller && store) scroller.scrollTop = store.sidebarScrollTop;
     } else host.remove();
+    // Moving the shared host reconnects its panel slots without changing their size.
+    measureDockPanels();
     return () => host.remove();
-  }, [host, slot, presented, region, store]);
+  }, [host, slot, presented, region, store, owner]);
   if (!workspace) return children;
   return createPortal(<SurfaceProvider document={document}>{children}</SurfaceProvider>, host);
 }

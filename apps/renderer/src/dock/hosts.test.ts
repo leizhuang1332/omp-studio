@@ -524,6 +524,38 @@ describe("dock geometry observation", () => {
     expect(frames.length).toBeGreaterThan(0);
   });
 
+  it("shows the panel again after an inert ancestor becomes interactive on a moveBefore slot", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => { frames.push(fn); return frames.length; });
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 50, 300, 200));
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(100, 50, 300, 200)] as unknown as DOMRectList);
+    document.body.innerHTML = WORKBENCH_CARD;
+    const layer = document.querySelector<HTMLElement>(".dock-host-layer")!;
+    const slot = document.querySelector<HTMLElement>('[data-dock-slot="files"]')!;
+    enableAtomicMoves(slot);
+    const shell = document.createElement("div");
+    slot.parentElement!.append(shell);
+    shell.append(slot);
+    const hosts = new PanelHosts();
+    const host = hosts.get("files");
+    layer.append(host.element);
+    const detach = hosts.attach(layer);
+    const release = hosts.slot("files", slot);
+    cleanups.push(() => { release(); detach(); });
+    const flush = () => { for (const fn of frames.splice(0)) fn(0); };
+    flush();
+    expect(host.element.hidden).toBe(false);
+    shell.setAttribute("inert", "");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    flush();
+    expect(host.element.hidden).toBe(true);
+    shell.removeAttribute("inert");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    flush();
+    expect(host.element.hidden).toBe(false);
+  });
+
   it("gives every instance its own host and exposes the tool base", () => {
     document.body.innerHTML = `<div class="dock-host-layer"></div>`;
     const layer = document.querySelector<HTMLElement>(".dock-host-layer")!;

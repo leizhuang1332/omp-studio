@@ -88,7 +88,6 @@ export class PanelHosts {
   private observeExternalSlots() {
     this.externalGeometry?.disconnect();
     for (const slot of this.slots.values()) {
-      if ((slot as MoveTarget).moveBefore) continue;
       const observer = this.externalGeometry ??= new MutationObserver(this.schedule);
       for (let node: HTMLElement | null = slot; node && node !== slot.ownerDocument.body; node = node.parentElement) {
         observer.observe(node, { childList: true, attributes: true, attributeFilter: ["hidden", "inert", "class", "style"] });
