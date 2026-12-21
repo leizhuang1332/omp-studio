@@ -715,6 +715,9 @@
 
 .mi-run-details-toggle:hover { color: var(--text); }
 
+/* The fields hang under the label, indented past the toggle's chevron. */
+.mi-run-details > .mi-run-grid { margin-left: calc(13px + var(--sp-4)); }
+
 .mi-run-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -751,12 +754,20 @@
 }
 
 .mi-run-msgs-head .mi-hint { margin: 0; }
+/* The section toggles share one leading chevron so their labels line up. */
+.mi-run-msgs-head .mi-link,
+.mi-steps-more .mi-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+/* "Show earlier steps" is a plain link, indented to sit under those labels. */
+.mi-steps-more .mi-link { padding-left: calc(13px + var(--sp-4)); }
 
 .mi-run-messages {
   display: grid;
   gap: var(--sp-4);
-  padding-top: var(--sp-6);
-  border-top: 1px solid var(--border-subtle, var(--border));
 }
 
 /* Run steps: one line per tool call, one per stretch of thinking, one per
@@ -810,11 +821,11 @@
   white-space: nowrap;
 }
 
-.mi-tool-bash { background: var(--amber-soft); color: var(--amber); }
-.mi-tool-read { background: var(--blue-soft); color: var(--blue); }
-.mi-tool-grep { background: var(--green-soft); color: var(--green); }
-.mi-tool-accent, .mi-tool-think { background: var(--accent-soft); color: var(--accent); }
-.mi-tool-plain { background: var(--surface-2); color: var(--text-3); }
+.mi-tool-amber { background: var(--amber-soft); color: var(--amber); }
+.mi-tool-blue { background: var(--blue-soft); color: var(--blue); }
+.mi-tool-green { background: var(--green-soft); color: var(--green); }
+.mi-tool-accent { background: var(--accent-soft); color: var(--accent); }
+.mi-tool-plain { background: var(--surface-3); color: var(--text-2); }
 
 .mi-step-detail {
   display: grid;

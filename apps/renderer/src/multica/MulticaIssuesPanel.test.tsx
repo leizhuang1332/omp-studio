@@ -667,6 +667,29 @@ it("renders run messages as steps: tool calls keep their arguments, results fold
   expect(screen.getByText(/M apps\/renderer\/src\/a\.ts/)).toBeTruthy();
 });
 
+it("colors every step badge, including write tools and text messages", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient({ messages: [
+    { ...MESSAGE_FIELDS, seq: 1, type: "tool_use", content: "", tool: "Write", callId: "call-1", input: { file_path: "docs/report.md" }, createdAt: "2026-12-17T00:00:01+08:00" },
+    { ...MESSAGE_FIELDS, seq: 2, type: "tool_use", content: "", tool: "Edit", callId: "call-2", input: { file_path: "docs/report.md" }, createdAt: "2026-12-17T00:00:02+08:00" },
+    { ...MESSAGE_FIELDS, seq: 3, type: "text", content: "Done.", createdAt: "2026-12-17T00:00:03+08:00" },
+    { ...MESSAGE_FIELDS, seq: 4, type: "thinking", content: "Hm", createdAt: "2026-12-17T00:00:04+08:00" },
+  ] });
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: /完成了运行/ }));
+  const toggle = screen.getByRole("button", { name: /展开消息记录/ });
+  expect(toggle.querySelector("svg")).toBeTruthy();
+  fireEvent.click(toggle);
+
+  expect(await screen.findByText("Write")).toBeTruthy();
+  expect(screen.getByText("Write").className).toContain("mi-tool-blue");
+  expect(screen.getByText("Edit").className).toContain("mi-tool-blue");
+  expect(screen.getByText("text").className).toContain("mi-tool-green");
+  expect(screen.getByText("Think").className).toContain("mi-tool-accent");
+});
+
 it("shows only the newest steps of a long run until the earlier ones are asked for", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   const messages = Array.from({ length: 12 }, (_, index) => ({

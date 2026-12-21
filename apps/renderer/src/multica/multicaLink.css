@@ -235,10 +235,14 @@
   display: flex;
   align-items: center;
   gap: var(--sp-8);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
-.mi-claim-agent {
+.mi-claim-actions .mi-claim-agent {
+  flex: 0 1 auto;
+  width: auto;
   min-width: 140px;
+  max-width: 100%;
 }
 .mi-claim-reason,
 .mi-claim-note {

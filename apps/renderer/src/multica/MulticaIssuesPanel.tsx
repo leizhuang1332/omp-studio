@@ -49,7 +49,7 @@ import { projectLinkOf, useMulticaLinks } from "./multicaLinksStore";
 import { MulticaClaimBar } from "./MulticaClaimBar";
 import { activeRunsOf, duration, isRunActive, timestamp } from "./multicaRunActivity";
 import { MulticaRunElapsed } from "./MulticaRunElapsed";
-import { groupRunSteps, messageSummary, RECENT_STEPS, stepBadge, stepDetail, toolSummary, toolTone, type RunStep } from "./multicaRunSteps";
+import { groupRunSteps, messageSummary, RECENT_STEPS, stepBadge, stepDetail, stepTone, toolSummary, type RunStep } from "./multicaRunSteps";
 import { openExternalUrl } from "./multicaExternalUrl";
 import "./multicaIssues.css";
 
@@ -1088,7 +1088,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     return <>
       {hidden > 0 ? <p className="mi-steps-more">
         <button type="button" className="mi-link" onClick={() => setStepsExpanded({ runId: run.id, open: true })}>
-          <Icon name="chevron-d" extra="sm" />{copy(`显示前面的 ${hidden} 个步骤`, `Show ${hidden} earlier steps`)}
+          {copy(`显示前面的 ${hidden} 个步骤`, `Show ${hidden} earlier steps`)}
         </button>
       </p> : null}
       {visible.map(step => {
@@ -1096,7 +1096,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
         const open = openStepKey === key;
         const summary = stepSummaryText(step, copy);
         const badge = stepBadge(step);
-        const tone = step.kind === "thinking" ? "think" : step.kind === "tool" ? toolTone(step.message.tool) : "plain";
+        const tone = stepTone(step);
         const detail = open ? stepDetail(step) : undefined;
         return <div key={step.id} className={`mi-step${open ? " open" : ""}`}>
           <button type="button" className="mi-step-row" aria-expanded={open} onClick={() => setOpenStepKey(open ? undefined : key)}>
@@ -1168,6 +1168,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
         </div>
         <div className="mi-run-msgs-head">
           <button type="button" className="mi-link" aria-expanded={messagesVisible} onClick={() => void toggleRunMessages(run)}>
+            <Icon name={messagesVisible ? "chevron-d" : "chevron-r"} extra="sm" />
             {messagesVisible ? copy("收起消息记录", "Hide messages") : copy("展开消息记录", "Show messages")}{messages === undefined ? "" : ` (${messages.length})`}
           </button>
           {messagesVisible && openSteps.length > 0 ? <span className="mi-hint">{copy(`${openSteps.length} 个步骤`, `${openSteps.length} steps`)}</span> : null}

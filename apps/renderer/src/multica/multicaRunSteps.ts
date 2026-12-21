@@ -52,16 +52,33 @@ export function groupRunSteps(messages: readonly MulticaRunMessage[]): RunStep[]
   return steps;
 }
 
-/** Badge tone of a tool name: the handful the palette names, everything else neutral. */
-export function toolTone(tool: string | undefined): "bash" | "read" | "grep" | "accent" | "plain" {
+/** Badge tone of a tool name: the four families the panel palette names, everything else neutral. */
+export type StepTone = "amber" | "blue" | "green" | "accent" | "plain";
+
+export function toolTone(tool: string | undefined): StepTone {
   switch ((tool ?? "").toLowerCase()) {
-    case "bash": return "bash";
-    case "read": return "read";
-    case "grep": return "grep";
+    case "bash": return "amber";
+    case "read":
+    case "write":
+    case "edit":
+    case "multiedit":
+    case "notebookedit": return "blue";
+    case "grep": return "green";
     case "glob":
-    case "skill": return "accent";
+    case "skill":
+    case "agent":
+    case "toolsearch": return "accent";
     default: return "plain";
   }
+}
+
+/** Badge tone of a step: folded thinking reads like `Think`, a text message is output. */
+export function stepTone(step: RunStep): StepTone {
+  if (step.kind === "thinking") return "accent";
+  if (step.kind === "tool") return toolTone(step.message.tool);
+  if (step.message.type === "text") return "green";
+  if (step.message.type === "tool_result") return toolTone(step.message.tool);
+  return "plain";
 }
 
 const collapse = (value: string): string => value.replace(/\s+/gu, " ").trim();
