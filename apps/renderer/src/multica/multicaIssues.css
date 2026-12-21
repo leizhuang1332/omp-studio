@@ -1243,3 +1243,21 @@
   .mi-rmsg { grid-template-columns: 28px 58px minmax(0, 1fr); }
   .mi-rmsg-time { display: none; }
 }
+
+/* 项目关联：列表跟随当前项目时的标记，以及未关联时的提示 */
+.mi-banner.mi-follow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  align-self: flex-start;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--r-full);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.mi-banner.mi-link-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex-wrap: wrap;
+}

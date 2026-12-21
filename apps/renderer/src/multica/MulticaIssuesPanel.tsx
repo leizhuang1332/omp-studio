@@ -20,6 +20,7 @@ import type {
   StudioClient,
 } from "@omp-studio/client-contract";
 import { AppSelect } from "../AppSelect";
+import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 import { Icon } from "../icons";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { useI18n } from "../i18n";
@@ -42,7 +43,10 @@ import {
 } from "../preview/multicaPreview";
 import { CollapsibleDescription, CollapsibleMarkdown } from "./CollapsibleMarkdown";
 import { MulticaCommentComposer } from "./MulticaCommentComposer";
-import { requestMulticaIssue } from "./multicaNavigation";
+import { requestMulticaIssue, requestMulticaLink } from "./multicaNavigation";
+import { projectLinkOf, useMulticaLinks } from "./multicaLinksStore";
+import { MulticaClaimBar } from "./MulticaClaimBar";
+import { openExternalUrl } from "./multicaExternalUrl";
 import "./multicaIssues.css";
 
 const STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
@@ -50,12 +54,33 @@ const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
 const ASSIGN_START_KEY = "omp.multica.assignStart";
 
 type StatusState = "loading" | "ready" | "error";
+
+/**
+ * The workbench's current local project, as far as this panel needs to know it.
+ * The panel reads it from the execution target on its own; the prop only names another one.
+ */
+export interface MulticaPanelProject {
+  readonly workspaceId: string;
+  readonly name: string;
+  readonly root?: string | undefined;
+  readonly unavailable?: boolean | undefined;
+}
+
+/** The filter value that means "whatever the current project's link points at". No project id can contain it. */
+const FOLLOW_PROJECT = "\u0000follow";
 type ActivityItem =
   | { readonly kind: "created"; readonly id: string; readonly at: string }
   | { readonly kind: "comment"; readonly id: string; readonly at: string; readonly comment: MulticaComment };
 
-/** Host-owned issue workbench: reads through client.query, writes through multica.execute. */
-export function MulticaIssuesPanel({ client, visible = true }: { client: StudioClient; visible?: boolean }) {
+/**
+ * Host-owned issue workbench: reads through client.query, writes through multica.execute.
+ * Given the workbench's current `project`, the list follows that project's Multica link.
+ */
+export function MulticaIssuesPanel({ client, visible = true, project: namedProject }: {
+  client: StudioClient;
+  visible?: boolean;
+  project?: MulticaPanelProject | undefined;
+}) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const copy = useCallback((cn: string, en: string) => zh ? cn : en, [zh]);
@@ -72,7 +97,30 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
   const [runtimes, setRuntimes] = useState<readonly MulticaRuntimeInfo[]>([]);
   const [labelsCatalog, setLabelsCatalog] = useState<readonly MulticaLabel[]>([]);
 
-  const [projectId, setProjectId] = useState("");
+  // The project filter follows the current project's Multica link until the
+  // user picks a project themselves; switching project follows again.
+  const [manualProject, setManualProject] = useState<string | undefined>(undefined);
+  const links = useMulticaLinks();
+  // The dock hands this panel nothing but a client, so the current project is read from the execution target.
+  const target = useExecutionTarget();
+  const derivedProject = useMemo<MulticaPanelProject | undefined>(() => {
+    if (preview || target.id !== null) return undefined;
+    const catalog = target.targetCatalogs?.get(null);
+    const row = catalog?.workspaces.find(entry => entry.active)
+      ?? (catalog?.activeWorkspaceId === undefined ? undefined : catalog.workspaces.find(entry => entry.workspaceId === catalog.activeWorkspaceId));
+    if (!row) return undefined;
+    return {
+      workspaceId: String(row.workspaceId), name: row.name,
+      ...(row.root === undefined ? {} : { root: row.root }),
+      ...(row.unavailable === true ? { unavailable: true } : {}),
+    };
+  }, [preview, target.id, target.targetCatalogs]);
+  const project = namedProject ?? derivedProject;
+  const link = projectLinkOf(links, project?.workspaceId);
+  // The list only ever shows one Multica workspace, so a link into another one cannot be followed here.
+  const followable = link !== undefined && (workspaceId === undefined || link.multicaWorkspaceId === workspaceId);
+  const projectId = manualProject ?? (followable ? link.projectId : "");
+  useEffect(() => { setManualProject(undefined); }, [project?.workspaceId]);
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
   const [issues, setIssues] = useState<MulticaIssuePage | undefined>(undefined);
@@ -655,7 +703,7 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     setRuntimes([]);
     setLabelsCatalog([]);
     projectsToken.current += 1;
-    setProjectId("");
+    setManualProject(undefined);
     setStatusFilter("");
     setSearch("");
     detailGeneration.current += 1;
@@ -696,6 +744,8 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
       setBusy(false);
     }
   }, [client, copy, preview, workspaceId]);
+
+  const linkedName = link === undefined ? "" : projects.find(project => project.id === link.projectId)?.name ?? "";
 
   const refreshAll = useCallback(() => {
     if (preview) { applyPreview(); return; }
@@ -908,12 +958,27 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
     {statusModel?.error !== undefined && statusModel.installed ? <p className="mi-banner mi-warn">{statusModel.error}</p> : null}
     {notice !== "" ? <p className="mi-banner mi-ok">{notice}</p> : null}
     {actionError !== "" ? <p className="mi-banner mi-error">{actionError}</p> : null}
+    {followable && manualProject === undefined ? <p className="mi-banner mi-follow"
+      data-tip={copy("手动选别的项目后以手动为准，切换项目时恢复跟随。", "Picking another project takes over until the project changes.")}>
+      <Icon name="link" extra="sm" />{copy(`跟随当前项目${linkedName === "" ? "" : `「${linkedName}」`}`, `Following this project${linkedName === "" ? "" : ` “${linkedName}”`}`)}
+    </p> : null}
+    {link !== undefined && !followable ? <p className="mi-banner mi-warn">
+      <span>{copy("当前项目关联的 Multica 项目在另一个工作区。", "This project's Multica project is in another workspace.")}</span>
+      {preview ? null : <button type="button" className="btn small" disabled={busy}
+        onClick={() => void switchWorkspace(link.multicaWorkspaceId)}>{copy("切换过去", "Switch there")}</button>}
+    </p> : null}
+    {project !== undefined && link === undefined && links.status === "ready" ? <p className="mi-banner mi-link-note">
+      <span>{copy("当前项目还没有关联 Multica。关联后这里只显示该项目的任务。", "This project is not linked to Multica yet. Once it is, only its issues are listed here.")}</span>
+      <button type="button" className="btn small" onClick={event => requestMulticaLink({
+        workspaceId: project.workspaceId, name: project.name, root: project.root ?? "", unavailable: project.unavailable === true, anchor: event.currentTarget,
+      })}>{copy("关联当前项目", "Link this project")}</button>
+    </p> : null}
 
     {creating ? <section className="mi-create" aria-label={copy("新建工单", "New issue")}>
       <input className="input" value={draftTitle} placeholder={copy("标题", "Title")} onChange={event => setDraftTitle(event.target.value)} autoFocus />
       <textarea className="input" value={draftDescription} placeholder={copy("描述（可选）", "Description (optional)")} rows={4} onChange={event => setDraftDescription(event.target.value)} />
       <div className="mi-create-row">
-        <AppSelect value={projectId} onChange={event => setProjectId(event.target.value)}>
+        <AppSelect value={projectId} onChange={event => setManualProject(event.target.value)}>
           <option value="">{copy("不归属项目", "No project")}</option>
           {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
         </AppSelect>
@@ -941,7 +1006,9 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
       <section className="mi-list" aria-label={copy("工单列表", "Issue list")}>
         <div className="mi-filters">
           <input className="input" value={search} placeholder={copy("搜索工单…", "Search issues…")} onChange={event => setSearch(event.target.value)} />
-          <AppSelect value={projectId} onChange={event => setProjectId(event.target.value)}>
+          <AppSelect aria-label={copy("项目", "Project")} value={followable && manualProject === undefined ? FOLLOW_PROJECT : projectId}
+            onChange={event => setManualProject(event.target.value === FOLLOW_PROJECT ? undefined : event.target.value)}>
+            {followable ? <option value={FOLLOW_PROJECT}>{copy(`跟随当前项目${linkedName === "" ? "" : ` · ${linkedName}`}`, `Following this project${linkedName === "" ? "" : ` · ${linkedName}`}`)}</option> : null}
             <option value="">{copy("全部项目", "All projects")}</option>
             {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
           </AppSelect>
@@ -978,6 +1045,9 @@ export function MulticaIssuesPanel({ client, visible = true }: { client: StudioC
             <button type="button" className="mi-icon" aria-label={copy("刷新详情", "Refresh detail")} data-tip={copy("刷新详情", "Refresh detail")} onClick={() => void openIssue(issue.id, { refresh: true })}><Icon name="refresh" extra="sm" /></button>
           </div>
           <h2 className="mi-detail-title">{issue.title}</h2>
+          <MulticaClaimBar client={client} issue={issue} comments={comments?.items ?? []} me={statusModel?.user?.id} multicaWorkspaceId={workspaceId}
+            agents={agents} authorName={assigneeName} preview={preview}
+            onIssueChanged={setIssue} />
 
           <div className="mi-detail-grid">
             <div className="mi-detail-main">
@@ -1493,13 +1563,4 @@ function formatMetadata(value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return JSON.stringify(value);
-}
-
-function openExternalUrl(url: string): void {
-  const chrome = (globalThis as { ompStudioChrome?: { openUrl?: (args: { url: string }) => unknown } }).ompStudioChrome;
-  if (chrome?.openUrl !== undefined) {
-    chrome.openUrl({ url });
-    return;
-  }
-  window.open(url, "_blank", "noopener,noreferrer");
 }

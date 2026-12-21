@@ -7,6 +7,8 @@ import { revealMainWindow } from "../dock/SurfaceContext";
 import { SessionTitleMark } from "../history/SessionTitleMark";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
+// [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+import { MulticaDeliverButton } from "../multica/MulticaDeliverButton";
 import { MenuItem } from "../menus";
 import { RemoteHostPill } from "../workspaces/RemoteHostPill";
 import type { RemoteHostBadgeInfo } from "../workspaces/remoteHostBadge";
@@ -107,5 +109,14 @@ export function ConversationFloatingHeader(props: HeaderProps) {
   // The window-mode tab bar lives outside this conversation's tree; hand it what the tab shows.
   useLayoutEffect(() => { view?.store.hosts.setTab(view.document.id, { title, titleRow, status, remoteBadge }); }, [view?.store, view?.document.id, title, titleRow, status?.tone, status?.label, remoteBadge?.targetId, remoteBadge?.name, remoteBadge?.tone, remoteBadge?.tooltip]);
   if (!view) return null;
+  // [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md：认领的任务在会话头部交付。
+  // 插入而不改下一行的返回：有会话时才多一个按钮，没有会话的分支原样走上游那一行。
+  const sessionId = view.document.ref.sessionId;
+  if (sessionId !== undefined) {
+    return <ConversationChromeSurface title={<ConversationWindowTitle {...props} />} actions={<>
+      <MulticaDeliverButton sessionId={sessionId} running={props.status?.tone === "running"} />
+      <ConversationWindowActions {...props} />
+    </>} />;
+  }
   return <ConversationChromeSurface title={<ConversationWindowTitle {...props} />} actions={<ConversationWindowActions {...props} />} />;
 }

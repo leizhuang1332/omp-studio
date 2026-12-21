@@ -4,7 +4,9 @@ import type { StudioClient } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
-import { MulticaIssuesPanel } from "./MulticaIssuesPanel";
+import { MulticaIssuesPanel, type MulticaPanelProject } from "./MulticaIssuesPanel";
+import { MULTICA_LINK_EVENT } from "./multicaNavigation";
+import { __resetMulticaLinksForTests, multicaLinks } from "./multicaLinksStore";
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); });
 
@@ -671,4 +673,87 @@ it("closes the picker on Escape and disables the no-start option when the CLI ca
   const skip = screen.getByRole("menuitemradio", { name: /本次不会开始/ }) as HTMLButtonElement;
   expect(skip.disabled).toBe(true);
   expect(screen.getByText("当前 Multica CLI 不支持，升级后可用")).toBeTruthy();
+});
+
+// ---------- 项目关联：列表跟随当前项目 ----------
+
+function renderWithProject(client: StudioClient, project: MulticaPanelProject) {
+  return render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
+    <MulticaIssuesPanel client={client} visible project={project} />
+  </PreviewModeProvider></I18nProvider>);
+}
+
+/** `realClient()`, plus a Host whose link table maps each local workspace in `links` to a Multica project. */
+function linkedClient(links: Readonly<Record<string, string>>) {
+  const fake = realClient();
+  const base = fake.query;
+  const query = vi.fn(async (name: string, input: Record<string, unknown> = {}) => {
+    if (name === "multica.links.list") {
+      return {
+        links: Object.entries(links).map(([workspaceId, projectId]) => ({ workspaceId, multicaWorkspaceId: "ws", projectId, via: "existing", resources: [], createdAt: "", updatedAt: "" })),
+        bindings: [],
+      };
+    }
+    return base(name, input);
+  });
+  (fake.client as { query: unknown }).query = query;
+  // The wrapper only adds one answer; every recorded input still comes from the base mock.
+  return { ...fake, query } as unknown as ReturnType<typeof realClient>;
+}
+
+const lastListInput = (fake: ReturnType<typeof realClient>) => fake.inputs.filter(call => call.name === "multica.issues.list").at(-1)!.input;
+
+afterEach(() => __resetMulticaLinksForTests());
+
+it("follows the current project's Multica link, lets a manual choice win, and follows again after the project changes", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = linkedClient({ "local-1": "p1", "local-2": "p1" });
+  multicaLinks().arm({ client: fake.client, preview: false });
+  const view = renderWithProject(fake.client, { workspaceId: "local-1", name: "ops-bill-api" });
+
+  expect(await screen.findByText("跟随当前项目「Project A」")).toBeTruthy();
+  await waitFor(() => expect(lastListInput(fake).projectId).toBe("p1"));
+
+  // Picking "all projects" is the user's call; the banner steps aside.
+  const projectSelect = screen.getAllByRole("combobox").find(button => button.textContent?.includes("跟随当前项目"));
+  fireEvent.click(projectSelect!);
+  fireEvent.click(screen.getByRole("option", { name: "全部项目" }));
+  await waitFor(() => expect(lastListInput(fake).projectId).toBeUndefined());
+  expect(document.querySelector(".mi-follow")).toBeNull();
+
+  view.rerender(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
+    <MulticaIssuesPanel client={fake.client} visible project={{ workspaceId: "local-2", name: "settlement-calc" }} />
+  </PreviewModeProvider></I18nProvider>);
+  expect(await screen.findByText("跟随当前项目「Project A」")).toBeTruthy();
+  await waitFor(() => expect(lastListInput(fake).projectId).toBe("p1"));
+});
+
+it("a project without a link gets an honest note and a one-click way to link it", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = linkedClient({ "local-1": "p1" });
+  multicaLinks().arm({ client: fake.client, preview: false });
+  renderWithProject(fake.client, { workspaceId: "local-3", name: "web-report", root: "D:/work/web-report" });
+
+  const link = await screen.findByRole("button", { name: "关联当前项目" });
+  expect(screen.getByText(/当前项目还没有关联 Multica/)).toBeTruthy();
+  const asked: unknown[] = [];
+  const listen = (event: Event) => asked.push((event as CustomEvent).detail);
+  window.addEventListener(MULTICA_LINK_EVENT, listen);
+  fireEvent.click(link);
+  window.removeEventListener(MULTICA_LINK_EVENT, listen);
+  expect(asked).toEqual([expect.objectContaining({ workspaceId: "local-3", name: "web-report", root: "D:/work/web-report", unavailable: false })]);
+  // Nothing was written to Multica: linking is the shell's dialog, not a write from the list.
+  expect(fake.command).not.toHaveBeenCalled();
+});
+
+it("without a current project the panel keeps listing the whole workspace as before", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = linkedClient({ "local-1": "p1" });
+  multicaLinks().arm({ client: fake.client, preview: false });
+  renderReal(fake.client);
+
+  expect(await screen.findByRole("button", { name: /DEMO-1/ })).toBeTruthy();
+  expect(lastListInput(fake).projectId).toBeUndefined();
+  expect(document.querySelector(".mi-follow")).toBeNull();
+  expect(screen.queryByRole("button", { name: "关联当前项目" })).toBeNull();
 });

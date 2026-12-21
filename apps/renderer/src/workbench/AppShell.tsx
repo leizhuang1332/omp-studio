@@ -37,6 +37,13 @@ import { withLocalChatSession } from "./chatSession";
 import { ContinueChatDialog } from "./ContinueChatDialog";
 import { RemoveProjectDialog } from "./RemoveProjectDialog";
 import { MoveProjectDialog } from "./MoveProjectDialog";
+// [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+import { MulticaLinkDialog } from "../multica/MulticaLinkDialog";
+import { MulticaLinkPopover } from "../multica/MulticaLinkPopover";
+import { MULTICA_LINK_EVENT, type MulticaLinkRequest } from "../multica/multicaNavigation";
+import { multicaLinks, projectLinkOf } from "../multica/multicaLinksStore";
+import { useMulticaIssueBindingSync } from "../multica/useMulticaIssueBindingSync";
+import { snapshotFromText } from "../composer/serialize"; // [fork-seam] Multica 认领：预填输入框，见 doc/fork-seams.md
 import { applyTypography } from "../settings/typography";
 import { useWorkbenchLayout } from "../layout/useWorkbenchLayout";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
@@ -258,6 +265,31 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const composerRef = useRef<ChipComposerHandle | null>(null);
   const composerFocusPending = useOwnerRef(scope, false);
   const composerDraftBook = sessionComposerDraftBook(executionTarget.id, previewMode.preview);
+  // [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+  // The link table belongs to the local Host; preview reads the fixture. The sidebar badge and the
+  // issues panel read the same store, so a link made here is visible there without a message.
+  const multicaLinkStore = multicaLinks();
+  useEffect(() => {
+    multicaLinkStore.arm({ client: previewMode.preview ? null : fileTargets.client(null), preview: previewMode.preview });
+  }, [multicaLinkStore, fileTargets, previewMode.preview]);
+  // The project row's menu asks for the link through a window event: the menu has no callback that reaches the shell.
+  const [multicaLinkFor, setMulticaLinkFor] = useState<(MulticaLinkRequest & { readonly linked: boolean }) | null>(null);
+  useEffect(() => {
+    const open = (event: Event) => {
+      const request = (event as CustomEvent<MulticaLinkRequest>).detail;
+      // Decided once, when the menu asks: a link made while the dialog is open closes it instead of swapping views.
+      setMulticaLinkFor({ ...request, linked: projectLinkOf(multicaLinkStore.getSnapshot(), request.workspaceId) !== undefined });
+    };
+    window.addEventListener(MULTICA_LINK_EVENT, open);
+    return () => window.removeEventListener(MULTICA_LINK_EVENT, open);
+  }, [multicaLinkStore]);
+  const openMulticaIssuesFor = (request: MulticaLinkRequest) => {
+    dock.store.openIn("multica-issues", { region: "right" });
+    void openUnifiedProject({ key: unifiedProjectKey(null, request.workspaceId), targetId: null, targetKind: "local",
+      workspaceId: request.workspaceId as WorkspaceId, name: request.name, root: request.root, active: false, live: true });
+  };
+  // A claimed issue's conversation gets its session id and title once the user sends the first message.
+  useMulticaIssueBindingSync({ client: previewMode.preview ? null : fileTargets.client(null), book: composerDraftBook });
   const [draftPreset, setDraftPreset] = useTargetMemory<DraftSessionPreset | undefined>(DRAFT_PRESET_MEMORY_KEY, () => undefined);
   const draftPresetRef = useRef(draftPreset);
   draftPresetRef.current = draftPreset;
@@ -2272,6 +2304,27 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     }));
   }, [client, expandProject, navigationGate, previewMode.preview, go, onNewThread, onWorkspacesChange, runSessionCreate, workspaceActionQueue, mdi?.store, executionTarget.id, reuseDirectoryDraft]);
 
+  // [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+  /** Opens a new conversation in a local project with text already in the composer, unsent. Returns the draft's id. */
+  const startSeededChatInProject = useCallback((project: SelectedProject, seed: { text: string; title: string }): string | undefined => {
+    const fill = (draftId: string) =>
+      composerDraftBook.set(draftId, snapshotFromText(seed.text), { kind: "new-chat", workspaceId: project.id, titlePreview: seed.title });
+    if (mdi) {
+      // Open a draft of our own, so its id is known before the text goes in.
+      const draftId = createDraftId();
+      fill(draftId);
+      mdi.store.openFromDirectory({ targetId: executionTarget.id, workspaceId: project.id, draftId }, seed.title);
+      return draftId;
+    }
+    startNewChatInProject(project);
+    // The dock draft begins synchronously. A dock selection always names a draft `draft:<key>`,
+    // and that key is the draft book's owner.
+    const session = dockSelectionRef.current?.session;
+    if (session === undefined || !session.startsWith("draft:")) return undefined;
+    fill(session.slice("draft:".length));
+    return session.slice("draft:".length);
+  }, [composerDraftBook, dockSelectionRef, executionTarget.id, mdi, startNewChatInProject]);
+
   const openManagedWorktree = useCallback(async (workspaceId: string) => {
     await sessionWait(() => waitForNewSession());
     const projects = await sessionWait(() => client.query("projects.list", {}));
@@ -3407,6 +3460,11 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     draftSkillSessionId,
     usedSkills,
   });
+  // [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md
+  // The issues panel opens a claimed issue's conversation, and returns to it, through these two.
+  useEffect(() => {
+    multicaLinkStore.armShell({ startSeededChat: startSeededChatInProject, selectThread: (entry, workspaceId) => chrome.onSelectThread(entry, workspaceId) });
+  }, [multicaLinkStore, startSeededChatInProject, chrome.onSelectThread]);
 
   const insertPreparedPrompt = (text: string) => {
     if (!go("workbench")) return;
@@ -4187,6 +4245,15 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       ) : null}
       {moveProjectFor && !previewMode.preview ? <MoveProjectDialog root={moveProjectFor.root} busy={moveProjectBusy} error={moveProjectError}
         onConfirm={confirmMoveProject} onCancel={() => setMoveProjectFor(null)} /> : null}
+      {/* [fork-seam] Multica 项目关联与任务认领，见 doc/fork-seams.md */}
+      {multicaLinkFor ? (multicaLinkFor.linked
+        ? <MulticaLinkPopover anchor={multicaLinkFor.anchor} workspaceId={multicaLinkFor.workspaceId as WorkspaceId} unavailable={multicaLinkFor.unavailable}
+          onOpenIssues={() => openMulticaIssuesFor(multicaLinkFor)} onClose={() => setMulticaLinkFor(null)} />
+        : <MulticaLinkDialog client={previewMode.preview ? null : fileTargets.client(null)} workspaceId={multicaLinkFor.workspaceId as WorkspaceId}
+          onLinked={(_link, warning) => setShellNotice({ text: warning
+            ? (resolvedLanguage === "zh" ? "项目已关联，但远端没有挂上。可以从项目菜单重试。" : "The project is linked, but its remote did not attach. Retry it from the project menu.")
+            : (resolvedLanguage === "zh" ? "已关联 Multica 项目" : "Linked to the Multica project"), icon: warning ? "alert" : "check" })}
+          onClose={() => setMulticaLinkFor(null)} />) : null}
       <ToastHost message={shellNotice?.partialDeletion ? partialSessionDeletionNotice(shellNotice.partialDeletion.title, shellNotice.partialDeletion.details, resolvedLanguage === "zh") : shellNotice?.text ?? null} icon={shellNotice?.icon ?? "info"} sticky={shellNotice?.sticky === true} onDismiss={() => setShellNotice(null)} />
       {!mdi || mdi.active ? <CommandPalette
         ref={paletteRef}

@@ -1,0 +1,295 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { MulticaIssueBinding, MulticaIssueSummary, MulticaLinkWriteInput, MulticaOperation, MulticaProjectLink, StudioClient } from "@omp-studio/client-contract";
+import { createComposerDraftBook, type ComposerDraftBook } from "../composer/draftStore";
+import { snapshotFromText } from "../composer/serialize";
+import { emptySnapshot } from "../composer/types";
+import { I18nProvider } from "../i18n";
+import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
+import { PreviewModeProvider } from "../preview/PreviewContext";
+import { MulticaClaimBar } from "./MulticaClaimBar";
+import { __resetMulticaLinksForTests, multicaLinks, type StartSeededChat } from "./multicaLinksStore";
+import { CLAIM_EXECUTOR } from "./multicaClaim";
+import { useMulticaIssueBindingSync } from "./useMulticaIssueBindingSync";
+
+const receipts = new Map<string, unknown>();
+vi.mock("../hostError", async () => ({
+  hostErrorMessage: (cause: unknown, fallback: string) => cause instanceof Error && cause.message ? cause.message : fallback,
+  waitReceipt: async (_client: unknown, requestId: string) => {
+    const receipt = receipts.get(requestId);
+    if (receipt instanceof Error) throw receipt;
+    return receipt;
+  },
+}));
+
+const ME = "u-me";
+const LINK: MulticaProjectLink = {
+  workspaceId: "local-1" as never, multicaWorkspaceId: "mw", projectId: "mp-1", via: "existing",
+  resources: [{ type: "github_repo", url: "http://code.example.invalid/a/b.git", branchHint: "main" }], createdAt: "", updatedAt: "",
+};
+const issue = (overrides: Partial<MulticaIssueSummary> = {}): MulticaIssueSummary => ({
+  id: "issue-1", identifier: "SPM-412", number: 412, title: "对账差异导出增加金额列", status: "todo", priority: "none",
+  description: "新增「差额」列。", projectId: "mp-1", assigneeId: null, assigneeType: null, parentIssueId: null,
+  createdAt: "", updatedAt: "", startDate: null, dueDate: null, labels: [], metadata: {},
+  creatorId: null, creatorType: null, ownerId: null, position: 0, workspaceId: "mw", ...overrides,
+});
+
+/** A local Host with one linked project, whose Multica issue is `state` and whose records are `links` and `bindings`. */
+function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOperation["kind"] } = {}) {
+  let current = state;
+  let bindings: MulticaIssueBinding[] = [];
+  let failed = false;
+  let sequence = 0;
+  const writes: MulticaOperation[] = [];
+  const commands: Array<{ name: string; input: unknown }> = [];
+  const apply = (operation: MulticaOperation) => {
+    if (operation.kind === "issue.assign") current = { ...current, assigneeId: operation.assigneeId ?? null, assigneeType: operation.assigneeId === undefined ? null : "member" };
+    else if (operation.kind === "issue.status") current = { ...current, status: operation.status };
+    else if (operation.kind === "issue.metadata.set") current = { ...current, metadata: { ...current.metadata, [operation.key]: operation.value } };
+  };
+  const client = {
+    async query(name: string) {
+      if (name === "multica.links.list") return { links: [LINK], bindings: [...bindings] };
+      if (name === "multica.issues.get") return { issue: current };
+      if (name === "projects.list") return { workspaces: [{ workspaceId: "local-1", name: "ops-bill-api", lastOpenedAt: "", active: true }] };
+      throw new Error(`unexpected query ${name}`);
+    },
+    async command(name: string, input: unknown) {
+      commands.push({ name, input });
+      const requestId = `req-${++sequence}`;
+      if (name === "multica.execute") {
+        const operation = input as MulticaOperation;
+        writes.push(operation);
+        if (operation.kind === options.failsOnceOn && !failed) { failed = true; receipts.set(requestId, new Error("The server is away")); }
+        else { apply(operation); receipts.set(requestId, { operation: operation.kind, message: "ok", issue: current }); }
+      } else if (name === "multica.links.set") {
+        const record = input as MulticaLinkWriteInput;
+        if (record.kind === "issue") bindings = [record, ...bindings.filter(binding => binding.issueId !== record.issueId)];
+        receipts.set(requestId, { links: [LINK], bindings });
+      } else if (name === "multica.links.remove") {
+        bindings = bindings.filter(binding => binding.issueId !== (input as { issueId?: string }).issueId);
+        receipts.set(requestId, { links: [LINK], bindings });
+      } else receipts.set(requestId, {});
+      return { requestId };
+    },
+  } as unknown as StudioClient;
+  return { client, commands, writes, bindings: () => bindings, current: () => current };
+}
+
+const startSeededChat = vi.fn<StartSeededChat>(() => "draft-1");
+const tree = (client: StudioClient, state: MulticaIssueSummary, preview: boolean, onIssueChanged: (next: MulticaIssueSummary) => void = () => {}) =>
+  <I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
+    <MulticaClaimBar client={client} issue={state} comments={[]} me={ME} multicaWorkspaceId="mw" agents={[]} authorName={id => id}
+      preview={preview} onIssueChanged={onIssueChanged} />
+  </PreviewModeProvider></I18nProvider>;
+
+beforeEach(() => {
+  receipts.clear();
+  __resetMulticaLinksForTests();
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  startSeededChat.mockClear();
+  multicaLinks().armShell({ startSeededChat });
+});
+afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); });
+
+it("offers the claim for an issue that can be claimed and says what it writes", async () => {
+  const host = fakeHost(issue());
+  multicaLinks().arm({ client: host.client, preview: false });
+  render(tree(host.client, issue(), false));
+  expect(await screen.findByRole("button", { name: "认领" })).toHaveProperty("disabled", false);
+  expect(screen.getByText(/前两步带 --no-start，不会触发 Agent 运行/)).toBeTruthy();
+});
+
+it("keeps the claim off an issue an agent is assigned to, and says why", async () => {
+  const host = fakeHost(issue({ assigneeId: "a-1", assigneeType: "agent" }));
+  multicaLinks().arm({ client: host.client, preview: false });
+  render(tree(host.client, issue({ assigneeId: "a-1", assigneeType: "agent" }), false));
+  expect(await screen.findByRole("button", { name: "认领" })).toHaveProperty("disabled", true);
+  expect(screen.getByText(/已指派给 Agent「a-1」，会由 daemon 无人值守执行/)).toBeTruthy();
+  expect(host.writes).toEqual([]);
+});
+
+it("preview keeps the claim off with an honest reason", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  multicaLinks().arm({ client: null, preview: true });
+  // The demo project's link points at this Multica project.
+  render(tree({} as StudioClient, issue({ projectId: "preview-project-tools" }), true));
+  expect(await screen.findByText("演示数据不能认领。")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "认领" })).toHaveProperty("disabled", true);
+  expect(startSeededChat).not.toHaveBeenCalled();
+});
+
+it("claiming writes three times, opens the seeded conversation, and binds the draft it opened", async () => {
+  const host = fakeHost(issue());
+  multicaLinks().arm({ client: host.client, preview: false });
+  render(tree(host.client, issue(), false));
+  fireEvent.click(await screen.findByRole("button", { name: "认领" }));
+
+  await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
+  expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.metadata.set"]);
+  expect(host.current()).toMatchObject({ assigneeId: ME, status: "in_progress", metadata: { executor: CLAIM_EXECUTOR } });
+
+  expect(startSeededChat).toHaveBeenCalledTimes(1);
+  const [project, seed] = startSeededChat.mock.calls[0]!;
+  if (!project || !seed) throw new Error("the starter was not called");
+  expect(project).toEqual({ id: "local-1", name: "ops-bill-api" });
+  expect(seed.title).toBe("SPM-412 对账差异导出增加金额列");
+  expect(seed.text).toContain("新增「差额」列。");
+  expect(seed.text).toContain("不要自行提交或推送");
+  expect(host.bindings()).toEqual([expect.objectContaining({ issueId: "issue-1", draftId: "draft-1", workspaceId: "local-1" })]);
+});
+
+it("a write that fails keeps what finished, and the retry runs only the rest", async () => {
+  const host = fakeHost(issue(), { failsOnceOn: "issue.status" });
+  multicaLinks().arm({ client: host.client, preview: false });
+  render(tree(host.client, issue(), false));
+  fireEvent.click(await screen.findByRole("button", { name: "认领" }));
+
+  const retry = await screen.findByRole("button", { name: "重试" });
+  expect(screen.getByText(/已完成的步骤保留，重试只补没完成的/)).toBeTruthy();
+  expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status"]);
+  expect(startSeededChat).not.toHaveBeenCalled();
+
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
+  expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.status", "issue.metadata.set"]);
+});
+
+const binding = (overrides: Partial<MulticaIssueBinding> = {}): MulticaIssueBinding => ({
+  issueId: "issue-1", issueKey: "SPM-412", issueTitle: "对账差异导出增加金额列", multicaWorkspaceId: "mw",
+  workspaceId: "local-1" as never, draftId: "draft-1", createdAt: "", ...overrides,
+});
+const renames = (commands: Array<{ name: string; input: unknown }>) => commands.filter(command => command.name === "session.history.rename");
+
+/**
+ * The order the app really uses. The brief is in the composer; sending empties
+ * the draft, which deletes its record; the session is bound after that; the
+ * draft is then promoted to history. An earlier test bound the draft while it
+ * still held its text and never promoted it, which is why it passed while the
+ * real thing did not.
+ */
+function sendFirstMessage(book: ComposerDraftBook, sessionId = "session-9") {
+  book.set("draft-1", snapshotFromText("任务: SPM-412 …"), { kind: "new-chat", workspaceId: "local-1" });
+  book.set("draft-1", emptySnapshot(), { kind: "new-chat", workspaceId: "local-1" });
+  book.bindSession("draft-1", sessionId);
+  book.promoteToHistory(sessionId);
+}
+
+function Shell({ client, book, state }: { client: StudioClient; book: ComposerDraftBook; state: MulticaIssueSummary }) {
+  return <>
+    <BindingSync client={client} book={book} />
+    {tree(client, state, false)}
+  </>;
+}
+function BindingSync({ client, book }: { client: StudioClient; book: ComposerDraftBook }) {
+  useMulticaIssueBindingSync({ client, book });
+  return null;
+}
+
+it("sending the brief gives the binding its session, and with it the card offers the conversation and the delivery", async () => {
+  const host = fakeHost(issue());
+  multicaLinks().arm({ client: host.client, preview: false });
+  await multicaLinks().save({ kind: "issue", ...binding() });
+  const book: ComposerDraftBook = createComposerDraftBook({ targetId: null, preview: true });
+  const view = render(<Shell client={host.client} book={book} state={issue()} />);
+  // Until the send there is only a draft: nothing to open or deliver.
+  expect(await screen.findByRole("button", { name: "解除绑定" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "交付到 Multica…" })).toBeNull();
+  expect(renames(host.commands)).toHaveLength(0);
+
+  act(() => sendFirstMessage(book));
+
+  expect(await screen.findByRole("button", { name: "交付到 Multica…" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "打开对话" })).toBeTruthy();
+  expect(host.bindings()[0]).toMatchObject({ draftId: "draft-1", sessionId: "session-9" });
+  expect(renames(host.commands)).toHaveLength(1);
+  expect(renames(host.commands)[0]!.input)
+    .toEqual({ sessionId: "session-9", targetSessionId: "session-9", title: "SPM-412 对账差异导出增加金额列" });
+  view.unmount(); book.dispose();
+});
+
+it("a session bound while the draft still holds its text is caught the same way", async () => {
+  const host = fakeHost(issue());
+  multicaLinks().arm({ client: host.client, preview: false });
+  await multicaLinks().save({ kind: "issue", ...binding() });
+  const book: ComposerDraftBook = createComposerDraftBook({ targetId: null, preview: true });
+  const view = render(<BindingSync client={host.client} book={book} />);
+
+  act(() => {
+    book.set("draft-1", snapshotFromText("brief"), { kind: "new-chat", workspaceId: "local-1" });
+    book.bindSession("draft-1", "session-early");
+  });
+
+  await waitFor(() => expect(host.bindings()[0]).toMatchObject({ sessionId: "session-early" }));
+  expect(renames(host.commands)).toHaveLength(1);
+  view.unmount(); book.dispose();
+});
+
+it("the draft book is wrapped once, however many times the shell mounts, and only while one is mounted", async () => {
+  const host = fakeHost(issue());
+  multicaLinks().arm({ client: host.client, preview: false });
+  await multicaLinks().save({ kind: "issue", ...binding() });
+  const book: ComposerDraftBook = createComposerDraftBook({ targetId: null, preview: true });
+  const two = <><BindingSync client={host.client} book={book} /><BindingSync client={host.client} book={book} /></>;
+  const view = render(two);
+
+  act(() => sendFirstMessage(book));
+  await waitFor(() => expect(renames(host.commands)).toHaveLength(1));
+
+  // One mount leaves; the other still hears the book.
+  view.rerender(<BindingSync client={host.client} book={book} />);
+  await multicaLinks().save({ kind: "issue", ...binding({ issueId: "issue-2", issueKey: "SPM-413", draftId: "draft-2" }) });
+  act(() => { book.set("draft-2", snapshotFromText("brief"), { kind: "new-chat", workspaceId: "local-1" }); book.bindSession("draft-2", "session-10"); });
+  await waitFor(() => expect(renames(host.commands)).toHaveLength(2));
+
+  // With no mount left, a bind is nobody's business.
+  view.unmount();
+  await multicaLinks().save({ kind: "issue", ...binding({ issueId: "issue-3", issueKey: "SPM-414", draftId: "draft-3" }) });
+  act(() => { book.set("draft-3", snapshotFromText("brief"), { kind: "new-chat", workspaceId: "local-1" }); book.bindSession("draft-3", "session-11"); });
+  expect(renames(host.commands)).toHaveLength(2);
+  book.dispose();
+});
+
+it("unbind removes the local record only, and the issue can then be claimed again without repeating a write", async () => {
+  const claimed = issue({ status: "in_progress", assigneeId: ME, assigneeType: "member", metadata: { executor: CLAIM_EXECUTOR } });
+  const host = fakeHost(claimed);
+  multicaLinks().arm({ client: host.client, preview: false });
+  // Left without its session: the draft was sent while nothing was listening for it.
+  await multicaLinks().save({ kind: "issue", ...binding() });
+  render(tree(host.client, claimed, false));
+  fireEvent.click(await screen.findByRole("button", { name: "解除绑定" }));
+
+  await waitFor(() => expect(screen.queryByRole("button", { name: "解除绑定" })).toBeNull());
+  expect(host.commands.find(command => command.name === "multica.links.remove")!.input).toEqual({ kind: "issue", issueId: "issue-1" });
+  // Nothing reached Multica: the issue stays assigned and in progress.
+  expect(host.writes).toEqual([]);
+  expect(host.current()).toMatchObject({ status: "in_progress", assigneeId: ME });
+
+  fireEvent.click(screen.getByRole("button", { name: "继续" }));
+  await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
+  expect(host.writes).toEqual([]);
+  expect(host.bindings()[0]).toMatchObject({ draftId: "draft-1" });
+});
+
+it("a delivered binding keeps its record and offers neither the delivery nor unbind", async () => {
+  const host = fakeHost(issue());
+  multicaLinks().arm({ client: host.client, preview: false });
+  await multicaLinks().save({ kind: "issue", ...binding({ sessionId: "session-9", deliveredAt: "2026-12-21T00:00:00.000Z" }) });
+  render(tree(host.client, issue(), false));
+
+  expect(await screen.findByText("已认领并交付。")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "打开对话" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "解除绑定" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "交付到 Multica…" })).toBeNull();
+});
+
+it("a retry after the last write failed still runs, because the issue is in progress under my name", async () => {
+  const host = fakeHost(issue(), { failsOnceOn: "issue.metadata.set" });
+  multicaLinks().arm({ client: host.client, preview: false });
+  render(tree(host.client, issue(), false));
+  fireEvent.click(await screen.findByRole("button", { name: "认领" }));
+
+  fireEvent.click(await screen.findByRole("button", { name: "重试" }));
+  await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
+  expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.metadata.set", "issue.metadata.set"]);
+});
