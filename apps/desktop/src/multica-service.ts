@@ -330,6 +330,13 @@ const CACHE_TTL = {
 
 const CACHE_CAPACITY = 64;
 
+/**
+ * `run-messages` prints every message as pretty JSON. A measured 40-minute run
+ * emitted 12,359 messages, 5.0 MB, about 2 KB/s, so 64 MiB covers many hours; a
+ * shorter cap is the 4 MiB default and cuts a long run off mid-transfer.
+ */
+const RUN_MESSAGES_OUTPUT_LIMIT = 64 * 1024 * 1024;
+
 interface CacheEntry {
   readonly value: unknown;
   readonly expiresAt: number;
@@ -798,11 +805,16 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
       return cache.read(key, CACHE_TTL.detail, input.refresh === true, async () => {
         const args = ["issue", "run-messages", input.taskId, "--issue", input.issueId];
         if (input.since !== undefined) args.push("--since", String(input.since));
-        const raw = await read<unknown>(args, ctx.workspaceId);
+        const raw = await cli.json<unknown>(args, {
+          ...(ctx.workspaceId === undefined ? {} : { workspaceId: ctx.workspaceId }),
+          outputLimit: RUN_MESSAGES_OUTPUT_LIMIT,
+        });
         const list = Array.isArray(raw) ? raw as ReadonlyArray<Record<string, unknown>> : [];
         const messages: MulticaRunMessage[] = list.flatMap(entry => {
           const seq = typeof entry.seq === "number" ? entry.seq : undefined;
           if (seq === undefined) return [];
+          const tool = optionalString(entry.tool);
+          const callId = optionalString(entry.call_id);
           return [{
             seq,
             taskId: optionalString(entry.task_id) ?? input.taskId,
@@ -811,6 +823,11 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
             content: typeof entry.content === "string" ? entry.content : "",
             createdAt: optionalString(entry.created_at) ?? "",
             occurredAt: nullableString(entry.occurred_at),
+            ...(tool === undefined ? {} : { tool }),
+            ...(callId === undefined ? {} : { callId }),
+            ...(entry.input === undefined || entry.input === null ? {} : { input: entry.input }),
+            ...(typeof entry.output === "string" ? { output: entry.output } : {}),
+            ...(entry.output_truncated === true ? { outputTruncated: true } : {}),
           }];
         });
         return { messages };

@@ -214,6 +214,15 @@ export interface MulticaRunMessage {
   readonly content: string;
   readonly createdAt: string;
   readonly occurredAt: string | null;
+  /** Tool name on `tool_use` and `tool_result` messages. */
+  readonly tool?: string;
+  /** Pairs a `tool_result` with the `tool_use` that called it. */
+  readonly callId?: string;
+  /** Arguments of a `tool_use` message, as the CLI returns them. */
+  readonly input?: unknown;
+  /** Output text of a `tool_result` message. */
+  readonly output?: string;
+  readonly outputTruncated?: boolean;
 }
 
 export interface MulticaIssueListInput {

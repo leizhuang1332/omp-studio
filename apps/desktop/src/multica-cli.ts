@@ -29,6 +29,8 @@ export interface MulticaRunOptions {
   readonly write?: boolean;
   readonly requestId?: CommandRequestId;
   readonly phase?: string;
+  /** Overrides the runner's default stdout cap (4 MiB) for commands whose output grows with the data. */
+  readonly outputLimit?: number;
 }
 
 async function isFile(path: string): Promise<boolean> {
@@ -97,6 +99,7 @@ export class MulticaCli {
         domain: "multica",
         ...(options.phase === undefined ? {} : { phase: options.phase }),
         ...(options.requestId === undefined ? {} : { requestId: options.requestId }),
+        ...(options.outputLimit === undefined ? {} : { outputLimit: options.outputLimit }),
       });
       return result.stdout;
     } catch (error) {

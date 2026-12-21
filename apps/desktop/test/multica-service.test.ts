@@ -230,6 +230,46 @@ test("new issue reads map to their CLI commands", async () => {
   }
 });
 
+test("run messages keep each tool call's fields and allow a larger output", async () => {
+  const { root, runner, service } = await setup();
+  const original = runner.run.bind(runner);
+  runner.run = async options => {
+    if (options.args.includes("run-messages")) {
+      runner.calls.push(options);
+      return {
+        stdout: JSON.stringify([
+          { seq: 1, task_id: "task-1", issue_id: "issue-1", type: "thinking", content: "Let me", created_at: "2026-12-17T00:00:00+08:00", occurred_at: null },
+          { seq: 2, task_id: "task-1", issue_id: "issue-1", type: "tool_use", tool: "Bash", call_id: "call-1", input: { command: "git status --short" }, created_at: "2026-12-17T00:00:01+08:00", occurred_at: "2026-12-17T00:00:01+08:00" },
+          { seq: 3, task_id: "task-1", issue_id: "issue-1", type: "tool_result", tool: "Bash", call_id: "call-1", output: "clean", output_truncated: true, created_at: "2026-12-17T00:00:02+08:00", occurred_at: null },
+        ]),
+        stderr: "",
+        exitCode: 0,
+      };
+    }
+    return original(options);
+  };
+  try {
+    const page = await service.runMessages({ issueId: "issue-1", taskId: "task-1" });
+    const call = runner.calls.find(entry => entry.args.includes("run-messages"))!;
+    // A long run's full message list exceeds the 4 MiB default; its own cap leaves room.
+    assert.equal(call.outputLimit, 64 * 1024 * 1024);
+    assert.equal(page.messages[0]!.tool, undefined);
+    assert.deepEqual(page.messages[1], {
+      seq: 2, taskId: "task-1", issueId: "issue-1", type: "tool_use", content: "",
+      createdAt: "2026-12-17T00:00:01+08:00", occurredAt: "2026-12-17T00:00:01+08:00",
+      tool: "Bash", callId: "call-1", input: { command: "git status --short" },
+    });
+    assert.deepEqual(page.messages[2], {
+      seq: 3, taskId: "task-1", issueId: "issue-1", type: "tool_result", content: "",
+      createdAt: "2026-12-17T00:00:02+08:00", occurredAt: null,
+      tool: "Bash", callId: "call-1", output: "clean", outputTruncated: true,
+    });
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("assign starts an agent run only when noStart is explicitly false", async () => {
   const { root, runner, service } = await setup();
   try {
