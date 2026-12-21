@@ -221,7 +221,7 @@ interface MulticaOperationResult {
 
 交互：
 
-- 列表刷新按需触发，不轮询；打开面板、切换 issue、提交写操作后刷新相关 query。
+- 列表刷新按需触发，不轮询；打开面板、切换 issue、提交写操作后刷新相关 query。唯一的例外是工单详情：有执行中的运行且面板可见时，每 25 秒重读一次 `multica.issues.runs`（不带 `refresh`，经 Host 的 20s 读缓存，多个窗口共用一次 CLI）；运行结束、页面或面板隐藏即停，运行结束的那一轮同时重读评论与工单。
 - 搜索使用 `multica.issues.list` 的 `search`，输入防抖，保留上一次结果并显示加载态。
 - 状态、优先级、指派使用服务端返回的枚举；未知值原样显示，不猜测。
 - 认领按钮在预览模式下对 fixture issue 禁用，并显示“演示数据不能认领”；真实模式才可用。
@@ -346,6 +346,7 @@ Do not change the issue status yourself. Finish by summarizing what you changed 
 
 - 推荐：issue 用 metadata 标记执行者，指派保持人类，daemon 不参与。
 - 若用户同时启用 daemon 与 omp provider：OMP Studio 在认领前检查活跃 run，有则拒绝；面板显示“Multica 运行时正在执行此任务”。
+- 上一条自 2026-12-21 起已实现：详情头显示正在执行的 Agent 与已运行时长；认领前除重读任务外再读一次运行，有活跃运行就拒绝认领；指派给 Agent 且运行在执行时，认领条写明正在执行、「派给」禁用、「改派给我」需要确认。记录见 `dev-docs/multica-project-link-claim-plan.md` 12.6。
 - 不调用 `cancel-task` 去抢任务；这是破坏性操作，只在用户明确确认后由用户在 Multica 页面执行。
 
 ## 7. 跨链路约定
