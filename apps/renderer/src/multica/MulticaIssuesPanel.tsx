@@ -1308,7 +1308,14 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
           const next = event.currentTarget.scrollTop > 4;
           setDetailStuck(current => current === next ? current : next);
         }}>
-        {issue === undefined ? <p className="mi-empty">{detailLoading ? copy("正在读取工单详情…", "Reading issue detail…") : copy("从左侧选择一个工单。", "Choose an issue on the left.")}</p> : <>
+        {issue === undefined ? detailLoading
+          ? <p className="mi-empty">{copy("正在读取工单详情…", "Reading issue detail…")}</p>
+          : <div className="mi-detail-empty" role="status">
+            <span className="mi-detail-empty-icon" aria-hidden="true"><Icon name="issue" extra="lg" /></span>
+            <strong>{copy("选择一个工单", "Select an issue")}</strong>
+            <p>{copy("从左侧列表打开工单，查看描述、评论与运行记录。", "Open an issue from the list to view its description, comments, and runs.")}</p>
+          </div>
+        : <>
           <div className={`mi-detail-head${detailStuck ? " is-stuck" : ""}`}>
             <span className="mi-identifier">{issue.identifier}</span>
             <StatusChip value={issue.status} zh={zh} />

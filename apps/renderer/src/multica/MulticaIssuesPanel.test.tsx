@@ -1095,7 +1095,7 @@ it("clears the open issue when the current project switches to another linked pr
   </PreviewModeProvider></I18nProvider>);
   await waitFor(() => expect(lastListInput(fake).projectId).toBe("p2"));
   expect(screen.queryByRole("heading", { name: "Real issue" })).toBeNull();
-  expect(screen.getByText("从左侧选择一个工单。")).toBeTruthy();
+  expect(screen.getByText("选择一个工单")).toBeTruthy();
 
   fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
   expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
@@ -1115,7 +1115,7 @@ it("clears the open issue when the project filter changes", async () => {
   fireEvent.click(screen.getByRole("option", { name: "全部项目" }));
   await waitFor(() => expect(lastListInput(fake).projectId).toBeUndefined());
   expect(screen.queryByRole("heading", { name: "Real issue" })).toBeNull();
-  expect(screen.getByText("从左侧选择一个工单。")).toBeTruthy();
+  expect(screen.getByText("选择一个工单")).toBeTruthy();
 });
 
 it("a project without a link gets an honest note and a one-click way to link it", async () => {
