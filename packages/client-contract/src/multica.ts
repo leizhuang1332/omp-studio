@@ -303,12 +303,20 @@ export type MulticaOperation =
       readonly title: string;
     }
   | {
-      /** One `multica project resource add`. */
+      /** One `multica project resource add` for a repository URL. */
       readonly kind: "project.resource.add";
       readonly projectId: string;
+      readonly type?: "github_repo";
       readonly url: string;
       readonly defaultBranchHint?: string;
       readonly label?: string;
+    }
+  | {
+      /** One `multica project resource add` for a local directory owned by the Host's Multica daemon. */
+      readonly kind: "project.resource.add";
+      readonly projectId: string;
+      readonly type: "local_directory";
+      readonly localPath: string;
     };
 
 export interface MulticaOperationResult {
@@ -336,11 +344,20 @@ export interface MulticaSettings {
 export type MulticaSettingsPatch = Partial<MulticaSettings>;
 
 /** A Multica project resource this fork attaches. `github_repo` is Multica's name for any git URL. */
-export interface MulticaLinkResource {
-  readonly type: "github_repo";
-  readonly url: string;
-  readonly branchHint?: string;
-}
+export type MulticaLinkResource =
+  | {
+      readonly type: "github_repo";
+      readonly url: string;
+      readonly branchHint?: string;
+    }
+  | {
+      readonly type: "local_directory";
+      /** Absolute directory path on the Host machine. */
+      readonly localPath: string;
+    };
+
+/** A resource attach that failed while the link itself was still saved. A code, never copy. */
+export type MulticaLinkWarning = "remote" | "local_directory";
 
 /**
  * Which Multica project a local workspace stands for. Host-owned, kept in
@@ -354,8 +371,8 @@ export interface MulticaProjectLink {
   readonly projectId: string;
   readonly via: "created" | "existing";
   readonly resources: readonly MulticaLinkResource[];
-  /** `remote`: the project exists and is linked, but its remote did not attach. A code, never copy. */
-  readonly warning?: "remote";
+  /** Resources that did not attach. The link is still saved and the failed calls can be retried. */
+  readonly warnings?: readonly MulticaLinkWarning[];
   readonly createdAt: string;
   readonly updatedAt: string;
 }

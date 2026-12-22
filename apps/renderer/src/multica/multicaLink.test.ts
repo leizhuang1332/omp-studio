@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { GitRemoteRecord, MulticaLinkWriteInput, MulticaLinksReadModel, MulticaOperation, MulticaProjectLink, StudioClient } from "@omp-studio/client-contract";
-import { detectLinkResource, findDuplicateProject, linkProject, multicaProjectUrl, MulticaLinkError, openIssueCount, retryLinkRemote } from "./multicaLink";
+import type { GitRemoteRecord, MulticaLinkResource, MulticaLinksReadModel, MulticaLinkWriteInput, MulticaOperation, MulticaProjectLink, StudioClient } from "@omp-studio/client-contract";
+import { detectLinkResource, findDuplicateProject, linkProject, multicaProjectUrl, MulticaLinkError, openIssueCount, retryLinkResources } from "./multicaLink";
 
 // A fake Host: every command gets a receipt; a receipt that holds an Error is a failed write.
 const receipts = new Map<string, unknown>();
@@ -15,6 +15,7 @@ vi.mock("../hostError", async () => ({
 
 const PROJECT = { id: "mp-1", name: "ops-bill-api", status: "planned", priority: "none", issueCount: 5, doneCount: 2, updatedAt: "", workspaceId: "mw" };
 const RESOURCE = { type: "github_repo" as const, url: "http://code.example.invalid/a/b.git", branchHint: "master" };
+const LOCAL_DIRECTORY = { type: "local_directory" as const, localPath: "D:\\work\\ops-bill-api" };
 
 function fakeHost(options: { attachFails?: boolean; createReturnsProject?: boolean } = {}) {
   const commands: Array<{ name: string; input: unknown }> = [];
@@ -46,6 +47,7 @@ const input = (client: StudioClient, overrides: Partial<Parameters<typeof linkPr
   multicaWorkspaceId: "mw",
   title: "ops-bill-api",
   resource: RESOURCE,
+  localPath: LOCAL_DIRECTORY.localPath,
   save: vi.fn(async (): Promise<MulticaLinksReadModel> => ({ links: [], bindings: [] })),
   ...overrides,
 });
@@ -80,47 +82,52 @@ describe("multicaLink helpers", () => {
 });
 
 describe("linkProject", () => {
-  it("creates the project with its title alone, attaches the remote with the branch hint, then saves the link", async () => {
+  it("creates the project with its title alone, attaches the remote and local directory, then saves the link", async () => {
     const host = fakeHost();
     const steps: string[] = [];
     const params = input(host.client, { onStep: step => { steps.push(step); } });
     const result = await linkProject(params);
 
-    expect(host.writes()).toEqual(["project.create", "project.resource.add"]);
+    expect(host.writes()).toEqual(["project.create", "project.resource.add", "project.resource.add"]);
     expect(host.commands[0]!.input).toEqual({ kind: "project.create", title: "ops-bill-api" });
     expect(host.commands[1]!.input).toEqual({ kind: "project.resource.add", projectId: "mp-new", url: RESOURCE.url, defaultBranchHint: "master" });
+    expect(host.commands[2]!.input).toEqual({ kind: "project.resource.add", projectId: "mp-new", type: "local_directory", localPath: LOCAL_DIRECTORY.localPath });
     expect(steps).toEqual(["creating", "attaching"]);
 
     // The link goes through the store, not the CLI: the Host has no command for it.
     const save = vi.mocked(params.save);
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save.mock.calls[0]![0]).toMatchObject({ kind: "project", workspaceId: "ws-1", projectId: "mp-new", via: "created", resources: [RESOURCE] });
-    expect(save.mock.calls[0]![0]).not.toHaveProperty("warning");
-    expect(result.warning).toBeUndefined();
+    expect(save.mock.calls[0]![0]).toMatchObject({
+      kind: "project", workspaceId: "ws-1", projectId: "mp-new", via: "created", resources: [RESOURCE, LOCAL_DIRECTORY],
+    });
+    expect(save.mock.calls[0]![0]).not.toHaveProperty("warnings");
+    expect(result.warnings).toBeUndefined();
   });
 
-  it("saves the link with a warning when the remote does not attach", async () => {
+  it("saves the link with warnings when a resource does not attach", async () => {
     const host = fakeHost({ attachFails: true });
     const params = input(host.client);
     const result = await linkProject(params);
 
-    expect(result.warning).toBe("remote");
+    expect(result.warnings).toEqual(["remote", "local_directory"]);
     const saved = vi.mocked(params.save).mock.calls[0]![0] as unknown as Record<string, unknown>;
-    expect(saved.warning).toBe("remote");
+    expect(saved.warnings).toEqual(["remote", "local_directory"]);
     expect(saved.projectId).toBe("mp-new");
   });
 
-  it("links an existing project without creating anything, and attaches only when asked", async () => {
+  it("links an existing project without creating anything, and attaches the local directory always", async () => {
     const host = fakeHost();
     const plain = input(host.client, { mode: "existing", project: PROJECT, attachRemote: false });
     await linkProject(plain);
-    expect(host.writes()).toEqual([]);
+    expect(host.writes()).toEqual(["project.resource.add"]);
+    expect(host.commands[0]!.input).toEqual({ kind: "project.resource.add", projectId: "mp-1", type: "local_directory", localPath: LOCAL_DIRECTORY.localPath });
     expect(vi.mocked(plain.save).mock.calls[0]![0]).toMatchObject({ kind: "project", projectId: "mp-1", via: "existing" });
 
-    const withRemote = input(host.client, { mode: "existing", project: PROJECT, attachRemote: true });
+    const second = fakeHost();
+    const withRemote = input(second.client, { mode: "existing", project: PROJECT, attachRemote: true });
     await linkProject(withRemote);
-    expect(host.writes()).toEqual(["project.resource.add"]);
-    expect(host.commands[0]!.input).toMatchObject({ projectId: "mp-1", defaultBranchHint: "master" });
+    expect(second.writes()).toEqual(["project.resource.add", "project.resource.add"]);
+    expect(second.commands[0]!.input).toMatchObject({ projectId: "mp-1", defaultBranchHint: "master" });
   });
 
   it("stops without saving when Multica returns no project", async () => {
@@ -132,27 +139,42 @@ describe("linkProject", () => {
   });
 });
 
-describe("retryLinkRemote", () => {
+describe("retryLinkResources", () => {
   it("runs only the attach that failed and saves the link again without the warning", async () => {
     const host = fakeHost();
     const save = vi.fn(async (): Promise<MulticaLinksReadModel> => ({ links: [], bindings: [] }));
     const stale: MulticaProjectLink = {
-      workspaceId: "ws-1" as never, multicaWorkspaceId: "mw", projectId: "mp-1", via: "created", resources: [RESOURCE],
-      warning: "remote", createdAt: "2026-12-20T00:00:00.000Z", updatedAt: "2026-12-20T00:00:00.000Z",
+      workspaceId: "ws-1" as never, multicaWorkspaceId: "mw", projectId: "mp-1", via: "created", resources: [RESOURCE, LOCAL_DIRECTORY],
+      warnings: ["remote"], createdAt: "2026-12-20T00:00:00.000Z", updatedAt: "2026-12-20T00:00:00.000Z",
     };
 
-    const next = await retryLinkRemote(host.client, stale, save);
+    const next = await retryLinkResources(host.client, stale, save);
 
     expect(host.writes()).toEqual(["project.resource.add"]);
     expect(host.commands[0]!.input).toMatchObject({ projectId: "mp-1", url: RESOURCE.url, defaultBranchHint: "master" });
-    expect(next).not.toHaveProperty("warning");
+    expect(next).not.toHaveProperty("warnings");
     expect(save).toHaveBeenCalledWith({ kind: "project", ...next });
   });
 
-  it("refuses when the link has no remote to retry", async () => {
+  it("retries a local directory that failed without touching the remote", async () => {
     const host = fakeHost();
-    const link = { workspaceId: "ws-1" as never, multicaWorkspaceId: "mw", projectId: "mp-1", via: "existing" as const, resources: [], createdAt: "", updatedAt: "" };
-    await expect(retryLinkRemote(host.client, link, vi.fn())).rejects.toBeInstanceOf(MulticaLinkError);
+    const save = vi.fn(async (): Promise<MulticaLinksReadModel> => ({ links: [], bindings: [] }));
+    const stale: MulticaProjectLink = {
+      workspaceId: "ws-1" as never, multicaWorkspaceId: "mw", projectId: "mp-1", via: "existing", resources: [RESOURCE, LOCAL_DIRECTORY],
+      warnings: ["local_directory"], createdAt: "", updatedAt: "",
+    };
+
+    const next = await retryLinkResources(host.client, stale, save);
+
+    expect(host.writes()).toEqual(["project.resource.add"]);
+    expect(host.commands[0]!.input).toEqual({ kind: "project.resource.add", projectId: "mp-1", type: "local_directory", localPath: LOCAL_DIRECTORY.localPath });
+    expect(next).not.toHaveProperty("warnings");
+  });
+
+  it("refuses when the link has nothing to retry", async () => {
+    const host = fakeHost();
+    const link = { workspaceId: "ws-1" as never, multicaWorkspaceId: "mw", projectId: "mp-1", via: "existing" as const, resources: [] as readonly MulticaLinkResource[], createdAt: "", updatedAt: "" };
+    await expect(retryLinkResources(host.client, link, vi.fn())).rejects.toBeInstanceOf(MulticaLinkError);
     expect(host.commands).toEqual([]);
   });
 });

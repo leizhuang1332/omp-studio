@@ -6,7 +6,7 @@ import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewMulticaProjects } from "../preview/multicaPreview";
-import { multicaProjectUrl, openIssueCount, retryLinkRemote } from "./multicaLink";
+import { multicaProjectUrl, openIssueCount, retryLinkResources } from "./multicaLink";
 import { multicaLinks, projectLinkOf, useMulticaLinks } from "./multicaLinksStore";
 import { requestMulticaIssue } from "./multicaNavigation";
 import "./multicaLink.css";
@@ -71,7 +71,7 @@ export function MulticaLinkPopover({ anchor, workspaceId, unavailable, onOpenIss
 
   const retry = () => run("retry", async () => {
     const client = multicaLinks().client!;
-    await retryLinkRemote(client, link!, input => multicaLinks().save(input));
+    await retryLinkResources(client, link!, input => multicaLinks().save(input));
   });
   const unlink = () => run("unlink", async () => {
     await multicaLinks().remove({ kind: "project", workspaceId: link!.workspaceId });
@@ -101,8 +101,11 @@ export function MulticaLinkPopover({ anchor, workspaceId, unavailable, onOpenIss
   };
 
   if (!link) return null;
-  const remoteMissing = link.warning === "remote";
-  const remote = link.resources[0];
+  const warnings = link.warnings ?? [];
+  const remoteMissing = warnings.includes("remote");
+  const directoryMissing = warnings.includes("local_directory");
+  const remote = link.resources.find(entry => entry.type === "github_repo");
+  const localDirectory = link.resources.find(entry => entry.type === "local_directory");
 
   const entries: BrowserMenuEntry[] = [];
   entries.push({ id: "head", content: <div className="ml-pop-head">
@@ -112,13 +115,15 @@ export function MulticaLinkPopover({ anchor, workspaceId, unavailable, onOpenIss
       remote?.branchHint ? copy(`默认分支 ${remote.branchHint}`, `Default branch ${remote.branchHint}`) : null,
     ].filter(Boolean).join(" · ")}</span>
     {remote ? <code className="ml-pop-remote">{remote.url}</code> : null}
+    {localDirectory ? <code className="ml-pop-remote">{localDirectory.localPath}</code> : null}
     {remoteMissing ? <span className="ml-pop-warn">{copy("远端没有挂上。重试只重做这一步，不会重复建项目。", "The remote did not attach. Retrying runs only that step; the project is not created again.")}</span> : null}
+    {directoryMissing ? <span className="ml-pop-warn">{copy("本地目录没有挂上。重试只重做这一步，不会重复建项目。", "The local directory did not attach. Retrying runs only that step; the project is not created again.")}</span> : null}
     {unavailable ? <span className="ml-pop-warn">{copy("本地目录不可用。关联保留，目录回来后照常使用。", "The local folder is unavailable. The link is kept and works again once the folder is back.")}</span> : null}
   </div> });
   entries.push({ icon: "issue", label: copy("打开任务面板", "Open issues panel"), run: () => { onOpenIssues(); close(); } });
   entries.push({ icon: "external", label: copy("在 Multica 打开", "Open in Multica"), disabled: previewReason ?? busyReason, run: () => { void openInMultica(); } });
-  if (remoteMissing) {
-    entries.push({ icon: "refresh", label: copy("重试挂载远端", "Retry attaching the remote"), disabled: previewReason ?? busyReason, run: retry });
+  if (remoteMissing || directoryMissing) {
+    entries.push({ icon: "refresh", label: copy("重试挂载", "Retry attaching"), disabled: previewReason ?? busyReason, run: retry });
   }
   entries.push("sep", { icon: "x", label: copy("解除关联", "Unlink"), danger: true, disabled: previewReason ?? busyReason, run: unlink });
 

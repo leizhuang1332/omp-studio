@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { MulticaLinkResource, MulticaProject, MulticaProjectLink, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { MulticaLinkWarning, MulticaProject, MulticaProjectLink, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { hostErrorMessage } from "../hostError";
 import { Icon } from "../icons";
@@ -9,7 +9,7 @@ import { getPreviewProjects } from "../preview/fixtures";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewMulticaProjects, previewMulticaStatus, previewMulticaWorkspaces } from "../preview/multicaPreview";
 import { SshSegmented } from "../workspaces/sshParts";
-import { detectLinkResource, findDuplicateProject, linkProject, MulticaLinkError, openIssueCount, type LinkMode, type LinkStep } from "./multicaLink";
+import { detectLinkResource, findDuplicateProject, linkProject, MulticaLinkError, openIssueCount, type GitHubLinkResource, type LinkMode, type LinkStep } from "./multicaLink";
 import { multicaLinks } from "./multicaLinksStore";
 import "./multicaLink.css";
 
@@ -23,10 +23,12 @@ type Tab = "create" | "existing";
  * `client` is the local Host's, or null in preview mode, where everything is
  * read from fixtures and the confirm button stays disabled with the reason.
  */
-export function MulticaLinkDialog({ client, workspaceId, onLinked, onClose }: {
+export function MulticaLinkDialog({ client, workspaceId, root, onLinked, onClose }: {
   client: StudioClient | null;
   workspaceId: WorkspaceId;
-  onLinked?: ((link: MulticaProjectLink, warning: "remote" | undefined) => void) | undefined;
+  /** The local project folder; linked as its Multica `local_directory` resource. */
+  root: string;
+  onLinked?: ((link: MulticaProjectLink, warnings: readonly MulticaLinkWarning[] | undefined) => void) | undefined;
   onClose(): void;
 }) {
   const { resolvedLanguage } = useI18n();
@@ -50,7 +52,7 @@ export function MulticaLinkDialog({ client, workspaceId, onLinked, onClose }: {
   const [multicaWorkspaceId, setMulticaWorkspaceId] = useState("");
   const [multicaWorkspaceName, setMulticaWorkspaceName] = useState("");
   const [projects, setProjects] = useState<readonly MulticaProject[]>([]);
-  const [resource, setResource] = useState<MulticaLinkResource>();
+  const [resource, setResource] = useState<GitHubLinkResource>();
   const formRef = useRef<HTMLFormElement>(null);
   const busy = phase !== undefined;
 
@@ -136,12 +138,13 @@ export function MulticaLinkDialog({ client, workspaceId, onLinked, onClose }: {
         multicaWorkspaceId,
         title: title || workspaceName,
         attachRemote: attach,
+        localPath: root,
         ...(project ? { project } : {}),
         ...(resource ? { resource } : {}),
         save: input => multicaLinks().save(input),
         onStep: setPhase,
       });
-      onLinked?.(result.link, result.warning);
+      onLinked?.(result.link, result.warnings);
       onClose();
     } catch (cause) {
       setFailure(cause);
@@ -150,7 +153,14 @@ export function MulticaLinkDialog({ client, workspaceId, onLinked, onClose }: {
   };
 
   const phaseLabel = phase === "creating" ? copy("正在新建项目…", "Creating the project…")
-    : phase === "attaching" ? copy("正在挂载远端…", "Attaching the remote…") : undefined;
+    : phase === "attaching" ? copy("正在挂载资源…", "Attaching resources…") : undefined;
+
+  const localDirectoryField = <div className="ml-field">
+    <span>{copy("本地目录（自动添加）", "Local directory (added automatically)")}</span>
+    {root.trim() === ""
+      ? <div className="ml-value">{copy("没有可用的本地项目目录。", "No local project folder is available.")}</div>
+      : <div className="ml-resource"><code>{root.trim()}</code></div>}
+  </div>;
 
   return createPortal(<div className="modal-backdrop create-project-backdrop" onMouseDown={busy ? undefined : onClose}>
     <form ref={formRef} tabIndex={-1} className="modal create-project-modal multica-link-dialog" role="dialog"
@@ -201,6 +211,7 @@ export function MulticaLinkDialog({ client, workspaceId, onLinked, onClose }: {
                   {resource.branchHint ? <small>{copy("默认分支 ", "Default branch ")}<b>{resource.branchHint}</b></small> : null}</div>
               : <div className="ml-value">{copy("没有检测到远端。项目照常新建，只是不挂仓库。", "No remote detected. The project is created without a repository.")}</div>}
           </div>
+          {localDirectoryField}
           <div className="ml-field">
             <span>{copy("Multica 工作区", "Multica workspace")}</span>
             <div className="ml-value">{multicaWorkspaceName || multicaWorkspaceId || copy("未设置", "Not set")}</div>
@@ -231,6 +242,7 @@ export function MulticaLinkDialog({ client, workspaceId, onLinked, onClose }: {
               ? copy("把本项目的远端补挂到该项目（之前挂过则跳过）", "Also attach this project's remote to it (skipped when already attached)")
               : copy("本项目没有远端，无可补挂", "This project has no remote to attach")}
           </label>
+          {localDirectoryField}
         </> : null}
 
         {failure !== undefined ? <div className="create-project-error" role="alert"><Icon name="alert" extra="sm" />{failed(failure)}</div> : null}

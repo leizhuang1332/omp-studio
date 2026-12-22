@@ -145,6 +145,54 @@ test("attaching a remote sends the branch hint and the label", async () => {
   }
 });
 
+test("attaching a local directory resolves the daemon id and sends the absolute path", async () => {
+  const { root, runner, service } = await setup();
+  try {
+    const localPath = join(tmpdir(), "ops-bill-api");
+    const original = runner.run.bind(runner);
+    runner.run = async options => {
+      if (options.args[0] === "daemon") {
+        runner.calls.push(options);
+        return { stdout: JSON.stringify({ status: "running", daemon_id: "daemon-1" }), stderr: "", exitCode: 0 };
+      }
+      return original(options);
+    };
+    await service.execute(
+      { kind: "project.resource.add", projectId: "mp-1", type: "local_directory", localPath },
+      "req-7b" as never,
+    );
+    assert.deepEqual(runner.calls[0]!.args, ["daemon", "status", "--output", "json"]);
+    assert.deepEqual(runner.calls[1]!.args, [
+      "project", "resource", "add", "mp-1", "--type", "local_directory",
+      "--local-path", localPath, "--daemon-id", "daemon-1", "--ref-label", "ops-bill-api",
+      "--output", "json",
+    ]);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a local directory path must be absolute", async () => {
+  const { root, runner, service } = await setup();
+  try {
+    await assert.rejects(async () => {
+      await service.execute(
+        { kind: "project.resource.add", projectId: "mp-1", type: "local_directory", localPath: "relative/dir" },
+        "req-7c" as never,
+      );
+    }, (error: unknown) => {
+      assert.ok(error instanceof StudioHostError);
+      assert.equal(error.code, "INVALID_ARGUMENT");
+      return true;
+    });
+    assert.equal(runner.calls.length, 0);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("a remote that is already attached counts as success; other conflicts still fail", async () => {
   const { root, runner, service } = await setup();
   try {

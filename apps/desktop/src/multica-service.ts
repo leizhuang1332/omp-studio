@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 import type {
   CommandRequestId,
@@ -1034,20 +1034,50 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
         }
         case "project.resource.add": {
           const projectId = operation.projectId.trim();
-          const url = operation.url.trim();
-          if (projectId === "" || url === "") {
-            throw new StudioHostError("INVALID_ARGUMENT", desktopText("请选择项目并填写远端地址", "Choose a project and enter the remote URL"));
+          let args: string[];
+          let alreadyMessage: string;
+          let doneMessage: string;
+          if (operation.type === "local_directory") {
+            const localPath = operation.localPath.trim();
+            if (projectId === "" || localPath === "") {
+              throw new StudioHostError("INVALID_ARGUMENT", desktopText("请选择项目并填写本地目录路径", "Choose a project and enter the local directory path"));
+            }
+            if (!isAbsolute(localPath)) {
+              throw new StudioHostError("INVALID_ARGUMENT", desktopText("本地目录路径必须是绝对路径", "The local directory path must be absolute"));
+            }
+            // Multica requires both the local path and the id of the daemon that owns it.
+            const daemon = await cli.json<Record<string, unknown>>(["daemon", "status"], workspaceId === undefined ? {} : { workspaceId });
+            const daemonId = optionalString(daemon.daemon_id);
+            if (daemonId === undefined) {
+              throw new StudioHostError("CAPABILITY_UNAVAILABLE", desktopText(
+                "Multica 本地守护进程未运行；请先启动 multica daemon",
+                "The Multica local daemon is not running; start `multica daemon` first",
+              ));
+            }
+            args = ["project", "resource", "add", projectId, "--type", "local_directory", "--local-path", localPath, "--daemon-id", daemonId];
+            // Multica's web page labels a local directory with the folder name by default.
+            const refLabel = basename(localPath.replace(/[\\/]+$/u, ""));
+            if (refLabel !== "") args.push("--ref-label", refLabel);
+            alreadyMessage = desktopText("本地目录之前已经挂在这个项目上", "The local directory was already attached to this project");
+            doneMessage = desktopText("本地目录已挂到项目", "Attached the local directory to the project");
+          } else {
+            const url = operation.url.trim();
+            if (projectId === "" || url === "") {
+              throw new StudioHostError("INVALID_ARGUMENT", desktopText("请选择项目并填写远端地址", "Choose a project and enter the remote URL"));
+            }
+            args = ["project", "resource", "add", projectId, "--type", "github_repo", "--url", url];
+            if (operation.defaultBranchHint !== undefined) args.push("--default-branch-hint", operation.defaultBranchHint);
+            if (operation.label !== undefined) args.push("--label", operation.label);
+            alreadyMessage = desktopText("远端之前已经挂在这个项目上", "The remote was already attached to this project");
+            doneMessage = desktopText("远端已挂到项目", "Attached the remote to the project");
           }
-          const args = ["project", "resource", "add", projectId, "--type", "github_repo", "--url", url];
-          if (operation.defaultBranchHint !== undefined) args.push("--default-branch-hint", operation.defaultBranchHint);
-          if (operation.label !== undefined) args.push("--label", operation.label);
           try {
             await writable(args, "attaching-remote");
           } catch (error) {
             if (!isAlreadyAttached(error)) throw error;
-            return { operation: operation.kind, message: desktopText("远端之前已经挂在这个项目上", "The remote was already attached to this project") };
+            return { operation: operation.kind, message: alreadyMessage };
           }
-          return { operation: operation.kind, message: desktopText("远端已挂到项目", "Attached the remote to the project") };
+          return { operation: operation.kind, message: doneMessage };
         }
       }
     },

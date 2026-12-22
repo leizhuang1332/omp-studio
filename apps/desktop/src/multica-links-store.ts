@@ -5,6 +5,7 @@ import type {
   MulticaIssueBinding,
   MulticaLinkResource,
   MulticaLinksReadModel,
+  MulticaLinkWarning,
   MulticaProjectLink,
   WorkspaceId,
 } from "@omp-studio/client-contract";
@@ -29,11 +30,22 @@ const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value : undefined;
 
 function readResource(value: unknown): MulticaLinkResource | undefined {
-  if (!isRecord(value) || value.type !== "github_repo") return undefined;
+  if (!isRecord(value)) return undefined;
+  if (value.type === "local_directory") {
+    const localPath = text(value.localPath);
+    return localPath === undefined ? undefined : { type: "local_directory", localPath };
+  }
+  if (value.type !== "github_repo") return undefined;
   const url = text(value.url);
   if (url === undefined) return undefined;
   const branchHint = text(value.branchHint);
   return { type: "github_repo", url, ...(branchHint === undefined ? {} : { branchHint }) };
+}
+
+function readWarnings(value: unknown, legacyWarning: unknown): readonly MulticaLinkWarning[] {
+  const raw = Array.isArray(value) ? value : legacyWarning === "remote" ? ["remote"] : [];
+  const warnings = raw.filter((entry): entry is MulticaLinkWarning => entry === "remote" || entry === "local_directory");
+  return [...new Set(warnings)];
 }
 
 /**
@@ -48,7 +60,7 @@ function readProjectLink(value: unknown): MulticaProjectLink | undefined {
   const projectId = text(value.projectId);
   if (workspaceId === undefined || multicaWorkspaceId === undefined || projectId === undefined) return undefined;
   if (value.via !== "created" && value.via !== "existing") return undefined;
-  const warning = value.warning === "remote" ? { warning: "remote" as const } : {};
+  const warnings = readWarnings(value.warnings, value.warning);
   const createdAt = text(value.createdAt);
   const updatedAt = text(value.updatedAt);
   return {
@@ -59,7 +71,7 @@ function readProjectLink(value: unknown): MulticaProjectLink | undefined {
     resources: Array.isArray(value.resources)
       ? value.resources.map(readResource).filter((resource): resource is MulticaLinkResource => resource !== undefined)
       : [],
-    ...warning,
+    ...(warnings.length === 0 ? {} : { warnings }),
     createdAt: createdAt ?? "",
     updatedAt: updatedAt ?? "",
   };

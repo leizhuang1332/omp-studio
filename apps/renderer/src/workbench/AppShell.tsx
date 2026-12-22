@@ -4250,9 +4250,23 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
         ? <MulticaLinkPopover anchor={multicaLinkFor.anchor} workspaceId={multicaLinkFor.workspaceId as WorkspaceId} unavailable={multicaLinkFor.unavailable}
           onOpenIssues={() => openMulticaIssuesFor(multicaLinkFor)} onClose={() => setMulticaLinkFor(null)} />
         : <MulticaLinkDialog client={previewMode.preview ? null : fileTargets.client(null)} workspaceId={multicaLinkFor.workspaceId as WorkspaceId}
-          onLinked={(_link, warning) => setShellNotice({ text: warning
-            ? (resolvedLanguage === "zh" ? "项目已关联，但远端没有挂上。可以从项目菜单重试。" : "The project is linked, but its remote did not attach. Retry it from the project menu.")
-            : (resolvedLanguage === "zh" ? "已关联 Multica 项目" : "Linked to the Multica project"), icon: warning ? "alert" : "check" })}
+          root={multicaLinkFor.root}
+          onLinked={(_link, warnings) => {
+            const missing = warnings ?? [];
+            const what = missing.includes("remote") && missing.includes("local_directory")
+              ? (resolvedLanguage === "zh" ? "远端和本地目录" : "remote and local directory")
+              : missing.includes("remote")
+                ? (resolvedLanguage === "zh" ? "远端" : "remote")
+                : (resolvedLanguage === "zh" ? "本地目录" : "local directory");
+            setShellNotice({
+              text: missing.length === 0
+                ? (resolvedLanguage === "zh" ? "已关联 Multica 项目" : "Linked to the Multica project")
+                : (resolvedLanguage === "zh"
+                  ? `项目已关联，但${what}没有挂上。可以从项目菜单重试。`
+                  : `The project is linked, but the ${what} did not attach. Retry it from the project menu.`),
+              icon: missing.length === 0 ? "check" : "alert",
+            });
+          }}
           onClose={() => setMulticaLinkFor(null)} />) : null}
       <ToastHost message={shellNotice?.partialDeletion ? partialSessionDeletionNotice(shellNotice.partialDeletion.title, shellNotice.partialDeletion.details, resolvedLanguage === "zh") : shellNotice?.text ?? null} icon={shellNotice?.icon ?? "info"} sticky={shellNotice?.sticky === true} onDismiss={() => setShellNotice(null)} />
       {!mdi || mdi.active ? <CommandPalette

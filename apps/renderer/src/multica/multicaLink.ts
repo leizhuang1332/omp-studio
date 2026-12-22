@@ -1,6 +1,7 @@
 import type {
   GitRemoteRecord,
   MulticaLinkResource,
+  MulticaLinkWarning,
   MulticaLinkWriteInput,
   MulticaLinksReadModel,
   MulticaOperation,
@@ -20,8 +21,10 @@ import { waitReceipt } from "../hostError";
  * Multica, and the badge offers a retry of that single call.
  */
 
+export type GitHubLinkResource = Extract<MulticaLinkResource, { type: "github_repo" }>;
+
 /** The remote a link attaches: `origin` when there is one, else the first remote with a URL. */
-export function detectLinkResource(remotes: readonly GitRemoteRecord[] | undefined, branch: string | undefined): MulticaLinkResource | undefined {
+export function detectLinkResource(remotes: readonly GitRemoteRecord[] | undefined, branch: string | undefined): GitHubLinkResource | undefined {
   const remote = remotes?.find(entry => entry.name === "origin") ?? remotes?.find(entry => entry.fetchUrl !== "" || entry.pushUrl !== "");
   const url = remote?.fetchUrl || remote?.pushUrl;
   if (!remote || !url) return undefined;
@@ -57,7 +60,7 @@ export async function executeMultica(client: StudioClient, operation: MulticaOpe
 
 /** A failure the flow recognizes by itself; the caller names it in the current language. */
 export class MulticaLinkError extends Error {
-  constructor(readonly code: "noProject" | "noRemote") {
+  constructor(readonly code: "noProject" | "noResource") {
     super(code);
     this.name = "MulticaLinkError";
   }
@@ -65,6 +68,23 @@ export class MulticaLinkError extends Error {
 
 export type LinkMode = "create" | "existing";
 export type LinkStep = "creating" | "attaching";
+
+function resourceWarning(resource: MulticaLinkResource): MulticaLinkWarning {
+  return resource.type === "local_directory" ? "local_directory" : "remote";
+}
+
+async function attachResource(client: StudioClient, projectId: string, resource: MulticaLinkResource): Promise<void> {
+  if (resource.type === "local_directory") {
+    await executeMultica(client, { kind: "project.resource.add", projectId, type: "local_directory", localPath: resource.localPath });
+    return;
+  }
+  await executeMultica(client, {
+    kind: "project.resource.add",
+    projectId,
+    url: resource.url,
+    ...(resource.branchHint === undefined ? {} : { defaultBranchHint: resource.branchHint }),
+  });
+}
 
 export interface LinkProjectInput {
   readonly client: StudioClient;
@@ -76,6 +96,8 @@ export interface LinkProjectInput {
   /** `existing`: the project to link to. */
   readonly project?: MulticaProject | undefined;
   readonly resource?: MulticaLinkResource | undefined;
+  /** Absolute local directory to attach as a `local_directory` resource, on create and on existing links. */
+  readonly localPath?: string | undefined;
   /** `existing`: also attach the local remote to that project. */
   readonly attachRemote?: boolean | undefined;
   /** Persists the link through the links store, so every reader sees it. */
@@ -85,8 +107,8 @@ export interface LinkProjectInput {
 
 export interface LinkProjectResult {
   readonly link: MulticaProjectLink;
-  /** Set when the remote did not attach; the link is still saved. */
-  readonly warning?: "remote";
+  /** Set when one or more resources did not attach; the link is still saved. */
+  readonly warnings?: readonly MulticaLinkWarning[];
 }
 
 export async function linkProject(input: LinkProjectInput): Promise<LinkProjectResult> {
@@ -98,8 +120,8 @@ export async function linkProject(input: LinkProjectInput): Promise<LinkProjectR
     const title = (input.title ?? "").trim();
     if (title === "") throw new MulticaLinkError("noProject");
     input.onStep?.("creating");
-    // The project is created with its title alone. The remote goes in through
-    // its own call, which is also the one that carries the branch hint.
+    // The project is created with its title alone. Resources go in through
+    // their own calls, which are also the ones that carry hints.
     const result = await executeMultica(client, { kind: "project.create", title });
     if (!result.project) throw new MulticaLinkError("noProject");
     projectId = result.project.id;
@@ -110,19 +132,27 @@ export async function linkProject(input: LinkProjectInput): Promise<LinkProjectR
     via = "existing";
   }
 
-  let warning: "remote" | undefined;
-  if (input.resource && (input.mode === "create" || input.attachRemote === true)) {
+  const localPath = input.localPath?.trim() ?? "";
+  const localResource: MulticaLinkResource | undefined = localPath === "" ? undefined : { type: "local_directory", localPath };
+  const resources: MulticaLinkResource[] = [
+    ...(input.resource ? [input.resource] : []),
+    ...(localResource ? [localResource] : []),
+  ];
+  const toAttach: MulticaLinkResource[] = [
+    ...(input.resource && (input.mode === "create" || input.attachRemote === true) ? [input.resource] : []),
+    ...(localResource ? [localResource] : []),
+  ];
+  const warnings: MulticaLinkWarning[] = [];
+  if (toAttach.length > 0) {
     input.onStep?.("attaching");
-    try {
-      await executeMultica(client, {
-        kind: "project.resource.add",
-        projectId,
-        url: input.resource.url,
-        ...(input.resource.branchHint === undefined ? {} : { defaultBranchHint: input.resource.branchHint }),
-      });
-    } catch {
-      // The project exists; only its remote is missing. That is worth a retry, not a rollback.
-      warning = "remote";
+    for (const resource of toAttach) {
+      try {
+        await attachResource(client, projectId, resource);
+      } catch {
+        // The project exists and the link will be saved; only this resource is
+        // missing. That is worth a retry, not a rollback.
+        warnings.push(resourceWarning(resource));
+      }
     }
   }
 
@@ -131,36 +161,43 @@ export async function linkProject(input: LinkProjectInput): Promise<LinkProjectR
     multicaWorkspaceId: input.multicaWorkspaceId,
     projectId,
     via,
-    resources: input.resource ? [input.resource] : [],
-    ...(warning === undefined ? {} : { warning }),
+    resources,
+    ...(warnings.length === 0 ? {} : { warnings }),
     createdAt: now,
     updatedAt: now,
   };
   await input.save({ kind: "project", ...link });
-  return { link, ...(warning === undefined ? {} : { warning }) };
+  return { link, ...(warnings.length === 0 ? {} : { warnings }) };
 }
 
-/** Run the one call that failed last time, then clear the warning. Nothing else is repeated. */
-export async function retryLinkRemote(
+/** Run only the resource attaches that failed last time, then clear those warnings. Nothing else is repeated. */
+export async function retryLinkResources(
   client: StudioClient,
   link: MulticaProjectLink,
   save: (input: MulticaLinkWriteInput) => Promise<MulticaLinksReadModel>,
 ): Promise<MulticaProjectLink> {
-  const resource = link.resources[0];
-  if (!resource) throw new MulticaLinkError("noRemote");
-  await executeMultica(client, {
-    kind: "project.resource.add",
-    projectId: link.projectId,
-    url: resource.url,
-    ...(resource.branchHint === undefined ? {} : { defaultBranchHint: resource.branchHint }),
-  });
-  // Built field by field on purpose: a spread would carry the warning along.
+  const missing = new Set(link.warnings ?? []);
+  const failed = link.resources.filter(resource => missing.has(resourceWarning(resource)));
+  if (failed.length === 0) throw new MulticaLinkError("noResource");
+  const remaining: MulticaLinkWarning[] = [];
+  let firstError: unknown;
+  for (const resource of failed) {
+    try {
+      await attachResource(client, link.projectId, resource);
+    } catch (error) {
+      firstError ??= error;
+      remaining.push(resourceWarning(resource));
+    }
+  }
+  if (remaining.length === failed.length) throw firstError;
+  // Built field by field on purpose: a spread would carry the old warnings along.
   const next: MulticaProjectLink = {
     workspaceId: link.workspaceId,
     multicaWorkspaceId: link.multicaWorkspaceId,
     projectId: link.projectId,
     via: link.via,
     resources: link.resources,
+    ...(remaining.length === 0 ? {} : { warnings: remaining }),
     createdAt: link.createdAt,
     updatedAt: new Date().toISOString(),
   };
