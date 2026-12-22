@@ -62,6 +62,8 @@ const RUN_POLL_MS = 25_000;
 /** After a write asks for a run, the daemon takes a moment to start it: look this often, this many times. */
 const RUN_PICKUP_MS = 3_000;
 const RUN_PICKUP_ATTEMPTS = 5;
+/** A status read that never settles must not leave the workbench on its loading state. */
+const OVERVIEW_TIMEOUT_MS = 30_000;
 /** Statuses that close the issue while an agent may still be working on it. */
 const CLOSING_STATUSES: ReadonlySet<string> = new Set(["done", "cancelled", "backlog"]);
 
@@ -275,11 +277,17 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     setStatus("loading");
     if (!refresh) setStatusModel(undefined);
     setError("");
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const [nextStatus, nextSettings, workspaceList] = await Promise.all([
-        client.query("multica.status.get", refresh ? { refresh: true } : {}),
-        client.query("multica.settings.get", {}),
-        client.query("multica.workspaces.list", {}),
+      const [nextStatus, nextSettings, workspaceList] = await Promise.race([
+        Promise.all([
+          client.query("multica.status.get", refresh ? { refresh: true } : {}),
+          client.query("multica.settings.get", {}),
+          client.query("multica.workspaces.list", {}),
+        ]),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(copy("读取 Multica 状态超时", "Reading the Multica status timed out"))), OVERVIEW_TIMEOUT_MS);
+        }),
       ]);
       const effective = nextSettings.workspaceId ?? nextStatus.workspaceId ?? workspaceList.workspaces[0]?.id;
       setStatusModel(nextStatus);
@@ -292,6 +300,8 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     } catch (cause) {
       setStatus("error");
       setError(hostErrorMessage(cause, copy("无法读取 Multica 状态", "Could not read the Multica status")));
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }, [client, copy]);
 
@@ -989,7 +999,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   }
   if (status === "error") {
     return <State icon="alert" title={copy("无法读取 Multica", "Could not read Multica")} detail={error}
-      action={{ label: copy("重试", "Retry"), run: () => void loadOverview() }} />;
+      action={{ label: copy("重试", "Retry"), run: () => void loadOverview(true) }} />;
   }
   if (statusModel !== undefined && !statusModel.installed) {
     return <State icon="alert" title={copy("未安装 Multica CLI", "The Multica CLI is not installed")}

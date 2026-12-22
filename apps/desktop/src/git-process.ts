@@ -173,28 +173,40 @@ export class HostProcessRunner {
       options.onStderr?.(chunk.toString("utf8"));
     });
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killTree(child);
-    }, timeoutMs);
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const text = (chunks: readonly Buffer[]): string => Buffer.concat(chunks).toString("utf8");
     const completion = new Promise<ProcessRunResult>((resolve, reject) => {
-        child.once("error", reject);
+        const settle = (run: () => void): void => {
+          if (settled) return;
+          settled = true;
+          if (timer !== undefined) clearTimeout(timer);
+          run();
+        };
+        child.once("error", error => settle(() => reject(error)));
         child.once("close", (code) => {
-          const out = Buffer.concat(stdout).toString("utf8");
-          const err = Buffer.concat(stderr).toString("utf8");
+          if (settled) return;
+          const out = text(stdout);
+          const err = text(stderr);
           const exitCode = code ?? -1;
           if (overflow) {
-            reject(new HostProcessError("process output exceeded the safe limit", code, out, safeTail(err), "overflow"));
+            settle(() => reject(new HostProcessError("process output exceeded the safe limit", code, out, safeTail(err), "overflow")));
           } else if (options.requestId !== undefined && this.#cancelled.has(options.requestId)) {
-            reject(new HostProcessError("process cancelled", code, out, safeTail(err), "cancelled"));
+            settle(() => reject(new HostProcessError("process cancelled", code, out, safeTail(err), "cancelled")));
           } else if (timedOut) {
-            reject(new HostProcessError("process timed out", code, out, safeTail(err), "timeout"));
+            settle(() => reject(new HostProcessError("process timed out", code, out, safeTail(err), "timeout")));
           } else if (exitCode !== 0 && !options.allowedExitCodes?.includes(exitCode)) {
-            reject(new HostProcessError(safeTail(err).trim() || `process exited with code ${exitCode}`, exitCode, out, safeTail(err)));
+            settle(() => reject(new HostProcessError(safeTail(err).trim() || `process exited with code ${exitCode}`, exitCode, out, safeTail(err))));
           } else {
-            resolve({ stdout: out, stderr: err, exitCode });
+            settle(() => resolve({ stdout: out, stderr: err, exitCode }));
           }
         });
+        timer = setTimeout(() => {
+          timedOut = true;
+          killTree(child);
+          // 后台孙进程可能继续持有 stdout/stderr 管道导致 close 永不触发，到点直接报超时。
+          settle(() => reject(new HostProcessError("process timed out", null, text(stdout), safeTail(text(stderr)), "timeout")));
+        }, timeoutMs);
     });
     if (options.stdin === undefined) child.stdin.end();
     else child.stdin.end(options.stdin, "utf8");

@@ -121,6 +121,41 @@ it("real mode reads the Host and explains a missing CLI", async () => {
   expect(screen.getByText("未找到 multica 可执行文件")).toBeTruthy();
 });
 
+it("a hung status read times out and retry forces a fresh read", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+    const inputs: Array<{ name: string; input: Record<string, unknown> }> = [];
+    const query = vi.fn(async (name: string, input: Record<string, unknown> = {}) => {
+      inputs.push({ name, input });
+      if (name === "multica.status.get") {
+        if (input.refresh !== true) return await new Promise(() => {});
+        return { installed: true, version: "fixture", user: { id: "u1", name: "Me" }, capabilities: { suppressAgentRun: true } };
+      }
+      if (name === "multica.settings.get") return { autoClaim: false, claimApprovalMode: "write", claimMaxConcurrent: 1, claimPollSeconds: 15, claimTimeoutMinutes: 120 };
+      if (name === "multica.workspaces.list") return { workspaces: [{ id: "ws", name: "WS", slug: "ws" }] };
+      if (name === "multica.links.list") return { links: [], bindings: [] };
+      if (name === "multica.projects.list") return { projects: [] };
+      if (name === "multica.issues.list") return { items: [], total: 0, hasMore: false, nextOffset: 0 };
+      if (name === "multica.agents.list" || name === "multica.squads.list" || name === "multica.members.list"
+        || name === "multica.runtimes.list" || name === "multica.labels.list") return { [name.split(".")[1]!]: [] };
+      throw new Error(`unexpected query ${name}`);
+    });
+    render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
+      <MulticaIssuesPanel client={{ query } as unknown as StudioClient} visible />
+    </PreviewModeProvider></I18nProvider>);
+    expect(await screen.findByText("正在读取 Multica…")).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await screen.findByText("无法读取 Multica")).toBeTruthy();
+    expect(screen.getByText("读取 Multica 状态超时")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByText("Multica 工单")).toBeTruthy();
+    expect(inputs.some(entry => entry.name === "multica.status.get" && entry.input.refresh === true)).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 const REAL_ISSUE = {
   id: "issue-1", identifier: "DEMO-1", number: 1, title: "Real issue", status: "todo", priority: "none",
   description: "Body", projectId: null as string | null, assigneeId: null as string | null, assigneeType: null as string | null, parentIssueId: null as string | null,

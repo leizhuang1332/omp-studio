@@ -14,6 +14,16 @@ async function hasGit(): Promise<boolean> {
   try { await execFileAsync("git", ["--version"]); return true; } catch { return false; }
 }
 
+test("a command that outlives its timeout settles with a timeout error", async () => {
+  const runner = new HostProcessRunner();
+  const started = Date.now();
+  await assert.rejects(
+    runner.run({ command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"], timeoutMs: 150 }),
+    (error: unknown) => error instanceof Error && error.name === "HostProcessError" && (error as { kind?: unknown }).kind === "timeout",
+  );
+  assert.ok(Date.now() - started < 2000);
+});
+
 test("Windows git clone checks out paths longer than MAX_PATH without user longpath config", async (context) => {
   if (process.platform !== "win32") { context.skip("MAX_PATH checkout failure only applies to Windows"); return; }
   if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
