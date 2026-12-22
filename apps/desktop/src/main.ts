@@ -24,6 +24,8 @@ import { DesktopBrowserObservation, registerBrowserObservationIpc } from "./brow
 import { DesktopManagedBrowser } from "./managed-browser.js";
 import { ManagedBrowserRelay } from "./managed-browser-relay.js";
 import { registerManagedBrowserIpc } from "./managed-browser-ipc.js";
+import { registerMulticaBridgeIpc } from "./multica-bridge-ipc.js";
+import { MULTICA_BRIDGE_PRELOAD_FILE, MULTICA_BROWSER_SESSION, MULTICA_BROWSER_SPACE_ID } from "./multica-bridge-shared.js";
 import { ComputerFrameStore, registerComputerFrameIpc } from "./computer-frames.js";
 import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
 /**
@@ -772,6 +774,10 @@ export async function main(): Promise<void> {
     }
     const allowedOrigin = rendererOriginFor(target);
     const preloadPath = layout.preloadPath;
+    const siblingBridgePreload = join(dirname(preloadPath), MULTICA_BRIDGE_PRELOAD_FILE);
+    const multicaBridgePreloadPath = existsSync(siblingBridgePreload)
+      ? siblingBridgePreload
+      : join(app.getAppPath(), "dist", MULTICA_BRIDGE_PRELOAD_FILE);
     // Only Studio's own document gets the renderer policy: the session hook also
     // sees framed responses, and stamping the statistics dashboard with
     // `frame-ancestors 'none'` is what blanked that page.
@@ -851,6 +857,11 @@ export async function main(): Promise<void> {
       windowFor: floatingWindows.windowFor,
       language: () => getDesktopLanguage(),
       onDownloadComplete: (download) => { notificationService.notifyDownloadComplete(download); },
+      preloadForPage: page => page.sessionId === MULTICA_BROWSER_SESSION
+        && page.spaceId === MULTICA_BROWSER_SPACE_ID
+        && page.opener?.popup !== true
+        ? multicaBridgePreloadPath
+        : undefined,
     });
     new ManagedBrowserRelay({ manager: managedBrowser, directory: activeMediaDirectory });
     window.on("close", () => { if (context.isQuitting()) managedBrowser?.detachWindow(window as BrowserWindow); });
@@ -1180,6 +1191,15 @@ export async function main(): Promise<void> {
     const disposePrediction = registerPredictionIpc({ipcMain,isTrustedSender: isTrustedLocalSender,manager:prediction,isVisible:sender=>{const owner=BrowserWindow.fromWebContents(sender as WebContents);return !!owner&&owner.isVisible()&&!owner.isMinimized();}});
     const disposeBrowserObservation = registerBrowserObservationIpc({ ipcMain, isTrustedSender: isTrustedLocalSender, manager: browserObservation, isVisible: sender => { const owner = BrowserWindow.fromWebContents(sender as WebContents); return !!owner && owner.isVisible() && !owner.isMinimized(); } });
     const disposeManagedBrowser = registerManagedBrowserIpc({ ipcMain, isTrustedSender, isLocal: () => true, manager: managedBrowser });
+    const disposeMulticaBridge = registerMulticaBridgeIpc({
+      ipcMain,
+      manager: managedBrowser,
+      stateRoot: desktopPaths().stateRoot,
+      showOpenDialog: async (sender, options) => {
+        const owner = BrowserWindow.fromWebContents(sender) ?? window as BrowserWindow;
+        return dialog.showOpenDialog(owner, options);
+      },
+    });
     const disposeComputerFrames = registerComputerFrameIpc({
       ipcMain,
       store: new ComputerFrameStore({ directory: activeMediaDirectory, library: activeArtifactLibrary }),
@@ -1465,6 +1485,7 @@ export async function main(): Promise<void> {
         disposePrediction.dispose();
         disposeBrowserObservation.dispose();
         disposeManagedBrowser.dispose();
+        disposeMulticaBridge.dispose();
         disposeComputerFrames.dispose();
         disposeServiceDefinitions.dispose();
         disposeMemoryCredentials.dispose();

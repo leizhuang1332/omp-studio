@@ -88,6 +88,8 @@ export class DesktopManagedBrowser {
     windowFor(key?: string): BrowserWindow | undefined;
     language?: () => string;
     onDownloadComplete?: (download: { readonly id: string; readonly name: string; readonly sessionId?: string }) => void;
+    /** Optional dedicated preload for allow-listed product pages; all other pages stay preload-free. */
+    preloadForPage?: (page: ManagedBrowserPage) => string | undefined;
   }) {
     this.store = new ManagedBrowserStore({ directory: options.directory, downloadsDirectory: options.downloadsDirectory, changed: sessionId => this.#changed(sessionId) });
     this.ready = this.store.load().then(() => mkdir(options.downloadsDirectory, { recursive: true })).then(() => undefined);
@@ -104,6 +106,10 @@ export class DesktopManagedBrowser {
   }
   isReleased(pageId: string): boolean { return this.#releasedPages.has(pageId); }
   contents(pageId: string): WebContents | undefined { return this.#pages.get(pageId)?.view.webContents; }
+  pageForContents(contents: WebContents): ManagedBrowserPage | undefined {
+    for (const live of this.#pages.values()) if (live.view.webContents === contents) return live.page;
+    return undefined;
+  }
   /** The relay holds this for attach/command work; catalog reads do not wake a page. */
   holdActivity(pageId: string): () => void {
     const live = this.#pages.get(pageId);
@@ -246,6 +252,8 @@ export class DesktopManagedBrowser {
   #newPage(page: ManagedBrowserPage, options?: Electron.WebContentsViewConstructorOptions): LivePage {
     const webPreferences = { ...options?.webPreferences, session: this.#space(page.spaceId), sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, backgroundThrottling: false };
     delete webPreferences.preload;
+    const preload = this.options.preloadForPage?.(page);
+    if (preload !== undefined) webPreferences.preload = preload;
     const view = new WebContentsView({ ...options, webPreferences });
     const clip = new View();
     clip.setBounds({ x: 0, y: 0, width: 1100, height: 720 });

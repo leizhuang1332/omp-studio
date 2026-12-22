@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { repositoryRoot } from "./omp-tooling.mjs";
 
 export const PRELOAD_BUNDLE = join(repositoryRoot, "apps", "desktop", "dist", "preload.cjs");
+export const MULTICA_BRIDGE_PRELOAD_BUNDLE = join(repositoryRoot, "apps", "desktop", "dist", "multica-bridge-preload.cjs");
 
 function loadEsbuild() {
   try {
@@ -23,16 +24,16 @@ function loadEsbuild() {
   }
 }
 
-export function bundlePreload() {
-  const result = loadEsbuild().buildSync({
+function bundleOne(esbuild, entryPoint, outfile) {
+  const result = esbuild.buildSync({
     absWorkingDir: repositoryRoot,
-    entryPoints: ["apps/desktop/src/preload.ts"],
+    entryPoints: [entryPoint],
     bundle: true,
     platform: "node",
     format: "cjs",
     external: ["electron"],
     metafile: true,
-    outfile: PRELOAD_BUNDLE,
+    outfile,
     logLevel: "warning",
   });
   const unsupported = Object.values(result.metafile.outputs)
@@ -41,7 +42,13 @@ export function bundlePreload() {
   if (unsupported.length) {
     throw new Error(`Sandboxed preload cannot load: ${unsupported.map(dependency => dependency.path).join(", ")}`);
   }
-  if (!existsSync(PRELOAD_BUNDLE)) {
-    throw new Error("Sandboxed preload was not emitted at apps/desktop/dist/preload.cjs");
+  if (!existsSync(outfile)) {
+    throw new Error(`Sandboxed preload was not emitted at ${outfile}`);
   }
+}
+
+export function bundlePreload() {
+  const esbuild = loadEsbuild();
+  bundleOne(esbuild, "apps/desktop/src/preload.ts", PRELOAD_BUNDLE);
+  bundleOne(esbuild, "apps/desktop/src/multica-bridge-preload.ts", MULTICA_BRIDGE_PRELOAD_BUNDLE);
 }

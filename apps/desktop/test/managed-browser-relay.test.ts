@@ -61,7 +61,7 @@ const ELECTRON_STUB = "data:text/javascript," + encodeURIComponent(`
     }
   }
   class FakeWebContents extends EventEmitter {
-    constructor(session) { super(); this.session = session; }
+    constructor(session, webPreferences) { super(); this.session = session; this.webPreferences = webPreferences; }
     downloads = [];
     stallNavigation = false;
     startDownload(url, programmatic = false) {
@@ -120,7 +120,7 @@ const ELECTRON_STUB = "data:text/javascript," + encodeURIComponent(`
   }
   export class WebContentsView {
     constructor(options) {
-      this.webContents = new FakeWebContents(options?.webPreferences?.session);
+      this.webContents = new FakeWebContents(options?.webPreferences?.session, options?.webPreferences);
       createdWebContents.push(this.webContents);
     }
     setBounds() {}
@@ -178,6 +178,7 @@ register(
 const electronStub = (await import("electron")) as unknown as {
   createdWebContents: Array<{
     id: number;
+    webPreferences?: { preload?: string };
     debugger: EventEmitter & {
       commands: Array<{ method: string; params?: Record<string, unknown>; sessionId?: string }>;
       isAttached(): boolean;
@@ -776,6 +777,28 @@ test("download names preserve existing and in-flight files and notifications fol
   running.finish();
   await server.waitFor(message => message.t === "download" && (message.download as RelayDownloadItem).url.endsWith("in-flight") && (message.download as RelayDownloadItem).state === "complete");
   assert.equal(await readFile(inFlight.path, "utf8"), "hello");
+});
+
+test("managed browser injects the dedicated preload only for the allow-listed Multica page", async context => {
+  const root = await mkdtemp(join(tmpdir(), "omp-managed-preload-"));
+  const manager = new DesktopManagedBrowser({
+    directory: join(root, "browser"),
+    downloadsDirectory: join(root, "downloads"),
+    windowFor: () => undefined,
+    preloadForPage: page => page.sessionId === "multica" && page.spaceId === "multica" ? "/opt/omp/multica-bridge-preload.cjs" : undefined,
+  });
+  context.after(async () => { await manager.dispose(); await rm(root, { recursive: true, force: true }); });
+  await manager.ready;
+  await manager.execute({ sessionId: "multica", action: "space-ensure", spaceId: "multica", name: "Multica" });
+  const page = await manager.create("multica", "https://multica.example/app", "human", "multica");
+  const contents = manager.contents(page.id)!;
+  assert.equal(manager.pageForContents(contents)?.id, page.id);
+
+  const other = await manager.create("other-chat", "https://example.com/", "human", "shared");
+  const otherContents = manager.contents(other.id)!;
+  assert.equal(manager.pageForContents(otherContents)?.id, other.id);
+  assert.equal((contents as unknown as { webPreferences?: { preload?: string } }).webPreferences?.preload, "/opt/omp/multica-bridge-preload.cjs");
+  assert.equal((otherContents as unknown as { webPreferences?: { preload?: string } }).webPreferences?.preload, undefined);
 });
 
 test("Node desktop adapter exchanges target navigation and attributed download events with the Bun relay", async context => {

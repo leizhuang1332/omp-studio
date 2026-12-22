@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { DESKTOP_IPC_LIMITS } from "@omp-studio/transport-desktop";
-import { bundlePreload, PRELOAD_BUNDLE } from "./preload-bundle.mjs";
+import { bundlePreload, MULTICA_BRIDGE_PRELOAD_BUNDLE, PRELOAD_BUNDLE } from "./preload-bundle.mjs";
 
 /**
  * Execute the shipped bundle with the sandbox's restricted require. In #8 a
@@ -99,4 +99,42 @@ for (const platform of ["win32", "darwin"]) test(`${platform} sandboxed preload 
   assert.equal(listeners.size, 0);
   const cancellation = calls.find(call => call[0] === "omp-studio:desktop:unsubscribe");
   assert.deepEqual(JSON.parse(JSON.stringify(cancellation?.[1])), { subscriptionId }, "cancellation names exactly this subscription");
+});
+
+test("Multica bridge preload exposes only the local shell methods", async () => {
+  bundlePreload();
+  const globals = {};
+  const calls = [];
+  const electron = {
+    contextBridge: { exposeInMainWorld: (name, api) => { globals[name] = api; } },
+    ipcRenderer: {
+      invoke: async (...args) => {
+        calls.push(args);
+        if (args[0] === "omp-studio:multica-bridge:daemon-status") {
+          return { state: "running", daemonId: "daemon-1", deviceName: "DEV-PC" };
+        }
+        return args[0] === "omp-studio:multica-bridge:pick-directory"
+          ? { ok: true, path: "/picked", basename: "picked" }
+          : { ok: true };
+      },
+    },
+  };
+  const context = createContext({
+    require: name => { assert.equal(name, "electron"); return electron; },
+    process: {},
+    TextEncoder,
+    TextDecoder,
+  });
+  runInContext(readFileSync(MULTICA_BRIDGE_PRELOAD_BUNDLE, "utf8"), context, { filename: "multica-bridge-preload.cjs", timeout: 1000 });
+  assert.deepEqual(Object.keys(globals), ["desktopAPI", "daemonAPI"]);
+  assert.equal((await globals.desktopAPI.pickDirectory("/picked")).ok, true);
+  assert.equal((await globals.desktopAPI.validateLocalDirectory("/picked")).ok, true);
+  assert.deepEqual(await globals.daemonAPI.getStatus(), { state: "running", daemonId: "daemon-1", deviceName: "DEV-PC" });
+  assert.deepEqual(calls.map(call => call[0]), [
+    "omp-studio:multica-bridge:pick-directory",
+    "omp-studio:multica-bridge:validate-directory",
+    "omp-studio:multica-bridge:daemon-status",
+  ]);
+  assert.deepEqual(calls[0][1], "/picked");
+  assert.deepEqual(calls[1][1], "/picked");
 });
