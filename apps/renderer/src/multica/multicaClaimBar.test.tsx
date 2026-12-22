@@ -42,6 +42,7 @@ const issue = (overrides: Partial<MulticaIssueSummary> = {}): MulticaIssueSummar
 function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOperation["kind"]; cliPath?: string; commentItems?: readonly import("@omp-studio/client-contract").MulticaComment[] } = {}) {
   let current = state;
   let bindings: MulticaIssueBinding[] = [];
+  const comments: import("@omp-studio/client-contract").MulticaComment[] = [...(options.commentItems ?? [])];
   let failed = false;
   let sequence = 0;
   const writes: MulticaOperation[] = [];
@@ -50,13 +51,19 @@ function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOp
     if (operation.kind === "issue.assign") current = { ...current, assigneeId: operation.assigneeId ?? null, assigneeType: operation.assigneeId === undefined ? null : "member" };
     else if (operation.kind === "issue.status") current = { ...current, status: operation.status };
     else if (operation.kind === "issue.metadata.set") current = { ...current, metadata: { ...current.metadata, [operation.key]: operation.value } };
+    else if (operation.kind === "issue.comment.add") {
+      comments.push({
+        id: `c-${comments.length + 1}`, parentId: operation.parentId ?? null, authorId: ME, authorType: "member", body: operation.body,
+        sourceTaskId: null, createdAt: "", updatedAt: "", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [],
+      });
+    }
   };
   const client = {
     async query(name: string) {
       if (name === "multica.links.list") return { links: [LINK], bindings: [...bindings] };
       if (name === "multica.issues.get") return { issue: current };
       if (name === "multica.settings.get") return { autoClaim: false, claimApprovalMode: "write", claimMaxConcurrent: 1, claimPollSeconds: 15, claimTimeoutMinutes: 120, ...(options.cliPath === undefined ? {} : { cliPath: options.cliPath }) };
-      if (name === "multica.issues.comments.list") return { items: options.commentItems ?? [] };
+      if (name === "multica.issues.comments.list") return { items: [...comments] };
       if (name === "projects.list") return { workspaces: [{ workspaceId: "local-1", name: "ops-bill-api", lastOpenedAt: "", active: true }] };
       throw new Error(`unexpected query ${name}`);
     },
@@ -79,7 +86,7 @@ function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOp
       return { requestId };
     },
   } as unknown as StudioClient;
-  return { client, commands, writes, bindings: () => bindings, current: () => current };
+  return { client, commands, writes, comments, bindings: () => bindings, current: () => current };
 }
 
 const startSeededChat = vi.fn<StartSeededChat>(() => "draft-1");
@@ -168,7 +175,9 @@ it("while an agent is running the issue, the bar says so, keeps a second worker 
 
   fireEvent.click(screen.getByRole("button", { name: "改派给我" }));
   fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "确认改派" }));
-  await waitFor(() => expect(host.writes).toEqual([{ kind: "issue.assign", issueId: "issue-1", assigneeId: ME, noStart: true }]));
+  await waitFor(() => expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.comment.add"]));
+  expect(host.writes[0]).toEqual({ kind: "issue.assign", issueId: "issue-1", assigneeId: ME, noStart: true });
+  expect(host.writes[1]).toMatchObject({ kind: "issue.comment.add", issueId: "issue-1" });
   // The issue is mine now, but the agent's run did not stop with the assignment: claiming stays off.
   expect(await screen.findByText(/Agent「Agent One」仍在运行这个任务/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "认领" })).toHaveProperty("disabled", true);
@@ -181,7 +190,8 @@ it("without a run in flight the reassignment is written at once, as before", asy
   multicaLinks().arm({ client: host.client, preview: false });
   render(tree(host.client, assigned, false, () => {}, { agents: AGENTS }));
   fireEvent.click(await screen.findByRole("button", { name: "改派给我" }));
-  await waitFor(() => expect(host.writes).toEqual([{ kind: "issue.assign", issueId: "issue-1", assigneeId: ME, noStart: true }]));
+  await waitFor(() => expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.comment.add"]));
+  expect(host.writes[0]).toEqual({ kind: "issue.assign", issueId: "issue-1", assigneeId: ME, noStart: true });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByRole("combobox", { name: "派给 Agent" })).toHaveProperty("disabled", false);
 });
@@ -215,7 +225,9 @@ it("claiming opens the brief preview first, then writes three times, opens the s
 
   fireEvent.click(within(preview).getByRole("button", { name: "认领并新建对话" }));
   await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
-  expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.metadata.set"]);
+  expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.metadata.set", "issue.comment.add"]);
+  expect(host.writes[3]).toMatchObject({ kind: "issue.comment.add", issueId: "issue-1" });
+  expect((host.writes[3] as Extract<MulticaOperation, { kind: "issue.comment.add" }>).body).toContain("OMP Studio 认领");
   expect(host.current()).toMatchObject({ assigneeId: ME, status: "in_progress", metadata: { executor: CLAIM_EXECUTOR } });
 
   expect(startSeededChat).toHaveBeenCalledTimes(1);
@@ -281,7 +293,7 @@ it("a write that fails keeps what finished, and the retry runs only the rest", a
 
   fireEvent.click(retry);
   await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
-  expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.status", "issue.metadata.set"]);
+  expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.status", "issue.metadata.set", "issue.comment.add"]);
 });
 
 const binding = (overrides: Partial<MulticaIssueBinding> = {}): MulticaIssueBinding => ({
@@ -379,7 +391,7 @@ it("the draft book is wrapped once, however many times the shell mounts, and onl
   book.dispose();
 });
 
-it("unbind removes the local record only, and the issue can then be claimed again without repeating a write", async () => {
+it("unbind leaves a release note, removes the local record, and claiming again does not repeat a state write", async () => {
   const claimed = issue({ status: "in_progress", assigneeId: ME, assigneeType: "member", metadata: { executor: CLAIM_EXECUTOR } });
   const host = fakeHost(claimed);
   multicaLinks().arm({ client: host.client, preview: false });
@@ -390,14 +402,17 @@ it("unbind removes the local record only, and the issue can then be claimed agai
 
   await waitFor(() => expect(screen.queryByRole("button", { name: "解除绑定" })).toBeNull());
   expect(host.commands.find(command => command.name === "multica.links.remove")!.input).toEqual({ kind: "issue", issueId: "issue-1" });
-  // Nothing reached Multica: the issue stays assigned and in progress.
-  expect(host.writes).toEqual([]);
+  // The release note reaches Multica; the issue stays assigned and in progress.
+  expect(host.writes.map(write => write.kind)).toEqual(["issue.comment.add"]);
+  expect((host.writes[0] as Extract<MulticaOperation, { kind: "issue.comment.add" }>).body).toContain("解除绑定");
   expect(host.current()).toMatchObject({ status: "in_progress", assigneeId: ME });
 
   clickAndFlush(screen.getByRole("button", { name: "继续" }));
   fireEvent.click(await screen.findByRole("button", { name: "继续并新建对话" }));
   await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
-  expect(host.writes).toEqual([]);
+  // The state writes stay skipped; only the missing claim note is added.
+  expect(host.writes.map(write => write.kind)).toEqual(["issue.comment.add", "issue.comment.add"]);
+  expect((host.writes[1] as Extract<MulticaOperation, { kind: "issue.comment.add" }>).body).toContain("OMP Studio 认领");
   expect(host.bindings()[0]).toMatchObject({ draftId: "draft-1" });
 });
 
@@ -422,5 +437,5 @@ it("a retry after the last write failed still runs, because the issue is in prog
 
   fireEvent.click(await screen.findByRole("button", { name: "重试" }));
   await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
-  expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.metadata.set", "issue.metadata.set"]);
+  expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.metadata.set", "issue.metadata.set", "issue.comment.add"]);
 });

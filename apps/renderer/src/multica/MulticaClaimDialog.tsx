@@ -96,8 +96,8 @@ export function MulticaClaimDialog({ client, issue, comments, issueUrl, projectN
       <div className="multica-claim-title">
         <h2 id={titleId}>{copy(`认领 ${issue.identifier}`, `Claim ${issue.identifier}`)}</h2>
         <p className="create-branch-sub">{copy(
-          `将认领到「${projectName ?? issue.projectId ?? ""}」；确认后先写回 Multica 指派、进行中与 executor 标记，再在当前项目新建对话并预填下面的草稿；不会自动发送。`,
-          `Claims this into “${projectName ?? issue.projectId ?? ""}”; confirming writes the Multica assignment, in-progress status and executor mark, then creates a conversation in the project with the draft below; nothing is sent.`,
+          `将认领到「${projectName ?? issue.projectId ?? ""}」；确认后先写回 Multica 指派、进行中与 executor 标记，并在工单下留言记录认领，再在当前项目新建对话并预填下面的草稿；不会自动发送。`,
+          `Claims this into “${projectName ?? issue.projectId ?? ""}”; confirming writes the Multica assignment, in-progress status and executor mark, leaves a claim comment on the issue, then creates a conversation in the project with the draft below; nothing is sent.`,
         )}</p>
       </div>
     </div>

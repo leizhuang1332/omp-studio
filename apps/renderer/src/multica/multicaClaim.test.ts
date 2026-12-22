@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MulticaComment, MulticaIssueSummary, MulticaOperation, MulticaRun, StudioClient } from "@omp-studio/client-contract";
-import { buildInlineBrief, buildReferenceBrief, claimBlockReason, claimTitle, CLAIM_EXECUTOR, planClaimSteps, runClaim } from "./multicaClaim";
+import { buildInlineBrief, buildReferenceBrief, claimBlockReason, claimTitle, CLAIM_EXECUTOR, CLAIM_RECORD_MARKER, planClaimSteps, runClaim } from "./multicaClaim";
 
 const receipts = new Map<string, unknown>();
 vi.mock("../hostError", async () => ({
@@ -20,10 +20,15 @@ const ISSUE: MulticaIssueSummary = {
 };
 const ME = "u-me";
 const PROJECT = { unavailable: false };
+const COMMENT: MulticaComment = {
+  id: "c-existing", parentId: null, authorId: "u-zs", authorType: "member", body: "账期字段沿用现有口径。",
+  sourceTaskId: null, createdAt: "", updatedAt: "", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [],
+};
 
 /** A Host whose issue is `state`. Every write updates it the way Multica would and answers with it. */
-function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOperation["kind"]; reRead?: MulticaIssueSummary } = {}) {
+function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOperation["kind"]; reRead?: MulticaIssueSummary; comments?: readonly MulticaComment[] } = {}) {
   let issue = state;
+  const comments: MulticaComment[] = [...(options.comments ?? [])];
   let failed = false;
   const reads: unknown[] = [];
   const writes: MulticaOperation[] = [];
@@ -32,9 +37,16 @@ function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOp
     if (operation.kind === "issue.assign") issue = { ...issue, assigneeId: operation.assigneeId ?? null, assigneeType: operation.assigneeId === undefined ? null : "member" };
     else if (operation.kind === "issue.status") issue = { ...issue, status: operation.status };
     else if (operation.kind === "issue.metadata.set") issue = { ...issue, metadata: { ...issue.metadata, [operation.key]: operation.value } };
+    else if (operation.kind === "issue.comment.add") {
+      comments.push({
+        id: `c-${comments.length + 1}`, parentId: operation.parentId ?? null, authorId: ME, authorType: "member", body: operation.body,
+        sourceTaskId: null, createdAt: "", updatedAt: "", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [],
+      });
+    }
   };
   const client = {
     async query(name: string, input: Record<string, unknown> = {}) {
+      if (name === "multica.issues.comments.list") return { items: [...comments] };
       if (name !== "multica.issues.get") throw new Error(`unexpected query ${name}`);
       reads.push(input);
       if (options.reRead !== undefined && reads.length === 1) return { issue: options.reRead };
@@ -50,7 +62,7 @@ function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOp
       return { requestId };
     },
   } as unknown as StudioClient;
-  return { client, reads, writes, current: () => issue };
+  return { client, reads, writes, comments, current: () => issue };
 }
 
 const kinds = (writes: readonly MulticaOperation[]) => writes.map(write => write.kind);
@@ -90,29 +102,55 @@ describe("claimBlockReason", () => {
 });
 
 describe("planClaimSteps", () => {
-  it("plans all three writes, the first two with --no-start", () => {
+  it("plans three state writes, the first two with --no-start, then the visible claim note", () => {
     const steps = planClaimSteps(ISSUE, ME);
-    expect(steps.map(step => step.kind)).toEqual(["assign", "status", "executor"]);
+    expect(steps.map(step => step.kind)).toEqual(["assign", "status", "executor", "record"]);
     expect(steps[0]!.operation).toMatchObject({ kind: "issue.assign", issueId: "issue-1", assigneeId: ME, noStart: true });
     expect(steps[1]!.operation).toMatchObject({ kind: "issue.status", status: "in_progress", noStart: true });
     expect(steps[2]!.operation).toMatchObject({ kind: "issue.metadata.set", key: "executor", value: CLAIM_EXECUTOR });
+    expect(steps[3]!.operation).toMatchObject({ kind: "issue.comment.add", issueId: "issue-1" });
+    const body = (steps[3]!.operation as Extract<MulticaOperation, { kind: "issue.comment.add" }>).body;
+    expect(body).toContain("OMP Studio 认领");
+    expect(body).toContain("executor=omp-studio");
+    expect(body).toContain(CLAIM_RECORD_MARKER);
+    expect(body).not.toContain("mention://");
+  });
+
+  it("records the claim in the operator's language with the linked project and member name", () => {
+    const steps = planClaimSteps(ISSUE, ME, { record: { zh: false, memberName: "Ann", projectName: "Ops" } });
+    const body = (steps[3]!.operation as Extract<MulticaOperation, { kind: "issue.comment.add" }>).body;
+    expect(body).toContain("[OMP Studio claim]");
+    expect(body).toContain("Ann");
+    expect(body).toContain("Local project: Ops");
   });
 
   it("leaves out what the issue already shows", () => {
     const partly = { ...ISSUE, assigneeId: ME, assigneeType: "member", status: "in_progress" };
-    expect(planClaimSteps(partly, ME).map(step => step.kind)).toEqual(["executor"]);
-    expect(planClaimSteps({ ...partly, metadata: { executor: CLAIM_EXECUTOR } }, ME)).toEqual([]);
+    expect(planClaimSteps(partly, ME).map(step => step.kind)).toEqual(["executor", "record"]);
+    expect(planClaimSteps({ ...partly, metadata: { executor: CLAIM_EXECUTOR } }, ME).map(step => step.kind)).toEqual(["record"]);
+  });
+
+  it("skips the record when this member already left one", () => {
+    const claimed = { ...ISSUE, assigneeId: ME, assigneeType: "member" as const, status: "in_progress", metadata: { executor: CLAIM_EXECUTOR } };
+    const mine = { ...COMMENT, id: "c-me", authorId: ME, body: `【OMP Studio 认领】…\n\n${CLAIM_RECORD_MARKER}` };
+    expect(planClaimSteps(claimed, ME, { comments: [mine] })).toEqual([]);
+    // Another member's note or an unrelated comment does not count.
+    expect(planClaimSteps(claimed, ME, { comments: [COMMENT, { ...mine, authorId: "u-other" }, { ...mine, body: "认领" }] }).map(step => step.kind)).toEqual(["record"]);
   });
 });
 
 describe("runClaim", () => {
-  it("reads the issue again before the first write", async () => {
+  it("reads the issue again before the first write, then records the claim as a comment", async () => {
     const host = fakeHost(ISSUE);
-    const outcome = await runClaim({ client: host.client, issue: ISSUE, me: ME, bound: false, project: PROJECT });
+    const outcome = await runClaim({ client: host.client, issue: ISSUE, me: ME, bound: false, project: PROJECT, readComments: async () => host.comments });
     expect(host.reads[0]).toEqual({ issueId: "issue-1", refresh: true });
     expect(outcome.ok).toBe(true);
-    expect(kinds(host.writes)).toEqual(["issue.assign", "issue.status", "issue.metadata.set"]);
+    expect(kinds(host.writes)).toEqual(["issue.assign", "issue.status", "issue.metadata.set", "issue.comment.add"]);
     if (outcome.ok) expect(outcome.issue).toMatchObject({ assigneeId: ME, status: "in_progress", metadata: { executor: CLAIM_EXECUTOR } });
+    expect(host.comments).toHaveLength(1);
+    expect(host.comments[0]).toMatchObject({ authorId: ME });
+    expect(host.comments[0]!.body).toContain(CLAIM_RECORD_MARKER);
+    expect(host.comments[0]!.body).toContain("OMP Studio");
   });
 
   it("writes nothing when the second read shows someone else got there first", async () => {
@@ -136,14 +174,34 @@ describe("runClaim", () => {
 
   it("after a failed step, a retry runs only what the issue still lacks", async () => {
     const host = fakeHost(ISSUE, { failsOnceOn: "issue.status" });
-    const input = { client: host.client, issue: ISSUE, me: ME, bound: false, project: PROJECT };
+    const input = { client: host.client, issue: ISSUE, me: ME, bound: false, project: PROJECT, readComments: async () => host.comments };
     await expect(runClaim(input)).rejects.toThrow("The server is away");
     // The assignment before the failed step is finished and stays finished.
     expect(kinds(host.writes)).toEqual(["issue.assign", "issue.status"]);
     expect(host.current().assigneeId).toBe(ME);
 
     await runClaim(input);
-    expect(kinds(host.writes.slice(2))).toEqual(["issue.status", "issue.metadata.set"]);
+    expect(kinds(host.writes.slice(2))).toEqual(["issue.status", "issue.metadata.set", "issue.comment.add"]);
+  });
+
+  it("a failed claim note is retried without repeating the state writes", async () => {
+    const host = fakeHost(ISSUE, { failsOnceOn: "issue.comment.add" });
+    const input = { client: host.client, issue: ISSUE, me: ME, bound: false, project: PROJECT, readComments: async () => host.comments };
+    await expect(runClaim(input)).rejects.toThrow("The server is away");
+    expect(kinds(host.writes)).toEqual(["issue.assign", "issue.status", "issue.metadata.set", "issue.comment.add"]);
+
+    await runClaim(input);
+    expect(kinds(host.writes.slice(4))).toEqual(["issue.comment.add"]);
+    expect(host.comments).toHaveLength(1);
+  });
+
+  it("does not repeat the claim note when this member already left one", async () => {
+    const claimed = { ...ISSUE, assigneeId: ME, assigneeType: "member" as const, status: "in_progress", metadata: { executor: CLAIM_EXECUTOR } };
+    const existing: MulticaComment = { ...COMMENT, id: "c-mine", authorId: ME, body: `【OMP Studio 认领】…\n\n${CLAIM_RECORD_MARKER}` };
+    const host = fakeHost(claimed, { comments: [existing] });
+    const outcome = await runClaim({ client: host.client, issue: claimed, me: ME, bound: false, project: PROJECT, readComments: async () => host.comments });
+    expect(outcome).toMatchObject({ ok: true });
+    expect(host.writes).toEqual([]);
   });
 });
 

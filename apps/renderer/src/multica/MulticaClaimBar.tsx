@@ -10,15 +10,16 @@ import { executeMultica } from "./multicaLink";
 import { issueBindingOf, multicaLinks, useMulticaLinks } from "./multicaLinksStore";
 import { MulticaClaimDialog } from "./MulticaClaimDialog";
 import { MulticaDeliverDialog } from "./MulticaDeliverDialog";
-import { claimBlockReason, claimTitle, openClaimedConversation, runClaim, type ClaimBlock, type ClaimStep, type ClaimStepKind } from "./multicaClaim";
+import { claimBlockReason, claimTitle, openClaimedConversation, reassignRecordBody, releaseRecordBody, runClaim, type ClaimBlock, type ClaimRecordOptions, type ClaimStep, type ClaimStepKind } from "./multicaClaim";
 import "./multicaLink.css";
 
 const STEP_LABEL = {
   assign: { cn: "指派给你", en: "Assign to you" },
   status: { cn: "状态改为进行中", en: "Set in progress" },
   executor: { cn: "写入执行者标记", en: "Mark the executor" },
+  record: { cn: "在 Multica 留言记录认领", en: "Record the claim on Multica" },
 } as const;
-const ORDER: readonly ClaimStepKind[] = ["assign", "status", "executor"];
+const ORDER: readonly ClaimStepKind[] = ["assign", "status", "executor", "record"];
 
 /**
  * The three ways to take an issue, side by side in its detail.
@@ -132,6 +133,15 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
     }
   };
 
+  const recordOptions = (): ClaimRecordOptions => {
+    const name = me === undefined ? "" : authorName(me);
+    return {
+      zh,
+      ...(name === "" ? {} : { memberName: name }),
+      ...(projectName === undefined || projectName === "" ? {} : { projectName }),
+    };
+  };
+
   const claim = async (brief?: string) => {
     if (claimInFlight.current || busy || preview || reason !== undefined || !link || !onStartSeededChat) return;
     const text = brief ?? briefRef.current;
@@ -146,6 +156,8 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
       const outcome = await runClaim({
         client: host, issue, me: me ?? "", bound: binding !== undefined, project,
         ...(readRuns === undefined ? {} : { readRuns }),
+        readComments: () => host.query("multica.issues.comments.list", { issueId: issue.id, recent: 100, refresh: true }).then(page => page.items),
+        record: recordOptions(),
         onEvent: event => {
           if (event.kind === "start") { setSteps(steps => [...steps, event.step]); setCurrent(event.step.kind); }
           else { setDone(done => new Set([...done, event.step.kind])); setCurrent(undefined); if (event.issue) onIssueChanged(event.issue); }
@@ -183,7 +195,10 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
     setFailure(undefined);
     setConfirmReassign(false);
     try {
-      onIssueChanged((await executeMultica(host, { kind: "issue.assign", issueId: issue.id, assigneeId: me, noStart: true })).issue ?? issue);
+      const assigned = await executeMultica(host, { kind: "issue.assign", issueId: issue.id, assigneeId: me, noStart: true });
+      onIssueChanged(assigned.issue ?? issue);
+      const recorded = await executeMultica(host, { kind: "issue.comment.add", issueId: issue.id, body: reassignRecordBody(recordOptions()) });
+      if (recorded.issue !== undefined) onIssueChanged(recorded.issue);
     } catch (cause) {
       setFailure(cause);
     } finally {
@@ -212,8 +227,10 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
     setBusy(true);
     setFailure(undefined);
     try {
-      // The local record only. Nothing on Multica changes, so the issue stays assigned and in progress;
-      // claiming again then opens a new conversation instead of repeating a write.
+      // Leave the release as a comment first: if it fails, the binding stays and retrying writes it once.
+      // The issue stays assigned and in progress on Multica; claiming again opens a new conversation.
+      const comment = await executeMultica(host, { kind: "issue.comment.add", issueId: issue.id, body: releaseRecordBody({ zh }) });
+      if (comment.issue !== undefined) onIssueChanged(comment.issue);
       await multicaLinks().remove({ kind: "issue", issueId: binding.issueId });
     } catch (cause) {
       setFailure(cause);
@@ -252,7 +269,7 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
           ? <button type="button" className="btn small primary" onClick={() => setDelivering(true)}>{copy("交付到 Multica…", "Deliver to Multica…")}</button>
           : null}
         {binding.deliveredAt === undefined
-          ? <button type="button" className="btn small outline" disabled={busy} data-tip={copy("只删除本地的绑定记录，不改 Multica 上的任务", "Removes the local record only; the issue on Multica stays as it is")}
+          ? <button type="button" className="btn small outline" disabled={busy} data-tip={copy("在 Multica 留言解除绑定，并删除本地绑定记录；指派与状态不变", "Leaves an unbind note on Multica and removes the local record; assignment and status stay as they are")}
               onClick={() => void unbind()}>{copy("解除绑定", "Unbind")}</button>
           : null}
       </span>
@@ -288,7 +305,7 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
         : preview ? copy("演示数据不能认领。", "Demo issues cannot be claimed.")
           : reason !== undefined ? reasonText(reason)
             : onStartSeededChat === undefined ? copy("当前连接不支持打开新对话。", "This connection cannot open a new conversation.")
-              : copy("先预览简报；确认后指派给你、改为进行中、写入执行者标记。前两步带 --no-start，不会触发 Agent 运行。", "Previews the brief first; on confirm it assigns you, sets in progress and marks the executor. The first two carry --no-start, so no agent run starts.")}
+              : copy("先预览简报；确认后指派给你、改为进行中、写入执行者标记，并在 Multica 留言记录认领。前两步带 --no-start，不会触发 Agent 运行。", "Previews the brief first; on confirm it assigns you, sets in progress, marks the executor and leaves a claim note on Multica. The first two carry --no-start, so no agent run starts.")}
       {reason === "assigned-to-other" && me ? <button type="button" className="btn small outline" disabled={busy} onClick={() => void takeOver()}>{copy("改派给我", "Reassign to me")}</button> : null}
       {reason === "assigned-to-agent" && me && !confirmReassign ? <button type="button" className="btn small outline" disabled={busy}
         onClick={() => running ? setConfirmReassign(true) : void takeOver()}>{copy("改派给我", "Reassign to me")}</button> : null}

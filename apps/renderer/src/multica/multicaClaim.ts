@@ -6,10 +6,12 @@ import { isRunActive } from "./multicaRunActivity";
 /**
  * Claiming a Multica issue for the person at the keyboard.
  *
- * Three idempotent writes, each skipped when the issue already shows its
- * effect, so a retry after a failure never repeats a finished step. None of
- * them starts an agent run: this is the lane where the user does the work in
- * an OMP Studio conversation, not the lane where the Multica daemon does.
+ * Three idempotent state writes, then one comment recording the claim in the
+ * issue thread (metadata is hidden on the Multica page). Each step is skipped
+ * when the issue already shows its effect, so a retry after a failure never
+ * repeats a finished step. None of them starts an agent run: this is the lane
+ * where the user does the work in an OMP Studio conversation, not the lane
+ * where the Multica daemon does.
  */
 
 /** Why an issue cannot be claimed here. A code; the caller names it in the current language. */
@@ -57,15 +59,94 @@ export function claimBlockReason(input: {
   return undefined;
 }
 
-export type ClaimStepKind = "assign" | "status" | "executor";
+export type ClaimStepKind = "assign" | "status" | "executor" | "record";
 
 export interface ClaimStep {
   readonly kind: ClaimStepKind;
   readonly operation: MulticaOperation;
 }
 
+/** Trail markers that make each record comment recognizable on a retry. */
+export const CLAIM_RECORD_MARKER = "[omp-studio-claim]";
+export const RELEASE_RECORD_MARKER = "[omp-studio-release]";
+export const REASSIGN_RECORD_MARKER = "[omp-studio-reassign]";
+
+export interface ClaimRecordOptions {
+  /** The comment is written in the operator's interface language. */
+  readonly zh: boolean;
+  /** Signed-in member's display name, when known. The comment author already names them. */
+  readonly memberName?: string | undefined;
+  /** The linked local project, when known. */
+  readonly projectName?: string | undefined;
+}
+
+/** Whether this member already left a record comment carrying `marker`. */
+export function hasIssueRecord(comments: readonly MulticaComment[], authorId: string, marker: string): boolean {
+  return comments.some(comment => comment.authorId === authorId && comment.body.includes(marker));
+}
+
+/**
+ * The visible half of a claim: metadata is hidden on the Multica page, so the
+ * issue thread carries a comment saying OMP Studio took it over.
+ */
+export function claimRecordBody(options: ClaimRecordOptions): string {
+  const name = options.memberName?.trim() ?? "";
+  const project = options.projectName?.trim() ?? "";
+  const lines = options.zh
+    ? [
+        "【OMP Studio 认领】已通过 OMP Studio 开始处理本任务。",
+        "",
+        `- 执行者：${name === "" ? "" : `${name}（`}本地 OMP Studio 对话，人在环内，未启动 Multica Agent${name === "" ? "" : "）"}`,
+        ...(project === "" ? [] : [`- 本地项目：${project}`]),
+        "- 执行者标记：executor=omp-studio",
+        "",
+        "后续进展与交付结果会写回本工单。",
+        "",
+        CLAIM_RECORD_MARKER,
+      ]
+    : [
+        "[OMP Studio claim] Work on this issue has started through OMP Studio.",
+        "",
+        `- Executor: ${name === "" ? "" : `${name} (`}local OMP Studio conversation, human in the loop; no Multica Agent started${name === "" ? "" : ")"}`,
+        ...(project === "" ? [] : [`- Local project: ${project}`]),
+        "- Executor mark: executor=omp-studio",
+        "",
+        "Progress and delivery will be written back to this issue.",
+        "",
+        CLAIM_RECORD_MARKER,
+      ];
+  return lines.join("\n");
+}
+
+/** The comment an unbind leaves behind, so the thread shows where local work stopped. */
+export function releaseRecordBody(options: { readonly zh: boolean }): string {
+  return [
+    options.zh
+      ? "【OMP Studio 解除绑定】已解除本工单与本地对话的绑定，本地不再继续处理。Multica 上的指派与状态未改动。"
+      : "[OMP Studio unbind] The local conversation is no longer bound to this issue; work here has stopped. The assignment and status on Multica are unchanged.",
+    "",
+    RELEASE_RECORD_MARKER,
+  ].join("\n");
+}
+
+/** Reassigning an issue to the signed-in member away from a human or an agent. */
+export function reassignRecordBody(options: { readonly zh: boolean; readonly memberName?: string | undefined }): string {
+  const name = options.memberName?.trim() ?? "";
+  return [
+    options.zh
+      ? `【OMP Studio 改派】${name === "" ? "已通过 OMP Studio 改派为人工处理，由本地对话接手" : `已通过 OMP Studio 将本工单改派给 ${name}，由本地对话人工处理`}，未启动 Multica Agent。`
+      : `[OMP Studio reassign] This issue was reassigned${name === "" ? "" : ` to ${name}`} through OMP Studio for a local conversation, human in the loop; no Multica Agent started.`,
+    "",
+    REASSIGN_RECORD_MARKER,
+  ].join("\n");
+}
+
 /** The writes still needed. A step the issue already satisfies is left out. */
-export function planClaimSteps(issue: MulticaIssueSummary, me: string): ClaimStep[] {
+export function planClaimSteps(
+  issue: MulticaIssueSummary,
+  me: string,
+  options: { readonly comments?: readonly MulticaComment[] | undefined; readonly record?: ClaimRecordOptions | undefined } = {},
+): ClaimStep[] {
   const steps: ClaimStep[] = [];
   if (issue.assigneeId !== me || (issue.assigneeType !== "member" && issue.assigneeType !== null)) {
     steps.push({ kind: "assign", operation: { kind: "issue.assign", issueId: issue.id, assigneeId: me, noStart: true } });
@@ -75,6 +156,11 @@ export function planClaimSteps(issue: MulticaIssueSummary, me: string): ClaimSte
   }
   if (issue.metadata.executor !== CLAIM_EXECUTOR) {
     steps.push({ kind: "executor", operation: { kind: "issue.metadata.set", issueId: issue.id, key: "executor", value: CLAIM_EXECUTOR } });
+  }
+  // A comment is not issue state, so the record step is skipped by looking for its marker instead.
+  const recorded = options.comments !== undefined && hasIssueRecord(options.comments, me, CLAIM_RECORD_MARKER);
+  if (!recorded) {
+    steps.push({ kind: "record", operation: { kind: "issue.comment.add", issueId: issue.id, body: claimRecordBody(options.record ?? { zh: true }) } });
   }
   return steps;
 }
@@ -101,6 +187,10 @@ export async function runClaim(input: {
   readonly project: { readonly unavailable: boolean } | undefined;
   /** Reads the issue's runs once more before the first write; a run that started since the panel last read is caught there. */
   readonly readRuns?: (() => Promise<readonly MulticaRun[]>) | undefined;
+  /** Reads the issue's comments once more, so a record comment already left is not written twice. */
+  readonly readComments?: (() => Promise<readonly MulticaComment[]>) | undefined;
+  /** How the claim record comment is worded. */
+  readonly record?: ClaimRecordOptions | undefined;
   readonly onEvent?: ((event: ClaimEvent) => void) | undefined;
 }): Promise<ClaimOutcome> {
   // Claiming writes three times; the issue must still be claimable when the first write lands.
@@ -108,7 +198,11 @@ export async function runClaim(input: {
   const reason = claimBlockReason({ issue: fresh, me: input.me, bound: input.bound, project: input.project });
   if (reason !== undefined) return { ok: false, reason, issue: fresh };
   if (input.readRuns !== undefined && (await input.readRuns()).some(isRunActive)) return { ok: false, reason: "agent-running", issue: fresh };
-  const steps = planClaimSteps(fresh, input.me);
+  const comments = input.readComments === undefined ? undefined : await input.readComments();
+  const steps = planClaimSteps(fresh, input.me, {
+    ...(comments === undefined ? {} : { comments }),
+    ...(input.record === undefined ? {} : { record: input.record }),
+  });
   let issue = fresh;
   for (const step of steps) {
     input.onEvent?.({ kind: "start", step });
