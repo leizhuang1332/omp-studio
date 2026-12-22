@@ -18,6 +18,7 @@ const PANEL_ZH_LABELS: Record<string, { title?: string; menuTitle?: string }> = 
   "idea-git-diff": { title: "差异" },
   "clone-into": { title: "克隆 Git 仓库" },
   "multica-claim": { title: "认领任务" },
+  "multica-deliver": { title: "交付任务" },
   "multica-issues": { title: "Multica 工单", menuTitle: "Multica 工单" },
   search: { title: "搜索", menuTitle: "全局搜索 · Find in Files" },
 };
@@ -62,5 +63,6 @@ export const WORKBENCH_PANELS: readonly PanelDefinition[] = [
   { id: "idea-git-diff", internal: true, title: "Diff", menuTitle: "Diff", icon: "diff", minHeight: 280, initialHeight: 640 }, // [fork-seam] IdeaGit 的差异窗口，只由面板打开
   { id: "clone-into", internal: true, title: "Clone Git repository", menuTitle: "Clone Git repository", icon: "branch", minHeight: 320, initialHeight: 720 }, // [fork-seam] 克隆到此处窗口，只由 Explorer 打开
   { id: "multica-claim", internal: true, title: "Claim issue", menuTitle: "Claim issue", icon: "issue", minHeight: 320, initialHeight: 720 }, // [fork-seam] Multica 认领窗口，只由工单详情打开
+  { id: "multica-deliver", internal: true, title: "Deliver issue", menuTitle: "Deliver issue", icon: "issue", minHeight: 320, initialHeight: 720 }, // [fork-seam] Multica 交付窗口，由会话头部或工单详情打开
   { id: "multica-issues", title: "Multica issues", menuTitle: "Multica issues", icon: "issue", minHeight: 320, initialHeight: 620 },
 ];

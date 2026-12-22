@@ -536,6 +536,7 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "runtime.auth.get": false,
   "runtime.auth.set": true,
   "runtime.auth.remove": true,
+  "delivery.summarize": true,
   // Cancelling an in-flight side question is a safety valve, not a mutation
   // that can drift from a stale snapshot: it must work during resync too.
   "btw.abort": false,

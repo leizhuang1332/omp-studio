@@ -62,6 +62,7 @@ const OPTIONAL_OPERATION_CAPABILITIES: Readonly<Partial<Record<QueryName | Comma
   "secrets.session.remove": "secrets.session.remove",
   "session.handoff.local.prepare": "session.handoff.local",
   "session.handoff.local.commit": "session.handoff.local",
+  "delivery.summarize": "delivery.summarize",
   "loop.draftHold": "loop.draftHold",
   "tan.list": "tan.live",
   "tan.get": "tan.live",

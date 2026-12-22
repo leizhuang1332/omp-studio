@@ -276,6 +276,20 @@ test("subscriber writes pass --user-id and reject an empty target before spawnin
   }
 });
 
+test("metadata writes use the requested CLI value type and default to string", async () => {
+  const { root, runner, service } = await setup();
+  try {
+    await service.execute({ kind: "issue.metadata.set", issueId: "issue-1", key: "pr_number", value: "128", valueType: "number" }, "req-7" as never);
+    await service.execute({ kind: "issue.metadata.set", issueId: "issue-1", key: "executor", value: "omp-studio" }, "req-8" as never);
+    const writes = runner.calls.filter(call => call.args.includes("metadata"));
+    assert.deepEqual(writes[0]!.args, ["issue", "metadata", "set", "issue-1", "--key", "pr_number", "--value", "128", "--type", "number", "--output", "json"]);
+    assert.deepEqual(writes[1]!.args, ["issue", "metadata", "set", "issue-1", "--key", "executor", "--value", "omp-studio", "--type", "string", "--output", "json"]);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("new issue reads map to their CLI commands", async () => {
   const { root, runner, service } = await setup();
   try {

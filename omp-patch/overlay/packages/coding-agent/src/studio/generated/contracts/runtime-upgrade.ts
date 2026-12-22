@@ -65,6 +65,11 @@ export type UpgradeOperation =
 	| {
 			kind: "runtime.auth.remove";
 			provider: RuntimeAuthProvider;
+	  }
+	| {
+			kind: "delivery.summarize";
+			instructions?: string;
+			language?: "zh" | "en";
 	  };
 
 export const UPGRADE_OPERATION_KINDS = [
@@ -79,6 +84,7 @@ export const UPGRADE_OPERATION_KINDS = [
 	"runtime.auth.get",
 	"runtime.auth.set",
 	"runtime.auth.remove",
+	"delivery.summarize",
 ] as const;
 
 export function isUpgradeOperationKind(kind: string): kind is UpgradeOperation["kind"] {
@@ -195,5 +201,9 @@ export interface UpgradeResultMap {
 			provider: string;
 			model: string;
 		};
+	};
+	"delivery.summarize": {
+		sessionId: string;
+		text: string;
 	};
 }

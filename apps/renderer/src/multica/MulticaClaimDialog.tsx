@@ -95,10 +95,6 @@ export function MulticaClaimDialog({ client, issue, comments, issueUrl, projectN
       <span className="multica-claim-icon" aria-hidden="true"><Icon name="issue" /></span>
       <div className="multica-claim-title">
         <h2 id={titleId}>{copy(`认领 ${issue.identifier}`, `Claim ${issue.identifier}`)}</h2>
-        <p className="create-branch-sub">{copy(
-          `将认领到「${projectName ?? issue.projectId ?? ""}」；确认后先写回 Multica 指派、进行中与 executor 标记，并在工单下留言记录认领，再在当前项目新建对话并预填下面的草稿；不会自动发送。`,
-          `Claims this into “${projectName ?? issue.projectId ?? ""}”; confirming writes the Multica assignment, in-progress status and executor mark, leaves a claim comment on the issue, then creates a conversation in the project with the draft below; nothing is sent.`,
-        )}</p>
       </div>
     </div>
 
@@ -111,13 +107,9 @@ export function MulticaClaimDialog({ client, issue, comments, issueUrl, projectN
           <button type="button" className={`ml-claim-mode${mode === "inline" ? " active" : ""}`} aria-pressed={mode === "inline"}
             onClick={() => setMode("inline")}>{copy("全文平铺", "Inline copy")}</button>
         </div>
-        <p className="ml-claim-hint">{mode === "reference"
-          ? copy("草稿只写工单 ID、原链接与只读 CLI 命令，不落本地副本；模型需要时直接读取 Multica 原工单、评论串、PR、运行与附件。", "The draft only carries the issue id, source link and read-only CLI commands; no local copy. The model reads the original issue, threads, PRs, runs and attachments from Multica as needed.")
-          : readingThreads
-            ? copy("正在读取全部评论串与回复…", "Reading all comment threads and replies…")
-            : threadsState === "failed"
-              ? copy("评论线程没能完整读取；草稿只含已加载的根评论，下方列有只读 CLI 命令。", "Full threads could not be loaded; the draft holds the loaded roots and lists read-only CLI commands below.")
-              : copy("平铺任务描述与全部评论串（含回复）；附件、PR、运行与字段请用下方只读命令获取。", "Copies the description and all comment threads with replies; attachments, PRs, runs and fields stay reachable through the read-only commands below.")}</p>
+        {mode === "inline" && (readingThreads || threadsState === "failed") ? <p className="ml-claim-hint">{readingThreads
+          ? copy("正在读取全部评论串与回复…", "Reading all comment threads and replies…")
+          : copy("评论线程没能完整读取；草稿只含已加载的根评论，下方列有只读 CLI 命令。", "Full threads could not be loaded; the draft holds the loaded roots and lists read-only CLI commands below.")}</p> : null}
       </div>
 
       {mode === "reference" ? <div className="ml-claim-field">
@@ -138,7 +130,6 @@ export function MulticaClaimDialog({ client, issue, comments, issueUrl, projectN
         <span className="ml-claim-label">{copy("项目补充提示（可选，仅本次）", "Project note (optional, this claim only)")}</span>
         <textarea id={titleId + "-note"} className="input ml-claim-note" rows={2} value={note} placeholder={copy("留空即可。只写本项目自己的补充口吻或验收格式；会标成「本地补充提示」，不属于 Multica 原文。", "Leave empty. Only add local tone or review format for this project; it is labelled a local note, not Multica text.")}
           onChange={event => setNote(event.target.value)} />
-        <p className="ml-claim-hint">{copy("不写死任何通用约束；仓库约定（如 AGENTS.md）由 OMP Runtime 自行读取。", "No fixed requirements are injected; repository conventions such as AGENTS.md are read by the OMP Runtime itself.")}</p>
       </label>
 
       <div className="ml-claim-field">

@@ -9,8 +9,9 @@ import { useI18n } from "../i18n";
 import { executeMultica } from "./multicaLink";
 import { issueBindingOf, multicaLinks, useMulticaLinks } from "./multicaLinksStore";
 import { MulticaClaimDialog } from "./MulticaClaimDialog";
-import { MulticaDeliverDialog } from "./MulticaDeliverDialog";
 import { claimBlockReason, claimTitle, openClaimedConversation, reassignRecordBody, releaseRecordBody, runClaim, type ClaimBlock, type ClaimRecordOptions, type ClaimStep, type ClaimStepKind } from "./multicaClaim";
+import { isDeliveredBinding } from "./multicaDeliver";
+import { openMulticaDeliver } from "./multicaDeliverWindow";
 import "./multicaLink.css";
 
 const STEP_LABEL = {
@@ -79,7 +80,6 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
   const [blocked, setBlocked] = useState<ClaimBlock>();
   const [agentPick, setAgentPick] = useState<string>();
   const [confirmReassign, setConfirmReassign] = useState(false);
-  const [delivering, setDelivering] = useState(false);
   const [claimingDialog, setClaimingDialog] = useState(false);
   const [claimKey, setClaimKey] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -180,6 +180,8 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
           createdAt: new Date().toISOString(),
         });
       }
+      // The binding card now carries the claimed state; the step list was only for the claim write.
+      setSteps([]); setDone(new Set()); setCurrent(undefined);
     } catch (cause) {
       setFailure(cause);
     } finally {
@@ -227,10 +229,14 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
     setBusy(true);
     setFailure(undefined);
     try {
-      // Leave the release as a comment first: if it fails, the binding stays and retrying writes it once.
-      // The issue stays assigned and in progress on Multica; claiming again opens a new conversation.
-      const comment = await executeMultica(host, { kind: "issue.comment.add", issueId: issue.id, body: releaseRecordBody({ zh }) });
-      if (comment.issue !== undefined) onIssueChanged(comment.issue);
+      const delivered = isDeliveredBinding(binding);
+      if (!delivered) {
+        // Leave the release as a comment first: if it fails, the binding stays and retrying writes it once.
+        // The issue stays assigned and in progress on Multica; claiming again opens a new conversation.
+        const comment = await executeMultica(host, { kind: "issue.comment.add", issueId: issue.id, body: releaseRecordBody({ zh }) });
+        if (comment.issue !== undefined) onIssueChanged(comment.issue);
+      }
+      // A delivered binding only drops the local record: the delivery is already on the issue.
       await multicaLinks().remove({ kind: "issue", issueId: binding.issueId });
     } catch (cause) {
       setFailure(cause);
@@ -239,7 +245,28 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
     }
   };
 
+  const openDeliver = () => {
+    if (binding === undefined || preview) return;
+    openMulticaDeliver(store, binding, host, onIssueChanged);
+  };
+
   const claimedHere = binding !== undefined;
+  const deliveries = binding?.deliveries ?? [];
+  const lastDelivery = deliveries[deliveries.length - 1];
+  const deliveredHere = binding !== undefined && isDeliveredBinding(binding);
+  // A delivery that was submitted as "keep in progress" is still delivered; only a
+  // status someone else moved back after another delivery status counts as sent back.
+  const reopenedHere = deliveredHere && lastDelivery !== undefined
+    && (issue.status === "in_progress" || issue.status === "todo")
+    && issue.status !== lastDelivery.status;
+  const stage = !claimedHere ? "unclaimed"
+    : deliveredHere ? (reopenedHere ? "reopened" : "delivered")
+      : binding !== undefined && binding.sessionId === undefined ? "pending-send" : "working";
+  const stageLabel = stage === "pending-send" ? copy("已认领 · 待发送", "Claimed · waiting to send")
+    : stage === "working" ? copy("已认领 · 进行中", "Claimed · in progress")
+      : stage === "delivered" ? copy("已认领 · 已交付", "Claimed · delivered")
+        : stage === "reopened" ? copy("已认领 · 已打回", "Claimed · sent back")
+          : "";
   const canClaim = linksReady && reason === undefined && !preview && !busy && onStartSeededChat !== undefined;
   const openClaimWindow = () => {
     setClaimKey(value => value + 1);
@@ -253,43 +280,43 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
 
   return <>
   <section className="mi-claim" aria-label={copy("认领与派发", "Claim and assign")}>
-    {claimedHere && binding !== undefined ? <div className="mi-claim-binding">
-      <Icon name="link" extra="sm" />
-      {binding.sessionId === undefined
-        ? copy("已认领。任务简报已放进新对话的输入框，发送后开始。", "Claimed. The task is in the new conversation's composer; it starts when you send it.")
-        : binding.deliveredAt !== undefined
-          ? copy("已认领并交付。", "Claimed and delivered.")
-          : copy("已认领，对话已建立。", "Claimed; the conversation is open.")}
-      {delivering ? <MulticaDeliverDialog client={host} binding={binding} onClose={() => setDelivering(false)} /> : null}
+    {claimedHere && binding !== undefined ? <div className="mi-claim-binding" data-stage={stage}>
+      <span className="mi-claim-stage">{stageLabel}</span>
+      {stage === "pending-send" ? <span className="mi-claim-binding-note">
+        {copy("任务简报已放进新对话的输入框，发送后开始。", "The task brief is in the new conversation's composer; it starts when you send it.")}
+      </span> : null}
       <span className="mi-claim-binding-actions">
         {binding.sessionId !== undefined
           ? <button type="button" className="btn small" onClick={() => onOpenConversation(binding.sessionId!, String(binding.workspaceId))}>{copy("打开对话", "Open conversation")}</button>
           : null}
-        {binding.sessionId !== undefined && binding.deliveredAt === undefined
-          ? <button type="button" className="btn small primary" onClick={() => setDelivering(true)}>{copy("交付到 Multica…", "Deliver to Multica…")}</button>
+        {binding.sessionId !== undefined && !deliveredHere
+          ? <button type="button" className="btn small primary" disabled={preview || busy} onClick={openDeliver}>
+            {copy("交付到 Multica…", "Deliver to Multica…")}
+          </button>
           : null}
-        {binding.deliveredAt === undefined
-          ? <button type="button" className="btn small outline" disabled={busy} data-tip={copy("在 Multica 留言解除绑定，并删除本地绑定记录；指派与状态不变", "Leaves an unbind note on Multica and removes the local record; assignment and status stay as they are")}
-              onClick={() => void unbind()}>{copy("解除绑定", "Unbind")}</button>
-          : null}
+        <button type="button" className="btn small outline" disabled={busy}
+          data-tip={deliveredHere
+            ? copy("只删除本地绑定记录；已交付记录保留在 Multica 工单上，不再追加评论", "Removes only the local binding; the delivery stays on the Multica issue and no comment is added")
+            : copy("在 Multica 留言解除绑定，并删除本地绑定记录；指派与状态不变", "Leaves an unbind note on Multica and removes the local record; assignment and status stay as they are")}
+          onClick={() => void unbind()}>{copy("解除绑定", "Unbind")}</button>
       </span>
     </div> : null}
     {claimedHere && running ? <p className="mi-claim-note" role="status">
       {copy(`Agent「${runAgentName}」也在执行这个任务，对话里的改动会和它冲突。`, `Agent “${runAgentName}” is also working on this issue; changes in the conversation may collide with it.`)}
     </p> : null}
 
-    <div className="mi-claim-actions">
+    {!claimedHere ? <div className="mi-claim-actions">
       <button type="button" className="btn small primary" disabled={!canClaim} onClick={openClaimWindow}>
         {busy && current === undefined ? <span className="spinner" aria-hidden="true" /> : <Icon name="issue" extra="sm" />}
-        {claimedHere ? copy("已认领", "Claimed") : continuing ? copy("继续", "Continue") : copy("认领", "Claim")}
+        {continuing ? copy("继续", "Continue") : copy("认领", "Claim")}
       </button>
-      {!claimedHere ? <AppSelect className="mi-claim-agent" aria-label={copy("派给 Agent", "Assign to an agent")}
+      <AppSelect className="mi-claim-agent" aria-label={copy("派给 Agent", "Assign to an agent")}
         value={agentPick ?? ""} disabled={preview || busy || agents.length === 0 || running}
         onChange={event => setAgentPick(event.target.value === "" ? undefined : event.target.value)}>
         <option value="">{copy("派给 Agent…", "Assign to an agent…")}</option>
         {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-      </AppSelect> : null}
-    </div>
+      </AppSelect>
+    </div> : null}
 
     {agentPick !== undefined ? <p className="mi-claim-note" role="status">
       {copy("会排队一次无人值守运行，由本机 daemon 执行。omp-studio 只负责看运行记录。", "This queues one unattended run on the local daemon. OMP Studio only shows the run.")}

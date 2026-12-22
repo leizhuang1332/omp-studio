@@ -988,7 +988,7 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
           return { operation: operation.kind, message: desktopText("评论已发送", "Comment sent"), issue };
         }
         case "issue.metadata.set": {
-          await writable(["issue", "metadata", "set", operation.issueId, "--key", operation.key, "--value", operation.value, "--type", "string"], "setting-metadata");
+          await writable(["issue", "metadata", "set", operation.issueId, "--key", operation.key, "--value", operation.value, "--type", operation.valueType ?? "string"], "setting-metadata");
           invalidateIssue(operation.issueId);
           const issue = await refreshIssue(operation.issueId, workspaceId);
           return { operation: operation.kind, message: desktopText(`已写入 ${operation.key}`, `Saved ${operation.key}`), issue };

@@ -289,7 +289,14 @@ export type MulticaOperation =
       /** Mentioned agent ids that must not start a run for this comment. */
       readonly suppressAgentIds?: readonly string[];
     }
-  | { readonly kind: "issue.metadata.set"; readonly issueId: string; readonly key: string; readonly value: string }
+  | {
+      readonly kind: "issue.metadata.set";
+      readonly issueId: string;
+      readonly key: string;
+      readonly value: string;
+      /** CLI `--type`; default string. */
+      readonly valueType?: "string" | "number" | "bool";
+    }
   | { readonly kind: "issue.metadata.delete"; readonly issueId: string; readonly key: string }
   | { readonly kind: "issue.label.add"; readonly issueId: string; readonly labelId: string }
   | { readonly kind: "issue.label.remove"; readonly issueId: string; readonly labelId: string }
@@ -379,6 +386,20 @@ export interface MulticaProjectLink {
   readonly updatedAt: string;
 }
 
+/** One report written back to a Multica issue, kept in order. */
+export interface MulticaDeliveryRecord {
+  /** 1-based delivery number; comments carry `[omp-studio-deliver #N]`. */
+  readonly no: number;
+  readonly deliveredAt: string;
+  /** Status written with this delivery. */
+  readonly status: string;
+  readonly branch?: string;
+  /** Short HEAD oid as sent to metadata. */
+  readonly commit?: string;
+  readonly prUrl?: string;
+  readonly summary?: string;
+}
+
 /** Which conversation works on which Multica issue. One binding per issue. */
 export interface MulticaIssueBinding {
   /** Multica issue id as the CLI returns it. */
@@ -393,7 +414,10 @@ export interface MulticaIssueBinding {
   readonly draftId: string;
   readonly sessionId?: string;
   readonly createdAt: string;
+  /** Latest delivery time; kept alongside `deliveries` for existing records. */
   readonly deliveredAt?: string;
+  /** Null/absent on records saved before delivery history existed. */
+  readonly deliveries?: readonly MulticaDeliveryRecord[];
 }
 
 export interface MulticaLinksReadModel {

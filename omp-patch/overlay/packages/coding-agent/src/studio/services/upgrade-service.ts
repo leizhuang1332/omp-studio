@@ -13,8 +13,34 @@ import { extractImagePastePathsFromText } from "../../modes/view-model/prompt/cu
 import { loadImageInput } from "../../utils/image-loading";
 import type { ImageContent } from "@oh-my-pi/pi-ai";
 
+function deliverySummaryPrompt(language: "zh" | "en", instructions?: string): string {
+	const extra = instructions?.trim();
+	const zh = [
+		"你要为 Multica 工单写「交付内容」。请根据当前对话中实际完成的改动与验证结果，直接输出一段 Markdown 正文，不要开场白，不要重复「交付」标题或工单编号。",
+		"",
+		"要求：",
+		"- 用加粗小标题或二级标题分段：改了什么 / 验证 / 未完成与风险（没有风险可省略）。",
+		"- 写清楚改动的文件、行为变化、验证方式与结果。",
+		"- 只写对话里真实出现的事实；未验证的内容明确写未验证，不要编造。",
+		"- 使用简洁中文。",
+		...(extra ? ["", `补充要求：${extra}`] : []),
+	].join("\n");
+	const en = [
+		"Write the delivery content for a Multica issue. Based on what was actually changed and verified in this conversation, output Markdown directly with no preamble and without repeating the delivery heading or issue key.",
+		"",
+		"Requirements:",
+		"- Use bold headings or level-two headings for: what changed / verification / remaining work and risks (omit the last when none).",
+		"- State the changed files, behavior changes, and how each item was verified.",
+		"- Only include facts that appear in the conversation; say explicitly when something was not verified and never invent results.",
+		"- Use concise English.",
+		...(extra ? ["", `Additional instructions: ${extra}`] : []),
+	].join("\n");
+	return language === "en" ? en : zh;
+}
+
 /** Native Runtime facilities shared with GUI; no CLI/TUI automation. */
 export class StudioUpgradeService {
+	#deliverySummarizing = false;
 	constructor(
 		readonly session: AgentSession,
 		readonly btw: StudioBtwService,
@@ -172,6 +198,47 @@ export class StudioUpgradeService {
 					sessionId: imported.getSessionId(),
 					cwd: imported.getCwd(),
 				};
+			}
+			case "delivery.summarize": {
+				if (this.#deliverySummarizing) {
+					throw new SessionControlError(
+						"BUSY_STREAMING",
+						runtimeText("正在生成交付摘要，请稍候。", "A delivery summary is already being generated."),
+					);
+				}
+				if (!this.session.model) {
+					throw new SessionControlError(
+						"CAPABILITY_UNAVAILABLE",
+						runtimeText("当前会话没有可用模型。", "No active model on this session."),
+					);
+				}
+				this.#deliverySummarizing = true;
+				try {
+					const result = await this.session.runEphemeralTurn({
+						promptText: deliverySummaryPrompt(operation.language ?? "zh", operation.instructions),
+						dedupeReply: false,
+						replyMaxBytes: 64 * 1024,
+						purpose: "delivery-summary",
+					});
+					const text = result.replyText.trim();
+					if (!text) {
+						throw new SessionControlError(
+							"COMMAND_BLOCKED",
+							runtimeText("模型没有返回交付内容。", "The model returned no delivery content."),
+						);
+					}
+					return { sessionId: this.session.sessionId, text };
+				} catch (error) {
+					if (error instanceof SessionControlError) throw error;
+					throw new SessionControlError(
+						"COMMAND_BLOCKED",
+						error instanceof Error
+							? error.message
+							: runtimeText("生成交付摘要失败。", "Could not generate the delivery summary."),
+					);
+				} finally {
+					this.#deliverySummarizing = false;
+				}
 			}
 		}
 	}

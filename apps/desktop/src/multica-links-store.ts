@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type {
+  MulticaDeliveryRecord,
   MulticaIssueBinding,
   MulticaLinkResource,
   MulticaLinksReadModel,
@@ -77,6 +78,27 @@ function readProjectLink(value: unknown): MulticaProjectLink | undefined {
   };
 }
 
+function readDelivery(value: unknown): MulticaDeliveryRecord | undefined {
+  if (!isRecord(value)) return undefined;
+  const no = typeof value.no === "number" && Number.isInteger(value.no) && value.no > 0 ? value.no : undefined;
+  const deliveredAt = text(value.deliveredAt);
+  const status = text(value.status);
+  if (no === undefined || deliveredAt === undefined || status === undefined) return undefined;
+  const branch = text(value.branch);
+  const commit = text(value.commit);
+  const prUrl = text(value.prUrl);
+  const summary = text(value.summary);
+  return {
+    no,
+    deliveredAt,
+    status,
+    ...(branch === undefined ? {} : { branch }),
+    ...(commit === undefined ? {} : { commit }),
+    ...(prUrl === undefined ? {} : { prUrl }),
+    ...(summary === undefined ? {} : { summary }),
+  };
+}
+
 /** One issue binding, or undefined when a required field is missing or blank. */
 function readIssueBinding(value: unknown): MulticaIssueBinding | undefined {
   if (!isRecord(value)) return undefined;
@@ -91,6 +113,9 @@ function readIssueBinding(value: unknown): MulticaIssueBinding | undefined {
   const sessionId = text(value.sessionId);
   const createdAt = text(value.createdAt);
   const deliveredAt = text(value.deliveredAt);
+  const deliveries = Array.isArray(value.deliveries)
+    ? value.deliveries.map(readDelivery).filter((entry): entry is MulticaDeliveryRecord => entry !== undefined)
+    : [];
   return {
     issueId,
     issueKey,
@@ -101,6 +126,7 @@ function readIssueBinding(value: unknown): MulticaIssueBinding | undefined {
     ...(sessionId === undefined ? {} : { sessionId }),
     createdAt: createdAt ?? "",
     ...(deliveredAt === undefined ? {} : { deliveredAt }),
+    ...(deliveries.length === 0 ? {} : { deliveries }),
   };
 }
 

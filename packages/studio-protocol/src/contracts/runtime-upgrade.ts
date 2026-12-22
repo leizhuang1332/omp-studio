@@ -14,11 +14,13 @@ export type UpgradeOperation =
  | { kind: "session.import.execute"; source: ForeignSource; sourceId: string; fallbackCwd?: string; fallbackWorkspaceId?: string; targetWorkspaceId?: string; targetCwd?: string; triggerTurn?: false }
  | { kind: "runtime.auth.get"; provider: RuntimeAuthProvider }
  | { kind: "runtime.auth.set"; provider: RuntimeAuthProvider; apiKey: string }
- | { kind: "runtime.auth.remove"; provider: RuntimeAuthProvider };
+ | { kind: "runtime.auth.remove"; provider: RuntimeAuthProvider }
+ | { kind: "delivery.summarize"; instructions?: string; language?: "zh" | "en" };
 export const UPGRADE_OPERATION_KINDS = [
  "btw.history.list", "btw.history.read", "btw.followUp", "btw.images.resolve", "session.models.mentions",
  "session.import.list", "session.import.preview", "session.import.execute",
  "runtime.auth.get", "runtime.auth.set", "runtime.auth.remove",
+ "delivery.summarize",
 ] as const;
 export function isUpgradeOperationKind(kind: string): kind is UpgradeOperation["kind"] {
  return (UPGRADE_OPERATION_KINDS as readonly string[]).includes(kind);
@@ -50,4 +52,5 @@ export interface UpgradeResultMap {
  "runtime.auth.get": { provider: RuntimeAuthProvider; configured: boolean; lastJudgment?: { purpose: string; provider: string; model: string } };
  "runtime.auth.set": { provider: RuntimeAuthProvider; configured: boolean; lastJudgment?: { purpose: string; provider: string; model: string } };
  "runtime.auth.remove": { provider: RuntimeAuthProvider; configured: boolean; lastJudgment?: { purpose: string; provider: string; model: string } };
+ "delivery.summarize": { sessionId: string; text: string };
 }

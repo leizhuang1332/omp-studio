@@ -27,7 +27,8 @@ export type UpgradeOperation =
 	  }
 	| { kind: "runtime.auth.get"; provider: RuntimeAuthProvider }
 	| { kind: "runtime.auth.set"; provider: RuntimeAuthProvider; apiKey: string }
-	| { kind: "runtime.auth.remove"; provider: RuntimeAuthProvider };
+	| { kind: "runtime.auth.remove"; provider: RuntimeAuthProvider }
+	| { kind: "delivery.summarize"; instructions?: string; language?: "zh" | "en" };
 export const UPGRADE_OPERATION_KINDS = [
 	"btw.history.list",
 	"btw.history.read",
@@ -40,6 +41,7 @@ export const UPGRADE_OPERATION_KINDS = [
 	"runtime.auth.get",
 	"runtime.auth.set",
 	"runtime.auth.remove",
+	"delivery.summarize",
 ] as const;
 export function isUpgradeOperationKind(kind: string): kind is UpgradeOperation["kind"] {
 	return (UPGRADE_OPERATION_KINDS as readonly string[]).includes(kind);
@@ -115,6 +117,7 @@ export interface UpgradeResultMap {
 		configured: boolean;
 		lastJudgment?: { purpose: string; provider: string; model: string };
 	};
+	"delivery.summarize": { sessionId: string; text: string };
 }
 export function validateUpgradeOperation(value: unknown): asserts value is UpgradeOperation {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Runtime operation");
@@ -140,11 +143,25 @@ export function validateUpgradeOperation(value: unknown): asserts value is Upgra
 		"runtime.auth.get": ["provider"],
 		"runtime.auth.set": ["provider", "apiKey"],
 		"runtime.auth.remove": ["provider"],
+		"delivery.summarize": ["instructions", "language"],
 	};
 	if (Object.keys(op).some(key => key !== "kind" && !fields[op.kind as UpgradeOperation["kind"]].includes(key)))
 		throw new Error("Unknown Runtime operation field");
 	for (const key of fields[op.kind as UpgradeOperation["kind"]]) {
 		if (key === "images") continue;
+		if (key === "language") {
+			if (op.language !== undefined && op.language !== "zh" && op.language !== "en")
+				throw new Error("Invalid delivery summary language");
+			continue;
+		}
+		if (key === "instructions") {
+			if (
+				op.instructions !== undefined &&
+				(typeof op.instructions !== "string" || !op.instructions.trim() || op.instructions.length > 4096 || op.instructions.includes("\0"))
+			)
+				throw new Error("Invalid Runtime operation field: instructions");
+			continue;
+		}
 		if (key === "scope") {
 			if (op.scope !== undefined && op.scope !== "project" && op.scope !== "all")
 				throw new Error("Invalid import scope");

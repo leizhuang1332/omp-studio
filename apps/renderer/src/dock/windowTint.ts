@@ -14,6 +14,7 @@ const PANEL_TINTS: Record<FixedPanelId, WindowTint> = {
   "idea-git-diff": "rose", // [fork-seam] IdeaGit 差异窗口与面板同色
   "clone-into": "teal", // [fork-seam] 克隆到此处窗口
   "multica-claim": "cyan", // [fork-seam] Multica 认领窗口
+  "multica-deliver": "cyan", // [fork-seam] Multica 交付窗口
   "multica-issues": "cyan",
 };
 

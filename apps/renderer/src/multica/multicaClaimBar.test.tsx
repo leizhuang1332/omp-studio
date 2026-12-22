@@ -224,7 +224,7 @@ it("claiming opens the brief preview first, then writes three times, opens the s
   expect(host.writes).toEqual([]);
 
   fireEvent.click(within(preview).getByRole("button", { name: "认领并新建对话" }));
-  await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(/任务简报已放进新对话的输入框/)).toBeTruthy());
   expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.metadata.set", "issue.comment.add"]);
   expect(host.writes[3]).toMatchObject({ kind: "issue.comment.add", issueId: "issue-1" });
   expect((host.writes[3] as Extract<MulticaOperation, { kind: "issue.comment.add" }>).body).toContain("OMP Studio 认领");
@@ -292,7 +292,7 @@ it("a write that fails keeps what finished, and the retry runs only the rest", a
   expect(startSeededChat).not.toHaveBeenCalled();
 
   fireEvent.click(retry);
-  await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(/任务简报已放进新对话的输入框/)).toBeTruthy());
   expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.status", "issue.metadata.set", "issue.comment.add"]);
 });
 
@@ -409,23 +409,78 @@ it("unbind leaves a release note, removes the local record, and claiming again d
 
   clickAndFlush(screen.getByRole("button", { name: "继续" }));
   fireEvent.click(await screen.findByRole("button", { name: "继续并新建对话" }));
-  await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(/任务简报已放进新对话的输入框/)).toBeTruthy());
   // The state writes stay skipped; only the missing claim note is added.
   expect(host.writes.map(write => write.kind)).toEqual(["issue.comment.add", "issue.comment.add"]);
   expect((host.writes[1] as Extract<MulticaOperation, { kind: "issue.comment.add" }>).body).toContain("OMP Studio 认领");
   expect(host.bindings()[0]).toMatchObject({ draftId: "draft-1" });
 });
 
-it("a delivered binding keeps its record and offers neither the delivery nor unbind", async () => {
-  const host = fakeHost(issue());
+it("a delivered binding shows its delivery record, hides delivery, and can be unbound without a release comment", async () => {
+  const delivered = issue({ status: "in_review" });
+  const host = fakeHost(delivered);
   multicaLinks().arm({ client: host.client, preview: false });
-  await multicaLinks().save({ kind: "issue", ...binding({ sessionId: "session-9", deliveredAt: "2026-12-21T00:00:00.000Z" }) });
-  render(tree(host.client, issue(), false));
+  await multicaLinks().save({
+    kind: "issue",
+    ...binding({
+      sessionId: "session-9", deliveredAt: "2026-12-21T00:00:00.000Z",
+      deliveries: [{ no: 1, deliveredAt: "2026-12-21T00:00:00.000Z", status: "in_review", summary: "已加金额列", prUrl: "https://code.example.invalid/a/b/-/merge_requests/128" }],
+    }),
+  });
+  render(tree(host.client, delivered, false));
 
-  expect(await screen.findByText("已认领并交付。")).toBeTruthy();
+  expect(await screen.findByText("已认领 · 已交付")).toBeTruthy();
   expect(screen.getByRole("button", { name: "打开对话" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "解除绑定" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "再次交付…" })).toBeNull();
   expect(screen.queryByRole("button", { name: "交付到 Multica…" })).toBeNull();
+  // The claim state lives on the card only: no second "已认领" claim button under it.
+  expect(screen.queryByRole("button", { name: "已认领" })).toBeNull();
+  const unbind = screen.getByRole("button", { name: "解除绑定" });
+  expect(unbind).toHaveProperty("disabled", false);
+
+  fireEvent.click(unbind);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "解除绑定" })).toBeNull());
+  // A delivered binding drops the local record only: no release comment, no state write.
+  expect(host.writes).toEqual([]);
+  expect(host.bindings()).toEqual([]);
+  expect(host.commands.find(command => command.name === "multica.links.remove")!.input).toEqual({ kind: "issue", issueId: "issue-1" });
+});
+
+it("a delivery kept in progress stays delivered, and a status moved back after another delivery shows sent back without a second delivery", async () => {
+  const kept = issue({ status: "in_progress", assigneeId: ME, assigneeType: "member" });
+  const host = fakeHost(kept);
+  multicaLinks().arm({ client: host.client, preview: false });
+  await multicaLinks().save({
+    kind: "issue",
+    ...binding({
+      sessionId: "session-9", deliveredAt: "2026-12-21T00:00:00.000Z",
+      deliveries: [{ no: 1, deliveredAt: "2026-12-21T00:00:00.000Z", status: "in_progress", summary: "已加金额列" }],
+    }),
+  });
+  const view = render(tree(host.client, kept, false));
+  expect(await screen.findByText("已认领 · 已交付")).toBeTruthy();
+  expect(screen.queryByText("已认领 · 已打回")).toBeNull();
+  expect(screen.queryByRole("button", { name: "交付到 Multica…" })).toBeNull();
+  view.unmount();
+
+  __resetMulticaLinksForTests();
+  const reopened = issue({ status: "in_progress" });
+  const reopenedHost = fakeHost(reopened);
+  multicaLinks().arm({ client: reopenedHost.client, preview: false });
+  await multicaLinks().save({
+    kind: "issue",
+    ...binding({
+      sessionId: "session-9", deliveredAt: "2026-12-21T00:00:00.000Z",
+      deliveries: [{ no: 1, deliveredAt: "2026-12-21T00:00:00.000Z", status: "in_review", summary: "已加金额列" }],
+    }),
+  });
+  render(tree(reopenedHost.client, reopened, false));
+
+  expect(await screen.findByText("已认领 · 已打回")).toBeTruthy();
+  expect(screen.queryByText("已认领 · 已交付")).toBeNull();
+  expect(screen.queryByRole("button", { name: "再次交付…" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "交付到 Multica…" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "已认领" })).toBeNull();
 });
 
 it("a retry after the last write failed still runs, because the issue is in progress under my name", async () => {
@@ -436,6 +491,6 @@ it("a retry after the last write failed still runs, because the issue is in prog
   fireEvent.click(await screen.findByRole("button", { name: "认领并新建对话" }));
 
   fireEvent.click(await screen.findByRole("button", { name: "重试" }));
-  await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(/任务简报已放进新对话的输入框/)).toBeTruthy());
   expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.metadata.set", "issue.metadata.set", "issue.comment.add"]);
 });

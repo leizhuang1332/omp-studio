@@ -44,13 +44,18 @@ test("a saved link and binding are read back by the same store and by a new one"
   await fixture(async (store, file) => {
     assert.deepEqual(await store.list(), { links: [], bindings: [] });
     await store.putProject(link());
-    await store.putIssue(binding());
+    const deliveries = [{
+      no: 1, deliveredAt: "2026-12-22T06:36:00.000Z", status: "in_review",
+      branch: "feat/demo", commit: "abc1234", prUrl: "https://code.example.invalid/a/b/-/merge_requests/128", summary: "demo",
+    }];
+    await store.putIssue(binding({ deliveredAt: "2026-12-22T06:36:00.000Z", deliveries }));
 
     const saved = await new MulticaLinksStore(file).list();
     assert.equal(saved.links.length, 1);
     assert.equal(saved.links[0]!.projectId, "mp-1");
     assert.equal(saved.bindings.length, 1);
     assert.equal(saved.bindings[0]!.issueId, "issue-1");
+    assert.deepEqual(saved.bindings[0]!.deliveries, deliveries);
   });
 });
 

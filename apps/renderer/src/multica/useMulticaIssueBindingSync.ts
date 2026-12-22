@@ -78,6 +78,7 @@ async function complete(client: StudioClient, store: ReturnType<typeof multicaLi
       sessionId,
       createdAt: binding.createdAt,
       ...(binding.deliveredAt === undefined ? {} : { deliveredAt: binding.deliveredAt }),
+      ...(binding.deliveries === undefined ? {} : { deliveries: binding.deliveries }),
     });
   } catch {
     // The binding then stays without its session, and the issue's card offers to unbind it so it can be claimed again.

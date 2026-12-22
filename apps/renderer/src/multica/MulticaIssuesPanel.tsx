@@ -169,7 +169,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   const [commentRefreshing, setCommentRefreshing] = useState<ReadonlySet<string>>(() => new Set());
   const [commentRefreshErrors, setCommentRefreshErrors] = useState<Readonly<Record<string, string>>>({});
   const [moreOpen, setMoreOpen] = useState(false);
-  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
@@ -239,7 +239,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     setCommentRefreshing(new Set());
     setCommentRefreshErrors({});
     setMoreOpen(false);
-    setRailCollapsed(false);
+    setRailCollapsed(true);
     setDetailStuck(false);
     setStatusConfirm(undefined);
   }, []);
@@ -504,7 +504,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     setCommentRefreshing(new Set());
     setCommentRefreshErrors({});
     setMoreOpen(false);
-    setRailCollapsed(false);
+    setRailCollapsed(true);
     if (preview) {
       const found = previewMulticaIssuePage(undefined, "").items.find(candidate => candidate.id === issueId);
       setIssue(found);
