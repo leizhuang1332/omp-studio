@@ -242,8 +242,13 @@ export class RemotePeer {
       if (negotiate) this.#flow.enabled = true;
     }).catch(error => {
       if (this.#closed) return;
+      const described = error instanceof Error
+        ? error.message
+        : error !== null && typeof error === "object" && "message" in error && typeof (error as { message?: unknown }).message === "string"
+          ? (error as { message: string }).message
+          : "Remote operation failed";
       this.#flow.push(wireFrame({ type: "response", id: message.id, ok: false,
-        error: error instanceof Error ? error.message : "Remote operation failed",
+        error: described,
         ...(error instanceof RemoteConnectionError ? { connectionCode: error.connectionCode }
           : error instanceof RemoteRequestTimeout ? { connectionCode: "network" as const } : {}),
       } satisfies Message), "control");

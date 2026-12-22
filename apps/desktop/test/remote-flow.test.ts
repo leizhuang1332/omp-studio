@@ -54,6 +54,22 @@ test("hello with a large capability list is a single frame before both sides hav
   assert.deepEqual(await client.request("bootstrap"), hello);
 });
 
+test("a plain object rejection keeps its message instead of becoming a generic remote failure", async t => {
+  const a = new PassThrough(), b = new PassThrough();
+  const client = new RemotePeer(a, b), host = new RemotePeer(b, a);
+  t.after(() => { client.close(); host.close(); });
+  host.handle(async method => {
+    if (method === "hello") return {};
+    throw { code: "CAPABILITY_UNAVAILABLE", message: "当前 Runtime 不支持 delivery.summarize，请升级 Runtime。" };
+  });
+  await client.request("hello");
+  await assert.rejects(client.request("host.call", { action: "command", input: {} }), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal(error.message, "当前 Runtime 不支持 delivery.summarize，请升级 Runtime。");
+    return true;
+  });
+});
+
 test("cancelling a written block signals only its Host reader, even if a fragment is still being written", async t => {
   const a = new PassThrough();
   const b = new Transform({ transform(bytes, _encoding, done) { setImmediate(() => done(null, bytes)); } });
