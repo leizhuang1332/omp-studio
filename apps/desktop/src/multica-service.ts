@@ -186,6 +186,24 @@ function isAlreadyAttached(error: unknown): boolean {
   return error instanceof StudioHostError && /already\s+attached/iu.test(error.message);
 }
 
+/** Whether the project already carries this exact resource. The CLI's 409 text varies, so the list is the fact. */
+function resourceMatches(raw: unknown, target: { readonly type: "local_directory"; readonly localPath: string } | { readonly type: "github_repo"; readonly url: string }): boolean {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const entry = raw as Record<string, unknown>;
+  if (entry.resource_type !== target.type) return false;
+  const ref = entry.resource_ref;
+  if (ref === null || typeof ref !== "object" || Array.isArray(ref)) return false;
+  const payload = ref as Record<string, unknown>;
+  if (target.type === "local_directory") {
+    if (typeof payload.local_path !== "string") return false;
+    const clean = (value: string) => value.trim().replace(/[\\/]+$/u, "");
+    const left = clean(payload.local_path);
+    const right = clean(target.localPath);
+    return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+  }
+  return typeof payload.url === "string" && payload.url.trim() === target.url.trim();
+}
+
 function mapLabel(value: unknown): MulticaLabel | undefined {
   if (typeof value === "string" && value.length > 0) return { id: value };
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
@@ -1074,7 +1092,21 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
           try {
             await writable(args, "attaching-remote");
           } catch (error) {
-            if (!isAlreadyAttached(error)) throw error;
+            if (!isAlreadyAttached(error)) {
+              // Some CLI builds print only the generic conflict copy for 409. Read the
+              // project's resources to tell "already attached" from a real refusal.
+              let already = false;
+              try {
+                const raw = await cli.json<unknown>(["project", "resource", "list", projectId], workspaceId === undefined ? {} : { workspaceId });
+                const target = operation.type === "local_directory"
+                  ? { type: "local_directory" as const, localPath: operation.localPath.trim() }
+                  : { type: "github_repo" as const, url: operation.url.trim() };
+                already = Array.isArray(raw) && raw.some(entry => resourceMatches(entry, target));
+              } catch {
+                already = false;
+              }
+              if (!already) throw error;
+            }
             return { operation: operation.kind, message: alreadyMessage };
           }
           return { operation: operation.kind, message: doneMessage };

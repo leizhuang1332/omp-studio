@@ -193,21 +193,39 @@ test("a local directory path must be absolute", async () => {
   }
 });
 
-test("a remote that is already attached counts as success; other conflicts still fail", async () => {
+test("a resource that is already attached counts as success; other conflicts still fail", async () => {
   const { root, runner, service } = await setup();
   try {
     const original = runner.run.bind(runner);
     let stderr = "Request conflict: this resource is already attached to the project";
+    let attached: unknown[] = [];
     runner.run = async options => {
       if (options.args.includes("add")) throw new HostProcessError("exit 1", 1, "", stderr);
+      if (options.args.includes("list")) return { stdout: JSON.stringify(attached), stderr: "", exitCode: 0 };
       return original(options);
     };
     const operation = { kind: "project.resource.add" as const, projectId: "mp-1", url: "http://code.example.invalid/a/b.git" };
     const result = await service.execute(operation, "req-8" as never);
     assert.equal(result.operation, "project.resource.add");
 
-    stderr = "Request conflict: another refusal";
-    await assert.rejects(async () => { await service.execute(operation, "req-9" as never); }, /another refusal/u);
+    // The installed CLI prints only the generic conflict copy for 409: the resource list decides.
+    stderr = "The request conflicts with the current state of the resource.";
+    attached = [{ resource_type: "github_repo", resource_ref: { url: "http://code.example.invalid/a/b.git" } }];
+    await service.execute(operation, "req-10" as never);
+
+    const local = { kind: "project.resource.add" as const, projectId: "mp-1", type: "local_directory" as const, localPath: join(tmpdir(), "ops-bill-api") };
+    const daemon = runner.run.bind(runner);
+    runner.run = async options => {
+      if (options.args[0] === "daemon") return { stdout: JSON.stringify({ status: "running", daemon_id: "daemon-1" }), stderr: "", exitCode: 0 };
+      if (options.args.includes("add")) throw new HostProcessError("exit 1", 1, "", stderr);
+      if (options.args.includes("list")) return { stdout: JSON.stringify(attached), stderr: "", exitCode: 0 };
+      return daemon(options);
+    };
+    attached = [{ resource_type: "local_directory", resource_ref: { local_path: join(tmpdir(), "ops-bill-api") } }];
+    await service.execute(local, "req-11" as never);
+
+    attached = [];
+    await assert.rejects(async () => { await service.execute(operation, "req-9" as never); }, /request conflicts/iu);
   } finally {
     service.dispose();
     await rm(root, { recursive: true, force: true });
