@@ -380,3 +380,30 @@ test("status reports no suppression capability for a CLI without the flag", asyn
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("comments read as complete threads when recent is asked for", async () => {
+  const { root, runner, service } = await setup();
+  try {
+    const original = runner.run.bind(runner);
+    runner.run = async options => {
+      if (options.args.includes("comment") && options.args.includes("list")) {
+        runner.calls.push(options);
+        return {
+          stdout: JSON.stringify([
+            { id: "c1", parent_id: null, author_id: "u1", author_type: "member", content: "root", created_at: "2026-12-21T00:00:00Z", reply_count: 1 },
+            { id: "c2", parent_id: "c1", author_id: "u2", author_type: "agent", content: "reply", created_at: "2026-12-21T00:01:00Z" },
+          ]),
+          stderr: "",
+          exitCode: 0,
+        };
+      }
+      return original(options);
+    };
+    const page = await service.comments({ issueId: "issue-1", recent: 100 });
+    assert.deepEqual(runner.calls[0]!.args, ["issue", "comment", "list", "issue-1", "--compact", "--recent", "100", "--output", "json"]);
+    assert.deepEqual(page.items.map(item => [item.id, item.parentId, item.body]), [["c1", null, "root"], ["c2", "c1", "reply"]]);
+  } finally {
+    service.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});

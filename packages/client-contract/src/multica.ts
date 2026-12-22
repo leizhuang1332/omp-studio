@@ -244,6 +244,8 @@ export interface MulticaCommentListInput {
   readonly issueId: string;
   /** When set, returns that comment's whole thread instead of root summaries. */
   readonly threadId?: string;
+  /** Returns the N most recently active threads with all their replies, for a complete inline brief. */
+  readonly recent?: number;
   readonly limit?: number;
   readonly refresh?: boolean;
 }

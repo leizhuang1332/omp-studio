@@ -640,10 +640,12 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
 
     comments: async input => {
       const ctx = await context();
-      const key = `comments:${input.issueId}:${input.threadId ?? "roots"}:${input.limit ?? 30}`;
+      const scope = input.recent !== undefined ? `recent:${input.recent}` : input.threadId ?? "roots";
+      const key = `comments:${input.issueId}:${scope}:${input.limit ?? 30}`;
       return cache.read(key, CACHE_TTL.detail, input.refresh === true, async () => {
         const args = ["issue", "comment", "list", input.issueId, "--compact"];
-        if (input.threadId !== undefined) args.push("--thread", input.threadId, "--tail", String(input.limit ?? 30));
+        if (input.recent !== undefined) args.push("--recent", String(input.recent));
+        else if (input.threadId !== undefined) args.push("--thread", input.threadId, "--tail", String(input.limit ?? 30));
         else args.push("--roots-only", "--page-size", String(input.limit ?? 30));
         const raw = await read<ReadonlyArray<Record<string, unknown>> | null>(args, ctx.workspaceId);
         return {
