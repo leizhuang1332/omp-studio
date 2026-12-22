@@ -87,12 +87,25 @@ Renderer
 
 预览开时渲染本地静态演示页（`MulticaPagePreview`），不访问网络、不创建浏览页面，带「演示」标记；`marks === false` 时不显示标记。预览关时只使用真实托管页面，没有页面就显示空态。页面标题、空态、错误文案按中英文提供。
 
-### 4.5 失败与边界
+### 4.5 桌面本地桥接
+
+Multica 网页端只在检测到 `window.desktopAPI.pickDirectory` 时启用桌面功能，并通过 `window.daemonAPI.getStatus` / `onStatusChange` 识别本机 daemon。OMP Studio 只给 `sessionId = "multica"` 且 `spaceId = "multica"` 的托管页面注入专用 preload（`apps/desktop/src/multica-bridge-preload.ts`，由 `scripts/preload-bundle.mjs` 生成 `dist/multica-bridge-preload.cjs`），其他页面仍无 preload。
+
+暴露的方法只有四个，均经固定 IPC channel 交给 Main：
+
+- `desktopAPI.pickDirectory`：系统目录选择框。
+- `desktopAPI.validateLocalDirectory`：绝对路径、目录、可读可写校验，返回码与 Multica Desktop 一致。
+- `daemonAPI.getStatus` / `onStatusChange`：读取本机 `~/.multica/daemon.port` 对应 daemon 的 `http://127.0.0.1:<port>/health`，映射 `daemon_id` / `device_name`；preload 每 5 秒轮询一次，仅在订阅存在时运行。
+
+Main 只接受属于 Multica 页面且发送帧 origin 等于当前配置的 Multica app origin（设置覆盖 → 环境变量 → `config.json` → `desktop.json`）的调用。不暴露 `ipcRenderer`、文件系统或 OMP 主桥；不改变登录方式（仍为网页 Cookie），不复制 Desktop 的 daemon 管理、更新器或 token 同步。
+
+### 4.6 失败与边界
 
 - URL 不是 http/https：面板拒绝打开并提示设置。
 - 页面加载失败、崩溃：沿用托管浏览器现有错误页与重载。
 - 关闭面板只隐藏工具，不销毁页面；完整退出应用后页面位置、URL、空间保留，符合 `docs/browser.md` 的现有语义。
 - 面板不自动把控制权交给 Agent；用户在现有工具栏显式切换。
+- 本地目录、daemon 识别依赖 Multica 网页端的 `desktopAPI` / `daemonAPI` 契约；网页端改名或改变返回值时需同步调整 preload 与 Main 桥接层。
 
 ## 5. 链路 B：OMP Studio 控制 Multica
 
@@ -419,6 +432,10 @@ P1、P2 可并行；P4 依赖 P2/P3 与并发会话能力。
 
 新增：
 
+- `apps/desktop/src/multica-bridge-shared.ts`
+- `apps/desktop/src/multica-bridge-local.ts`
+- `apps/desktop/src/multica-bridge-ipc.ts`
+- `apps/desktop/src/multica-bridge-preload.ts`
 - `apps/desktop/src/multica-cli.ts`
 - `apps/desktop/src/multica-service.ts`
 - `apps/desktop/src/multica-claim-worker.ts`
