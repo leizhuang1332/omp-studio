@@ -202,8 +202,27 @@ test("loadInstallerTrustedKeys loads multi-key trusted-keys.json", async () => {
   }
 });
 
-test("loadInstallerTrustedKeys skips bad entries in trusted-keys.json without failing the table", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "omp-keys-bad-entry-"));
+test("loadInstallerTrustedKeys keeps a legacy local key next to trusted-keys.json", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "omp-keys-merged-"));
+  try {
+    await writeFile(join(directory, "key-1.pem"), trustedPublicKey);
+    await writeFile(
+      join(directory, "trusted-keys.json"),
+      JSON.stringify({ schema: 1, activeKeyId: "key-1", keys: { "key-1": "key-1.pem" } }),
+    );
+    await writeFile(join(directory, "key-id.txt"), "omp-studio-local\n");
+    await writeFile(join(directory, "trusted-public.pem"), trustedPublicKey);
+
+    const loaded = await loadInstallerTrustedKeys(directory);
+    assert.ok(loaded);
+    assert.deepEqual(Object.keys(loaded.trustedKeys).sort(), ["key-1", "omp-studio-local"]);
+    assert.equal(loaded.trustedKeys["omp-studio-local"]?.equals(Buffer.from(trustedPublicKey)), true);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("loadInstallerTrustedKeys skips bad entries in trusted-keys.json without failing the table", async () => {  const directory = await mkdtemp(join(tmpdir(), "omp-keys-bad-entry-"));
   try {
     await writeFile(join(directory, "key-good.pem"), trustedPublicKey);
     await writeFile(

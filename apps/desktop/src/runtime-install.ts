@@ -208,10 +208,7 @@ export function defaultRuntimeKeysDirectory(): string {
   return desktopPaths().keysRoot;
 }
 
-async function readTrustedKeysDirectory(
-  keysDirectory: string,
-): Promise<{ trustedKeys: Record<string, Buffer> } | undefined> {
-  // First, try trusted-keys.json (multi-key table)
+async function readTrustedKeyTable(keysDirectory: string): Promise<Record<string, Buffer>> {
   try {
     const raw = JSON.parse(await readFile(join(keysDirectory, TRUSTED_KEYS_FILE), "utf8")) as unknown;
     if (raw && typeof raw === "object" && "keys" in raw && raw.keys && typeof raw.keys === "object") {
@@ -230,25 +227,36 @@ async function readTrustedKeysDirectory(
           // Skip invalid/unreadable key file without breaking the table
         }
       }
-      if (Object.keys(trustedKeys).length > 0) {
-        return { trustedKeys };
-      }
+      return trustedKeys;
     }
   } catch {
-    // If trusted-keys.json does not exist or fails to parse, fall back to legacy format
+    // If trusted-keys.json does not exist or fails to parse, try the legacy key below.
   }
+  return {};
+}
 
-  // Fallback: legacy key-id.txt + trusted-public.pem
+async function readLegacyTrustedKey(keysDirectory: string): Promise<[string, Buffer] | undefined> {
   try {
     const keyId = (await readFile(join(keysDirectory, KEY_ID_FILE), "utf8")).trim();
     const publicKey = await readFile(join(keysDirectory, PUBLIC_KEY_FILE));
-    if (keyId.length === 0 || publicKey.length === 0) {
-      return undefined;
-    }
-    return { trustedKeys: { [keyId]: publicKey } };
+    return keyId.length === 0 || publicKey.length === 0 ? undefined : [keyId, publicKey];
   } catch {
     return undefined;
   }
+}
+
+async function readTrustedKeysDirectory(
+  keysDirectory: string,
+): Promise<{ trustedKeys: Record<string, Buffer> } | undefined> {
+  // A directory can carry both a release-key table and a local development key
+  // written by `npm run omp:keys` (key-id.txt + trusted-public.pem). Keep both so
+  // a locally built Runtime is trusted alongside release keys.
+  const [table, legacy] = await Promise.all([
+    readTrustedKeyTable(keysDirectory),
+    readLegacyTrustedKey(keysDirectory),
+  ]);
+  if (legacy !== undefined && table[legacy[0]] === undefined) table[legacy[0]] = legacy[1];
+  return Object.keys(table).length > 0 ? { trustedKeys: table } : undefined;
 }
 
 export interface InstallerTrustedKeysOptions {
