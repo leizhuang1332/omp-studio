@@ -716,3 +716,20 @@ P0 到 P7 的代码都已落地，没有提交。自动检查全部通过：`npm
 **测试。** Renderer 的 Multica 与 i18n 测试通过；更新描述折叠用例，新增「结构化 / Agent 多段落评论用卡片、短评论保持纯文本」与「回复引用进入卡片头部」用例。
 
 **没有验证的部分。** 真实界面目测；引擎生成的 Markdown 结构差异（例如用加粗行代替标题）会让章节计数为 0，卡片只显示字数。
+
+### 12.9 认领改为直接引用 Multica 简报（2026-12-22）
+
+**现象。** 此前认领只是把节选后的任务原文贴进输入框：只读根评论（线程回复丢失）、描述 6000 字与单条评论 1500 字静默截断、无附件/字段/PR/运行/父子关系与原链接，并且每次都追加三条相同的「要求」（含「开工前读 AGENTS.md」，没有该文件的项目也会被要求去读）。
+
+**改动（只动 Renderer 与文档）。**
+
+- 新增 `multica/MulticaClaimDialog.tsx`：点「认领 / 继续」先打开认领窗口预览简报，确认后才执行三步幂等写入并新建对话。窗口是停靠层的聚焦浮窗面板 `multica-claim`（`PanelRegistration` + `useDockEngine` 的 `open`/`hide` 打开，同 `clone-into` 窗口）：标题栏、拖动、缩放、最小化 / 最大化 / 关闭、Esc 与焦点圈定由 `WindowFrame` / `DockFloatingLayer` 提供；草稿预览用 `ContentView` 的 `multica-content` preset 渲染 Markdown；可选「直接引用 Multica」（默认）与「全文平铺」；直接引用可逐项开关读取内容（评论串、附件原件、关联 PR、历史运行、父子工单、自定义字段与元数据），可填本次的「项目补充提示」；CLI 路径取 `multica.settings.get` 的 `cliPath`，否则用 `multica`。
+- `multicaClaim.ts`：删除 `buildTaskBrief` 与固定三条要求；新增 `buildReferenceBrief`（只带工单 ID、项目/字段、原链接、引用时间、只读 CLI 读取命令与读取约束，不复制描述/评论正文、不落本地副本）与 `buildInlineBrief`（平铺任务描述与完整评论线程：根评论用 `###` 标题，回复按层级逐行加 `>` 引用前缀，长回复多段也不会跑到评论框外；显式标注截断位置，末尾列出 `issue get` / `comment list --recent 100` / `attachment download` / `pull-requests` / `runs` 只读命令，mention 链接转纯名字）。
+- 完整评论线程：`MulticaCommentListInput` 加 `recent`，Host 的 `multica.issues.comments.list` 支持 CLI `--recent`；认领窗口打开时读取 `{ issueId, recent: 100, refresh: true }`，加载期间禁用确认；失败时退回已加载的根评论并在草稿保留只读命令与提示。
+- `MulticaClaimBar.tsx`：认领/继续按钮改为打开对话框；确认后沿用原写入与绑定链路；失败重试复用上一次确认的简报；顺手把「打开对话」改用记录所属 Host 的 client。
+- `MulticaIssuesPanel.tsx`：把已算出的工单原链接与项目名传给认领条。
+- 样式补在 `multicaLink.css`；更新 `doc/feature-index.md`。
+
+**测试。** Renderer 的 Multica 与 i18n 测试（9 个文件）通过；`npm run check -- --only renderer`、`npm run check -- --only desktop` 通过；desktop Multica 测试 33 个通过。`multicaClaim.test.ts` 改写为直接引用/平铺/完整回复与只读命令/开关/语言/截断用例；`multicaClaimBar.test.tsx` 改写认领流程并新增窗口内平铺完整回复、本地补充提示与自定义 CLI 路径用例；`multica-service.test.ts` 新增 `--recent` 完整线程用例。
+
+**没有验证的部分。** 真实界面目测与真实 Multica 上从认领对话框到会话终端执行只读 CLI 命令的完整链路；会话运行时终端是否能找到 `multica` 且已登录；`issue get` 是否返回附件与自定义字段。

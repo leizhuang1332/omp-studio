@@ -317,6 +317,7 @@ Multica 工单面板和嵌入页早先的接缝没有登记过，这里补上，
 - `packages/client/src/reducer.ts` 的 `SENSITIVE_COMMANDS`；`packages/host-client-api/src/facade.ts` 的 `#multica` 域；`packages/host-client-api/src/facade/shared.ts` 的 `multicaProgress`；`packages/host-client-api/src/read-models.ts` 的 `mul_` 脱敏；`packages/testkit/src/fixtures.ts`。
 - `apps/desktop/src/host-factory.ts` 创建并注入服务；`apps/desktop/src/git-process.ts` 的 `domain` 联合和 `mul_` 脱敏。
 - `apps/renderer/src/NavRail.tsx`、`SecondaryPage.tsx`、`workbench/shellState.ts`、`secondaryPanels.ts` 的 `multica` 路由；`dock/{types,model,toolGroups,windowTint}.ts`、`panels/registry.ts`、`dock/DockLauncher.tsx` 的 `multica-issues` 面板；`workbench/WorkbenchCanvas.tsx` 的面板挂载；`managed-browser` 的 `space-ensure`；词典 `nav.multica`。
+- 认领浮窗 `multica-claim`：`dock/types.ts` 的 `PANEL_IDS` 与 `isFocusWindowPanel`、`dock/model.ts` 默认隐藏项、`dock/windowTint.ts` 色调、`panels/registry.ts` 内部面板定义与中文标题；内容由 `MulticaClaimBar.tsx` 通过 `PanelRegistration` 注册，用 `useOptionalDock()` 的 `open`/`hide` 打开和关闭。上游 `WindowFrame` / `DockFloatingLayer` 负责标题栏、拖动、缩放、最小化 / 最大化 / 关闭、Esc 与焦点，同 `clone-into` 窗口。
 
 ### fork 自有文件
 
@@ -332,8 +333,9 @@ Multica 工单面板和嵌入页早先的接缝没有登记过，这里补上，
 | `apps/renderer/src/multica/MulticaLinkPopover.tsx` | 已关联项目的操作浮层：打开任务面板、在 Multica 打开、重试挂载、解除关联 |
 | `apps/renderer/src/multica/MulticaLinkMenuItem.tsx` | 侧栏项目菜单的那一项，经窗口事件请 shell 打开对话框或浮层 |
 | `apps/renderer/src/multica/MulticaProjectBadge.tsx` | 项目行上的 `M` / `!` 标记 |
-| `apps/renderer/src/multica/multicaClaim.ts` | 认领：七种不能认领的原因、还差哪几步写入、先重读再写、任务简报 |
-| `apps/renderer/src/multica/MulticaClaimBar.tsx` | 工单详情里的认领、派给 Agent、关联对话卡片 |
+| `apps/renderer/src/multica/multicaClaim.ts` | 认领：七种不能认领的原因、还差哪几步写入、先重读再写、任务简报（直接引用 / 全文平铺） |
+| `apps/renderer/src/multica/MulticaClaimDialog.tsx` | 认领窗口内容：直接引用 / 全文平铺、读取项开关、项目补充提示与 Markdown 草稿预览；内容注册在停靠层聚焦浮窗 `multica-claim`，标题栏、拖动、缩放、最小化 / 最大化 / 关闭、Esc 与焦点圈定由 `WindowFrame` / `DockFloatingLayer` 提供 |
+| `apps/renderer/src/multica/MulticaClaimBar.tsx` | 工单详情里的认领、派给 Agent、关联对话卡片；注册 `multica-claim` 面板并按需打开 / 隐藏 |
 | `apps/renderer/src/multica/useMulticaIssueBindingSync.ts` | 对话首次发送后把会话 id 补进绑定，并把会话标题设成「编号 标题」。会话 id 是在草稿簿调用 `bindSession` 的那一刻拿到的：给草稿簿的 `bindSession` 包一层，每个簿只包一次 |
 | `apps/renderer/src/multica/multicaDeliver.ts`、`MulticaDeliverDialog.tsx`、`MulticaDeliverButton.tsx` | 交付：提交、推送、合并请求三项检查，评论和状态写回 Multica |
 | `apps/renderer/src/multica/multicaExternalUrl.ts` | 在应用外打开一个地址（从工单面板里提出来的） |
