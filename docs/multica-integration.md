@@ -268,6 +268,8 @@ Multica 不能直接拉起 OMP Studio。可行且可控的方式是 OMP Studio �
 - `omp_studio_claim=<deviceId>:<sessionId>:<ISO time>`：当前认领租约。
 - `omp_studio_workspace=<workspaceId>`：执行会话所在的工作区。
 
+metadata 在 Multica 网页不展示，所以人工认领另在工单下留一条可见评论（`[omp-studio-claim]` 标记，写明执行者、本地项目与 `executor=omp-studio`）；解除绑定留言 `[omp-studio-release]`，改派给人留言 `[omp-studio-reassign]`。评论不含 mention，不会触发 Agent 运行。
+
 自动认领过滤条件：`status=todo` 且 `metadata.executor=omp-studio` 且无其他设备的有效租约。
 
 如果用户坚持把 issue 指派给 Multica agent，必须满足下面之一，否则 OMP Studio 拒绝认领并说明原因：
