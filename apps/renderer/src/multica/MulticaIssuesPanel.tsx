@@ -1345,6 +1345,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
           <h2 className="mi-detail-title">{issue.title}</h2>
           <MulticaClaimBar client={client} issue={issue} comments={comments?.items ?? []} me={statusModel?.user?.id} multicaWorkspaceId={workspaceId}
             agents={agents} authorName={assigneeName} preview={preview}
+            issueUrl={issueUrl} projectName={currentProject?.name}
             onIssueChanged={setIssue}
             activeRun={activeRun}
             readRuns={async () => (await client.query("multica.issues.runs", { issueId: issue.id, refresh: true })).runs}

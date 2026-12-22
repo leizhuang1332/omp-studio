@@ -1,10 +1,10 @@
 import type { ReactNode, PointerEvent } from "react";
 import type { IconName } from "../icons";
 
-export const PANEL_IDS = ["files", "search", "file-browser", "changes", "git", "git-quick", "commit", "browser", "disassembler", "disassembler-quick", "computer", "agents", "agent-detail", "environment", "context", "context-viewer", "annotations", "local-files", "spill-output", "token-counter", "terminal", "jobs", "problems", "tests", "output", "logs", "pvlogs", "btw", "request-debug", "idea-git", "idea-git-diff", "clone-into", "multica-issues"] as const; // [fork-seam] IdeaGit 面板与它的差异窗口，以及 fork 自有的克隆窗口，见 doc/fork-seams.md
+export const PANEL_IDS = ["files", "search", "file-browser", "changes", "git", "git-quick", "commit", "browser", "disassembler", "disassembler-quick", "computer", "agents", "agent-detail", "environment", "context", "context-viewer", "annotations", "local-files", "spill-output", "token-counter", "terminal", "jobs", "problems", "tests", "output", "logs", "pvlogs", "btw", "request-debug", "idea-git", "idea-git-diff", "clone-into", "multica-claim", "multica-issues"] as const; // [fork-seam] IdeaGit 面板与它的差异窗口，以及 fork 自有的克隆与认领窗口，见 doc/fork-seams.md
 export type FixedPanelId = typeof PANEL_IDS[number];
 /** Tools opened from the conversation first appear in a centered, focused window. */
-export const isFocusWindowPanel = (id: PanelId) => id === "context-viewer" || id === "annotations" || id === "local-files" || id === "spill-output" || id === "idea-git-diff" || id === "clone-into";
+export const isFocusWindowPanel = (id: PanelId) => id === "context-viewer" || id === "annotations" || id === "local-files" || id === "spill-output" || id === "idea-git-diff" || id === "clone-into" || id === "multica-claim";
 /** 聚焦窗口默认宽度占父容器的比例；没写的按限宽处理。差异窗口要看左右两栏，占 90%。 */
 export const focusWindowWidthRatio = (id: PanelId): number | undefined => id === "idea-git-diff" ? 0.9 : undefined;
 /** Tools that may be open once per dock region; a second region gets its own instance. */

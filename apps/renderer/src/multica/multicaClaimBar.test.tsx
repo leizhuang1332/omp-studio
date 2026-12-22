@@ -6,6 +6,9 @@ import { createComposerDraftBook, type ComposerDraftBook } from "../composer/dra
 import { snapshotFromText } from "../composer/serialize";
 import { emptySnapshot } from "../composer/types";
 import { I18nProvider } from "../i18n";
+import { DockProvider } from "../dock/DockContext";
+import { DockFloatingLayer } from "../dock/DockRegions";
+import { WORKBENCH_PANELS } from "../panels/registry";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { MulticaClaimBar } from "./MulticaClaimBar";
@@ -36,7 +39,7 @@ const issue = (overrides: Partial<MulticaIssueSummary> = {}): MulticaIssueSummar
 });
 
 /** A local Host with one linked project, whose Multica issue is `state` and whose records are `links` and `bindings`. */
-function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOperation["kind"] } = {}) {
+function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOperation["kind"]; cliPath?: string; commentItems?: readonly import("@omp-studio/client-contract").MulticaComment[] } = {}) {
   let current = state;
   let bindings: MulticaIssueBinding[] = [];
   let failed = false;
@@ -52,6 +55,8 @@ function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOp
     async query(name: string) {
       if (name === "multica.links.list") return { links: [LINK], bindings: [...bindings] };
       if (name === "multica.issues.get") return { issue: current };
+      if (name === "multica.settings.get") return { autoClaim: false, claimApprovalMode: "write", claimMaxConcurrent: 1, claimPollSeconds: 15, claimTimeoutMinutes: 120, ...(options.cliPath === undefined ? {} : { cliPath: options.cliPath }) };
+      if (name === "multica.issues.comments.list") return { items: options.commentItems ?? [] };
       if (name === "projects.list") return { workspaces: [{ workspaceId: "local-1", name: "ops-bill-api", lastOpenedAt: "", active: true }] };
       throw new Error(`unexpected query ${name}`);
     },
@@ -79,10 +84,12 @@ function fakeHost(state: MulticaIssueSummary, options: { failsOnceOn?: MulticaOp
 
 const startSeededChat = vi.fn<StartSeededChat>(() => "draft-1");
 const tree = (client: StudioClient, state: MulticaIssueSummary, preview: boolean, onIssueChanged: (next: MulticaIssueSummary) => void = () => {}, extra: Partial<ComponentProps<typeof MulticaClaimBar>> = {}) =>
-  <I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
+  <I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled><DockProvider definitions={WORKBENCH_PANELS}>
+    <div className="adaptive-workbench" />
     <MulticaClaimBar client={client} issue={state} comments={[]} me={ME} multicaWorkspaceId="mw" agents={[]} authorName={id => id}
       preview={preview} onIssueChanged={onIssueChanged} {...extra} />
-  </PreviewModeProvider></I18nProvider>;
+    <DockFloatingLayer />
+  </DockProvider></PreviewModeProvider></I18nProvider>;
 
 /** A direct run the daemon is executing right now. */
 const RUNNING_RUN: MulticaRun = {
@@ -100,14 +107,26 @@ function RunningClaim({ client, initial }: { client: StudioClient; initial: Mult
   return tree(client, current, false, setCurrent, { activeRun: RUNNING_RUN, agents: AGENTS });
 }
 
+let frame = new Map<number, FrameRequestCallback>(), nextFrame = 0;
+function flush() { act(() => { const batch = frame; frame = new Map(); batch.forEach(fn => fn(0)); }); }
+function clickAndFlush(button: HTMLElement) { fireEvent.click(button); flush(); flush(); }
+
 beforeEach(() => {
   receipts.clear();
   __resetMulticaLinksForTests();
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   startSeededChat.mockClear();
   multicaLinks().armShell({ startSeededChat });
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => { const id = ++nextFrame; frame.set(id, fn); return id; });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => { frame.delete(id); });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("adaptive-workbench") ? new DOMRect(0, 0, 1200, 800) : new DOMRect(0, 0, 600, 400);
+  });
 });
-afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); localStorage.clear(); frame.clear(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("offers the claim for an issue that can be claimed and says what it writes", async () => {
   const host = fakeHost(issue());
@@ -177,12 +196,24 @@ it("preview keeps the claim off with an honest reason", async () => {
   expect(startSeededChat).not.toHaveBeenCalled();
 });
 
-it("claiming writes three times, opens the seeded conversation, and binds the draft it opened", async () => {
+it("claiming opens the brief preview first, then writes three times, opens the seeded conversation, and binds the draft", async () => {
   const host = fakeHost(issue());
   multicaLinks().arm({ client: host.client, preview: false });
-  render(tree(host.client, issue(), false));
-  fireEvent.click(await screen.findByRole("button", { name: "认领" }));
+  render(tree(host.client, issue(), false, () => {}, { issueUrl: "https://multica.example/ws/issues/issue-1" }));
+  clickAndFlush(await screen.findByRole("button", { name: "认领" }));
 
+  // The dialog shows a direct reference card and writes nothing until confirmed.
+  const heading = await screen.findByRole("heading", { name: "认领 SPM-412" });
+  const preview = heading.closest<HTMLElement>(".multica-claim-content")!;
+  const draft = preview.querySelector(".ml-claim-preview")!;
+  expect(draft.textContent).toContain("multica issue get issue-1 --output json");
+  expect(draft.textContent).toContain("https://multica.example/ws/issues/issue-1");
+  expect(draft.textContent).toContain("不落本地副本");
+  expect(draft.textContent).not.toContain("新增「差额」列。");
+  expect(draft.textContent).not.toContain("AGENTS.md");
+  expect(host.writes).toEqual([]);
+
+  fireEvent.click(within(preview).getByRole("button", { name: "认领并新建对话" }));
   await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
   expect(host.writes.map(write => write.kind)).toEqual(["issue.assign", "issue.status", "issue.metadata.set"]);
   expect(host.current()).toMatchObject({ assigneeId: ME, status: "in_progress", metadata: { executor: CLAIM_EXECUTOR } });
@@ -192,16 +223,56 @@ it("claiming writes three times, opens the seeded conversation, and binds the dr
   if (!project || !seed) throw new Error("the starter was not called");
   expect(project).toEqual({ id: "local-1", name: "ops-bill-api" });
   expect(seed.title).toBe("SPM-412 对账差异导出增加金额列");
-  expect(seed.text).toContain("新增「差额」列。");
-  expect(seed.text).toContain("不要自行提交或推送");
+  expect(seed.text).toContain("multica issue get issue-1 --output json");
+  expect(seed.text).toContain("multica issue comment list issue-1 --recent 50 --output json");
+  expect(seed.text).not.toContain("新增「差额」列。");
+  expect(seed.text).not.toContain("不要自行提交或推送");
   expect(host.bindings()).toEqual([expect.objectContaining({ issueId: "issue-1", draftId: "draft-1", workspaceId: "local-1" })]);
+});
+
+it("the dialog can inline all loaded threads, add a local note, and use a configured CLI path", async () => {
+  const commentItems = [
+    { id: "c1", parentId: null, authorId: "u-1", authorType: "member", body: "根评论内容", sourceTaskId: null, createdAt: "", updatedAt: "", replyCount: 1, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] },
+    { id: "c2", parentId: "c1", authorId: "u-2", authorType: "member", body: "线程里的回复内容", sourceTaskId: null, createdAt: "", updatedAt: "", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] },
+  ];
+  const host = fakeHost(issue({ description: "新增「差额」列。" }), { cliPath: "/opt/multi ca/multica", commentItems });
+  multicaLinks().arm({ client: host.client, preview: false });
+  render(tree(host.client, issue({ description: "新增「差额」列。" }), false));
+  clickAndFlush(await screen.findByRole("button", { name: "认领" }));
+  const heading = await screen.findByRole("heading", { name: "认领 SPM-412" });
+  const dialog = heading.closest<HTMLElement>(".multica-claim-content")!;
+  const draft = () => dialog.querySelector(".ml-claim-preview")!.textContent ?? "";
+
+  await waitFor(() => expect(draft()).toContain("\"/opt/multi ca/multica\" issue get issue-1 --output json"));
+  fireEvent.click(within(dialog).getByRole("button", { name: "全文平铺" }));
+  await waitFor(() => expect(draft()).toContain("线程里的回复内容"));
+  expect(draft()).toContain("新增「差额」列。");
+  expect(draft()).toContain("根评论内容");
+  expect(draft()).toContain("回复 · u-2");
+  expect(draft()).toContain("线程里的回复内容");
+  expect(draft()).toContain("/opt/multi ca/multica\" issue comment list issue-1 --recent 100 --output json");
+  expect(draft()).not.toContain("AGENTS.md");
+
+  fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "完成后用中文汇报" } });
+  expect(draft()).toContain("本地补充提示（非 Multica 原文）");
+  expect(draft()).toContain("完成后用中文汇报");
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "认领并新建对话" }));
+  await waitFor(() => expect(startSeededChat).toHaveBeenCalledTimes(1));
+  const seed = startSeededChat.mock.calls[0]![1];
+  expect(seed.text).toContain("新增「差额」列。");
+  expect(seed.text).toContain("根评论内容");
+  expect(seed.text).toContain("回复 · u-2");
+  expect(seed.text).toContain("线程里的回复内容");
+  expect(seed.text).toContain("完成后用中文汇报");
 });
 
 it("a write that fails keeps what finished, and the retry runs only the rest", async () => {
   const host = fakeHost(issue(), { failsOnceOn: "issue.status" });
   multicaLinks().arm({ client: host.client, preview: false });
   render(tree(host.client, issue(), false));
-  fireEvent.click(await screen.findByRole("button", { name: "认领" }));
+  clickAndFlush(await screen.findByRole("button", { name: "认领" }));
+  fireEvent.click(await screen.findByRole("button", { name: "认领并新建对话" }));
 
   const retry = await screen.findByRole("button", { name: "重试" });
   expect(screen.getByText(/已完成的步骤保留，重试只补没完成的/)).toBeTruthy();
@@ -323,7 +394,8 @@ it("unbind removes the local record only, and the issue can then be claimed agai
   expect(host.writes).toEqual([]);
   expect(host.current()).toMatchObject({ status: "in_progress", assigneeId: ME });
 
-  fireEvent.click(screen.getByRole("button", { name: "继续" }));
+  clickAndFlush(screen.getByRole("button", { name: "继续" }));
+  fireEvent.click(await screen.findByRole("button", { name: "继续并新建对话" }));
   await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());
   expect(host.writes).toEqual([]);
   expect(host.bindings()[0]).toMatchObject({ draftId: "draft-1" });
@@ -345,7 +417,8 @@ it("a retry after the last write failed still runs, because the issue is in prog
   const host = fakeHost(issue(), { failsOnceOn: "issue.metadata.set" });
   multicaLinks().arm({ client: host.client, preview: false });
   render(tree(host.client, issue(), false));
-  fireEvent.click(await screen.findByRole("button", { name: "认领" }));
+  clickAndFlush(await screen.findByRole("button", { name: "认领" }));
+  fireEvent.click(await screen.findByRole("button", { name: "认领并新建对话" }));
 
   fireEvent.click(await screen.findByRole("button", { name: "重试" }));
   await waitFor(() => expect(screen.getByText(/已认领。任务简报已放进新对话的输入框/)).toBeTruthy());

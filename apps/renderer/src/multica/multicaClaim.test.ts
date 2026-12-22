@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MulticaComment, MulticaIssueSummary, MulticaOperation, MulticaRun, StudioClient } from "@omp-studio/client-contract";
-import { buildTaskBrief, claimBlockReason, claimTitle, CLAIM_EXECUTOR, planClaimSteps, runClaim } from "./multicaClaim";
+import { buildInlineBrief, buildReferenceBrief, claimBlockReason, claimTitle, CLAIM_EXECUTOR, planClaimSteps, runClaim } from "./multicaClaim";
 
 const receipts = new Map<string, unknown>();
 vi.mock("../hostError", async () => ({
@@ -147,26 +147,80 @@ describe("runClaim", () => {
   });
 });
 
-describe("buildTaskBrief", () => {
+describe("claim briefs", () => {
   const comments: readonly MulticaComment[] = [
     { id: "c1", parentId: null, authorId: "u-zs", authorType: "member", body: "账期字段沿用现有口径。Ping [@Agent One](mention://agent/a1)", sourceTaskId: null, createdAt: "", updatedAt: "", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] },
   ];
   const authorName = (id: string) => (id === "u-zs" ? "张三" : id);
+  const base = { zh: true, authorName, issueUrl: "https://multica.example/ws/issues/issue-1", projectName: "结算", capturedAt: "2026-12-22T14:35:00.000Z" };
 
-  it("carries the issue and its comments as text, says what that text is, and ends with the requirements", () => {
-    const brief = buildTaskBrief({ ...ISSUE, description: "新增「差额」列。" }, comments, { zh: true, authorName });
-    expect(brief.startsWith(`任务: ${claimTitle(ISSUE)}`)).toBe(true);
-    expect(brief).toContain("新增「差额」列。");
-    expect(brief).toContain("- 张三: 账期字段沿用现有口径。Ping @Agent One");
-    // A mention never survives as a link: the brief is text to read, not something that enqueues an agent.
-    expect(brief).not.toContain("mention://");
-    expect(brief.indexOf("只是需求描述")).toBeLessThan(brief.indexOf("新增「差额」列。"));
-    const lines = brief.split("\n");
-    expect(lines.slice(-3).every(line => line.startsWith("- "))).toBe(true);
-    expect(lines.at(-1)).toContain("不要自行提交或推送");
+  it("direct reference points at the original through read-only CLI commands and copies no issue text", () => {
+    const brief = buildReferenceBrief({ ...ISSUE, description: "新增「差额」列。", labels: [{ id: "l1", name: "性能" }], projectId: "mp-1" }, base);
+    expect(brief.startsWith(`# ${claimTitle(ISSUE)}`)).toBe(true);
+    expect(brief).toContain("issue-1");
+    expect(brief).toContain("https://multica.example/ws/issues/issue-1");
+    expect(brief).toContain("`multica issue get issue-1 --output json`");
+    expect(brief).toContain("`multica issue comment list issue-1 --recent 50 --output json`");
+    expect(brief).toContain("`multica attachment download <attachment-id>");
+    expect(brief).toContain("`multica issue pull-requests issue-1 --output json`");
+    expect(brief).toContain("`multica issue runs issue-1 --output json`");
+    expect(brief).toContain("--project mp-1");
+    expect(brief).not.toContain("新增「差额」列。");
+    expect(brief).not.toContain("AGENTS.md");
+    expect(brief).not.toContain("不要自行提交或推送");
+    expect(brief).toContain("只执行只读命令");
+  });
+
+  it("respects section toggles, quotes a configured CLI path, and keeps the operator note separate", () => {
+    const brief = buildReferenceBrief(ISSUE, {
+      ...base, cliCommand: "/opt/multi ca/multica", note: "完成后用中文汇报",
+      sections: { comments: false, attachments: false, prs: false, runs: false, relations: false, properties: false },
+    });
+    expect(brief).toContain("`\"/opt/multi ca/multica\" issue get issue-1 --output json`");
+    expect(brief).not.toContain("issue comment list");
+    expect(brief).not.toContain("attachment download");
+    expect(brief).not.toContain("pull-requests");
+    expect(brief).not.toContain("issue runs");
+    expect(brief).not.toContain("properties` / `metadata");
+    expect(brief).toContain("## 本地补充提示（非 Multica 原文）\n\n完成后用中文汇报");
+    expect(brief.indexOf("本地补充提示")).toBeGreaterThan(brief.indexOf("以上为 Multica 引用指引"));
   });
 
   it("follows the operator's language", () => {
-    expect(buildTaskBrief(ISSUE, [], { zh: false, authorName }).split("\n")[0]).toBe(`Task: ${claimTitle(ISSUE)}`);
+    const reference = buildReferenceBrief(ISSUE, { ...base, zh: false });
+    expect(reference.split("\n")[0]).toBe(`# ${claimTitle(ISSUE)}`);
+    expect(reference).toContain("## Read Multica (read-only)");
+    const inline = buildInlineBrief(ISSUE, [], { ...base, zh: false });
+    expect(inline).toContain("## Description");
+    expect(inline).toContain("## Comments (roots and replies)");
+  });
+
+  it("inline includes replies under their root and lists explicit commands for the full source", () => {
+    const reply: MulticaComment = {
+      ...comments[0]!, id: "c2", parentId: "c1", authorId: "a1", authorType: "agent",
+      body: "回复：先补空条件测试。Ping [@Agent One](mention://agent/a1)",
+    };
+    const brief = buildInlineBrief({ ...ISSUE, description: "新增「差额」列。" }, [comments[0]!, reply], base);
+    expect(brief).toContain("### 张三\n\n账期字段沿用现有口径。Ping @Agent One");
+    expect(brief).toContain("> **回复 · a1（Agent）**\n> 回复：先补空条件测试。Ping @Agent One");
+    expect(brief.indexOf("账期字段沿用现有口径")).toBeLessThan(brief.indexOf("回复：先补空条件测试"));
+    expect(brief).toContain("`multica issue comment list issue-1 --recent 100 --output json`");
+    expect(brief).toContain("`multica issue get issue-1 --output json`");
+    expect(brief).toContain("`multica attachment download <attachment-id>");
+    expect(brief).not.toContain("mention://");
+    expect(brief).not.toContain("AGENTS.md");
+    expect(brief).not.toContain("不要自行提交或推送");
+  });
+
+  it("inline fallback marks truncation explicitly and adds no fixed requirements", () => {
+    const long = "甲".repeat(1_600);
+    const brief = buildInlineBrief({ ...ISSUE, description: "新增「差额」列。" }, [{ ...comments[0]!, body: long }], base);
+    expect(brief).toContain("新增「差额」列。");
+    expect(brief).toContain("### 张三");
+    expect(brief).toContain("（已截断，完整原文：https://multica.example/ws/issues/issue-1）");
+    expect(brief).toContain("附件、关联 PR、历史运行、父子工单与自定义字段请用「直接引用 Multica」或下方只读命令获取");
+    expect(brief).not.toContain("AGENTS.md");
+    expect(brief).not.toContain("不要自行提交或推送");
+    expect(brief).not.toContain("mention://");
   });
 });

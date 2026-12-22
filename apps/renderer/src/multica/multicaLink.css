@@ -332,3 +332,128 @@
   color: var(--text);
   font: inherit;
 }
+
+/* ---------- 认领窗口（停靠层聚焦浮窗 multica-claim，外壳由 WindowFrame 提供） ---------- */
+.multica-claim-dialog.multica-claim-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  outline: none;
+}
+.multica-claim-dialog:focus { outline: none; }
+.create-project-head.multica-claim-head {
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--sp-14);
+}
+.multica-claim-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.multica-claim-icon .icon { width: 20px; height: 20px; }
+.multica-claim-title { flex: 1; min-width: 0; }
+.multica-claim-dialog .create-project-head h2 {
+  margin: 0;
+  font-size: calc(20px * var(--text-font-scale));
+}
+.multica-claim-title .create-branch-sub { margin-top: var(--sp-6); overflow-wrap: anywhere; }
+.create-project-body.multica-claim-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  padding: 0 var(--sp-24) var(--sp-12);
+}
+.multica-claim-foot { flex: none; }
+.ml-claim-field { display: flex; flex-direction: column; gap: var(--sp-6); min-width: 0; }
+.ml-claim-label { color: var(--text-2); font-size: var(--fs-12); font-weight: var(--fw-semibold); }
+.ml-claim-target {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+.ml-claim-modes {
+  display: flex;
+  gap: var(--sp-6);
+  flex-wrap: wrap;
+}
+.ml-claim-mode {
+  padding: var(--sp-5) var(--sp-12);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-6);
+  background: var(--bg-inset);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.ml-claim-mode.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
+}
+.ml-claim-hint {
+  margin: var(--sp-6) 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  line-height: 1.5;
+}
+.ml-claim-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0 var(--sp-14);
+}
+.ml-claim-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: 3px 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.ml-claim-check[data-locked="true"] {
+  cursor: default;
+  color: var(--text-3);
+}
+.ml-claim-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.ml-claim-preview {
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--sp-12) var(--sp-14);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--bg-inset);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.ml-claim-preview .ev-body {
+  font-size: var(--fs-12);
+  line-height: 1.6;
+}
+.ml-claim-preview .convo-md > :first-child { margin-top: 0; }
+.ml-claim-preview .convo-md > :last-child { margin-bottom: 0; }
+.ml-claim-note {
+  min-height: 52px;
+  resize: vertical;
+  font: inherit;
+  font-size: var(--fs-12);
+  line-height: 1.55;
+}

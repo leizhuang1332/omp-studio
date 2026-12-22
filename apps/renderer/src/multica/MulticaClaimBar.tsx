@@ -1,13 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MulticaAgent, MulticaComment, MulticaIssueSummary, MulticaRun, StudioClient } from "@omp-studio/client-contract";
 import { AppSelect } from "../AppSelect";
+import { useOptionalDock } from "../dock/DockContext";
+import { PanelRegistration } from "../dock/PanelRegistration";
 import { hostErrorMessage } from "../hostError";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { executeMultica } from "./multicaLink";
 import { issueBindingOf, multicaLinks, useMulticaLinks } from "./multicaLinksStore";
+import { MulticaClaimDialog } from "./MulticaClaimDialog";
 import { MulticaDeliverDialog } from "./MulticaDeliverDialog";
-import { buildTaskBrief, claimBlockReason, claimTitle, openClaimedConversation, runClaim, type ClaimBlock, type ClaimStep, type ClaimStepKind } from "./multicaClaim";
+import { claimBlockReason, claimTitle, openClaimedConversation, runClaim, type ClaimBlock, type ClaimStep, type ClaimStepKind } from "./multicaClaim";
 import "./multicaLink.css";
 
 const STEP_LABEL = {
@@ -27,7 +30,7 @@ const ORDER: readonly ClaimStepKind[] = ["assign", "status", "executor"];
  * run of that lane is executing, the bar says so and keeps a second worker off
  * the issue.
  */
-export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceId, agents, authorName, preview, onIssueChanged, activeRun, readRuns, onRunStarted }: {
+export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceId, agents, authorName, preview, onIssueChanged, activeRun, readRuns, onRunStarted, issueUrl, projectName }: {
   client: StudioClient;
   issue: MulticaIssueSummary;
   comments: readonly MulticaComment[];
@@ -44,11 +47,16 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
   readonly readRuns?: (() => Promise<readonly MulticaRun[]>) | undefined;
   /** Called once a write asked Multica to start a run, so the panel can watch for it. */
   readonly onRunStarted?: (() => void) | undefined;
+  /** Original Multica page, kept for provenance; the model reads through the CLI. */
+  readonly issueUrl?: string | undefined;
+  readonly projectName?: string | undefined;
 }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const copy = (cn: string, en: string) => zh ? cn : en;
   const state = useMulticaLinks();
+  const dock = useOptionalDock();
+  const store = dock?.store;
   const binding = issueBindingOf(state, issue.id);
   // The shell registers these on the store; a panel without them can still show everything else.
   const shell = multicaLinks();
@@ -58,7 +66,7 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
   const onOpenConversation = (sessionId: string, workspaceId: string) => {
     const selectThread = shell.selectThread;
     if (!selectThread) return;
-    void openClaimedConversation(client, selectThread, sessionId, workspaceId);
+    void openClaimedConversation(host, selectThread, sessionId, workspaceId);
   };
   const link = issue.projectId === null ? undefined : state.links.find(entry => entry.projectId === issue.projectId);
   // Local projects by workspace id, for the linked one's name and availability.
@@ -71,7 +79,11 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
   const [agentPick, setAgentPick] = useState<string>();
   const [confirmReassign, setConfirmReassign] = useState(false);
   const [delivering, setDelivering] = useState(false);
+  const [claimingDialog, setClaimingDialog] = useState(false);
+  const [claimKey, setClaimKey] = useState(0);
   const [busy, setBusy] = useState(false);
+  const briefRef = useRef<string | undefined>(undefined);
+  const claimInFlight = useRef(false);
 
   useEffect(() => {
     let live = true;
@@ -87,6 +99,9 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
     // A different issue is a different claim.
     setSteps([]); setCurrent(undefined); setDone(new Set()); setFailure(undefined); setBlocked(undefined); setAgentPick(undefined);
     setConfirmReassign(false);
+    if (claimingDialog) store?.dispatch({ type: "hide", panels: ["multica-claim"] });
+    setClaimingDialog(false);
+    briefRef.current = undefined;
   }, [issue.id]);
   // Once the run is over there is nothing a reassignment would run alongside.
   useEffect(() => { if (activeRun === undefined) setConfirmReassign(false); }, [activeRun]);
@@ -117,8 +132,12 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
     }
   };
 
-  const claim = async () => {
-    if (busy || preview || reason !== undefined || !link || !onStartSeededChat) return;
+  const claim = async (brief?: string) => {
+    if (claimInFlight.current || busy || preview || reason !== undefined || !link || !onStartSeededChat) return;
+    const text = brief ?? briefRef.current;
+    if (text === undefined) return;
+    briefRef.current = text;
+    claimInFlight.current = true;
     setBusy(true);
     setFailure(undefined);
     setBlocked(undefined);
@@ -139,7 +158,7 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
       }
       const draftId = onStartSeededChat(
         { id: link.workspaceId, name: local.get(String(link.workspaceId))?.name ?? String(link.workspaceId) },
-        { text: buildTaskBrief(issue, comments, { zh, authorName }), title: claimTitle(issue) },
+        { text, title: claimTitle(outcome.issue) },
       );
       // The binding needs the draft the shell actually opened, so it is saved after the conversation exists.
       if (draftId !== undefined) {
@@ -152,6 +171,7 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
     } catch (cause) {
       setFailure(cause);
     } finally {
+      claimInFlight.current = false;
       setBusy(false);
       setCurrent(undefined);
     }
@@ -204,8 +224,18 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
 
   const claimedHere = binding !== undefined;
   const canClaim = linksReady && reason === undefined && !preview && !busy && onStartSeededChat !== undefined;
+  const openClaimWindow = () => {
+    setClaimKey(value => value + 1);
+    setClaimingDialog(true);
+    store?.dispatch({ type: "open", panel: "multica-claim" });
+  };
+  const closeClaimWindow = () => {
+    setClaimingDialog(false);
+    store?.dispatch({ type: "hide", panels: ["multica-claim"] });
+  };
 
-  return <section className="mi-claim" aria-label={copy("认领与派发", "Claim and assign")}>
+  return <>
+  <section className="mi-claim" aria-label={copy("认领与派发", "Claim and assign")}>
     {claimedHere && binding !== undefined ? <div className="mi-claim-binding">
       <Icon name="link" extra="sm" />
       {binding.sessionId === undefined
@@ -232,7 +262,7 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
     </p> : null}
 
     <div className="mi-claim-actions">
-      <button type="button" className="btn small primary" disabled={!canClaim} onClick={() => void claim()}>
+      <button type="button" className="btn small primary" disabled={!canClaim} onClick={openClaimWindow}>
         {busy && current === undefined ? <span className="spinner" aria-hidden="true" /> : <Icon name="issue" extra="sm" />}
         {claimedHere ? copy("已认领", "Claimed") : continuing ? copy("继续", "Continue") : copy("认领", "Claim")}
       </button>
@@ -258,7 +288,7 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
         : preview ? copy("演示数据不能认领。", "Demo issues cannot be claimed.")
           : reason !== undefined ? reasonText(reason)
             : onStartSeededChat === undefined ? copy("当前连接不支持打开新对话。", "This connection cannot open a new conversation.")
-              : copy("指派给你、改为进行中、写入执行者标记。前两步带 --no-start，不会触发 Agent 运行。", "Assigns it to you, sets it in progress and marks the executor. The first two carry --no-start, so no agent run starts.")}
+              : copy("先预览简报；确认后指派给你、改为进行中、写入执行者标记。前两步带 --no-start，不会触发 Agent 运行。", "Previews the brief first; on confirm it assigns you, sets in progress and marks the executor. The first two carry --no-start, so no agent run starts.")}
       {reason === "assigned-to-other" && me ? <button type="button" className="btn small outline" disabled={busy} onClick={() => void takeOver()}>{copy("改派给我", "Reassign to me")}</button> : null}
       {reason === "assigned-to-agent" && me && !confirmReassign ? <button type="button" className="btn small outline" disabled={busy}
         onClick={() => running ? setConfirmReassign(true) : void takeOver()}>{copy("改派给我", "Reassign to me")}</button> : null}
@@ -279,8 +309,19 @@ export function MulticaClaimBar({ client, issue, comments, me, multicaWorkspaceI
     {failure !== undefined ? <p className="mi-banner mi-error" role="alert">
       {hostErrorMessage(failure, copy("认领没有完成", "The claim did not finish"))}
       {done.size > 0 && done.size < steps.length ? copy(" 已完成的步骤保留，重试只补没完成的。", " Finished steps are kept; a retry runs only the rest.") : ""}
-      <button type="button" className="btn small" disabled={busy} onClick={() => void claim()}>{copy("重试", "Retry")}</button>
+      <button type="button" className="btn small" disabled={busy} onClick={() => { const brief = briefRef.current; if (brief !== undefined) void claim(brief); }}>{copy("重试", "Retry")}</button>
     </p> : null}
     {blocked !== undefined ? <p className="mi-banner mi-warn" role="status">{copy("任务状态已变化，没有写入任何东西。", "The issue changed underneath; nothing was written.")} {reasonText(blocked)}</p> : null}
-  </section>;
+  </section>
+  {store !== undefined ? <PanelRegistration panels={{
+    "multica-claim": () => claimingDialog && !preview && link !== undefined ? <MulticaClaimDialog
+      key={claimKey}
+      client={host} issue={issue} comments={comments} issueUrl={issueUrl} projectName={projectName}
+      authorName={authorName}
+      actionLabel={continuing ? copy("继续并新建对话", "Continue and create conversation") : copy("认领并新建对话", "Claim and create conversation")}
+      onClose={closeClaimWindow}
+      onConfirm={brief => { closeClaimWindow(); void claim(brief); }}
+    /> : null,
+  }} /> : null}
+  </>;
 }
