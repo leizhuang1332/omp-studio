@@ -75,8 +75,7 @@ code, pre, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-
 /* Inside the accent-tinted rows the accent ring would sit on accent, so those
    switch to the text colour to keep 3:1 against their own background. */
 .thread.active :focus-visible,
-.cmdk-item.sel :focus-visible,
-.complete-item.sel :focus-visible {
+.cmdk-item.sel :focus-visible {
   outline-color: var(--text);
 }
 
@@ -256,6 +255,15 @@ summary[data-marker="none"]::before { content: none; }
   background: var(--code-chip-bg);
   color: var(--code-chip-text);
   white-space: nowrap;
+}
+.chip-code.chip-commit { color: var(--accent); }
+.chip-commit .icon, .chip-code-color { margin-inline-end: 0.35em; vertical-align: -0.09em; }
+.chip-code-color {
+  display: inline-block;
+  inline-size: 0.85em;
+  block-size: 0.85em;
+  border-radius: 25%;
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 .chip-file {
   font-family: var(--font-mono);

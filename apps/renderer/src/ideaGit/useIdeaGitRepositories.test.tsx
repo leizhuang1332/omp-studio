@@ -151,8 +151,7 @@ it("is unavailable without the desktop bridge, idle without a workspace root, an
 });
 
 it("cancels what is in flight and releases the watcher when unmounted", async () => {
-  let finish: ((repositories: IdeaGitRepositories) => void) | undefined;
-  const hanging = fixture({ discovered: () => new Promise<IdeaGitRepositories>(resolve => { finish = resolve; }) });
+  const hanging = fixture({ discovered: () => new Promise<IdeaGitRepositories>(() => undefined) });
   const first = renderHook(() => useIdeaGitRepositories(hanging.client, workspaceId, root, true));
   await waitFor(() => expect(requestsOf(hanging.requests, "repositories")).toHaveLength(1));
   first.unmount();

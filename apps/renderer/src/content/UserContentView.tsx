@@ -1,5 +1,6 @@
 import type { RichTextPart } from "@omp-studio/studio-protocol";
-import { composerDocToRichText, richTextToComposerDoc, richTextToPlainCopy } from "../composer/richTextAdapter";
+import { richTextToPlainCopy } from "../composer/richText";
+import { richTextToComposerDoc } from "../composer/richTextAdapter";
 import { copyRichMessage, writeRichClipboard } from "../composer/richPaste";
 import { chipPayload } from "../composer/ingest";
 import { GitHubReferencePreview } from "../composer/GitHubReferencePreview";
@@ -19,9 +20,11 @@ import {
   type ReactNode,
 } from "react";
 
+import { MediaCapsule } from "../media/AttachmentPlayer";
+import { PasteChipPreview } from "../composer/PasteChipPreview";
 import { ImagePreview, type ImagePreviewSubject } from "../composer/ImagePreview";
 import { chipIconName, imagePreviewUrl } from "../composer/ingest";
-import { chipCopyToken, displayDocForUserMessage, docHasDisplayChips, serializeDoc } from "../composer/serialize";
+import { composerDocToRichText, chipCopyToken, displayDocForUserMessage, docHasDisplayChips, serializeDoc } from "../composer/serialize";
 import type { ComposerChip, ComposerDoc } from "../composer/types";
 import { splitChipLabel } from "../composer/types";
 import { Icon } from "../icons";
@@ -86,6 +89,7 @@ function UserCapsule({
   onOpenImage?: (subject: ImagePreviewSubject) => void;
 }) {
   const [referenceOpen, setReferenceOpen] = useState(false);
+  if (chip.atom?.type === "audio" || chip.atom?.type === "video") return <MediaCapsule atom={chip.atom} payload={chipPayload(chip)} />;
   if (chip.sessionReference) return <SessionUserCapsule chip={chip} reference={chip.sessionReference} />;
   const clickable = chip.kind === "image" && chip.image !== undefined && onOpenImage !== undefined;
   return (<>
@@ -93,7 +97,7 @@ function UserCapsule({
       className={`cm-chip cm-chip-${chip.kind}${chip.capability ? ` cm-chip-capability capability-${chip.capability.kind}` : ""} is-static`}
       title={chip.kind === "secret" ? undefined : chip.path ?? chip.name ?? chip.label}
       data-chip={chipPayload(chip)}
-      {...(chip.reference ? { role: "button", tabIndex: 0,
+      {...(chip.reference || chip.atom?.type === "paste" ? { role: "button", tabIndex: 0,
         onClick: () => setReferenceOpen(true), onKeyDown: (event: KeyboardEvent<HTMLSpanElement>) => {
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setReferenceOpen(true); }
       } } : {})}
@@ -127,6 +131,7 @@ function UserCapsule({
       {chip.kind === "mode" ? null : <Icon name={chipIconName(chip.kind)} extra="sm" />}
       <ChipLabel label={chip.label} />
     </span>
+    {referenceOpen && chip.atom?.type === "paste" && <PasteChipPreview label={chip.label} atom={chip.atom} onClose={() => setReferenceOpen(false)} />}
     {referenceOpen && chip.reference ? <GitHubReferencePreview reference={chip.reference} onClose={() => setReferenceOpen(false)} /> : null}
     </>
   );
@@ -173,12 +178,13 @@ export interface UserContentViewProps {
   copyText?: string;
   status?: ReactNode;
   cancelAction?: ReactNode;
+  wrapBody?: (body: ReactNode) => ReactNode;
   actions?: ReactNode | ((copyRich: CopyRichMessage) => ReactNode);
 }
 
 export function UserContentView({
   text: supplied, historical = false, doc, richText, sessionId, thumbs, restoringThumbs = false,
-  magicKeywords = true, copyText, status, cancelAction, actions,
+  magicKeywords = true, copyText, status, cancelAction, actions, wrapBody,
 }: UserContentViewProps) {
   const staticPreview = useContext(MessagePreset) === "static-preview";
   const text = useMemo(() => supplied ?? (doc ? serializeDoc(doc).text : richText ? richTextToPlainCopy(richText) : ""), [supplied, doc, richText]);
@@ -221,7 +227,7 @@ export function UserContentView({
   if (staticPreview) return <ContentView preset="static-preview" text={text} />;
 
   const body = <ContentView text={map?.source ?? text} preset="user-message" historical={historical}
-    magicKeywords={magicKeywords} bodyRef={bodyRef} map={map} capsule={capsule} sessionId={sessionId} />;
+    {...(wrapBody && { wrapBody })} magicKeywords={magicKeywords} bodyRef={bodyRef} map={map} capsule={capsule} sessionId={sessionId} />;
 
   const thumbsRow = subjects.length === 0 ? null : (
     <div className="ev-thumbs cm-thumbs" aria-label={zh ? "已附加的图片" : "Attached images"} aria-busy={restoringThumbs || undefined}>

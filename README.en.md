@@ -19,7 +19,7 @@
   <a href="https://github.com/the-snowpear/omp-studio/releases"><img src="https://img.shields.io/github/downloads/the-snowpear/omp-studio/total?style=flat-square&color=d946ef" alt="Downloads"></a>
   <a href="https://github.com/the-snowpear/omp-studio/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/the-snowpear/omp-studio/ci.yml?style=flat-square&label=CI" alt="CI"></a>
   <a href="#download--install"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9?style=flat-square" alt="Windows | macOS | Linux"></a>
-  <a href="package.json"><img src="https://img.shields.io/badge/node-%E2%89%A522-339933?style=flat-square" alt="Node 22+"></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/node-24_LTS-339933?style=flat-square" alt="Node.js 24 LTS recommended"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748b?style=flat-square" alt="MIT"></a>
   <a href="https://linux.do/"><img src="https://img.shields.io/badge/LINUX%20DO-Community-FFB003?style=flat-square" alt="LINUX DO"></a>
 </p>
@@ -50,7 +50,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.19** Grant access to local models per SSH connection or WSL distribution. Browse conversations and branches by project, expand long tool output inline and reopen a pending review from its plan card. Bundled Runtime `19.5.0-studio.39`. [Release notes](docs/releases/v0.2.19.md)
+> **0.2.21** Select code in a file and press **Ctrl / Cmd + Shift + L** to add it to a chat draft. Compare your edits with the latest copy on disk before saving. Long messages now fold and remember where you were reading when you switch chats. [Release notes](docs/releases/v0.2.21.md)
 >
 > Screenshots use this version’s app components with isolated demo data. Accounts, model names and usage figures are examples. Bring your own model accounts; no provider keys are bundled.
 
@@ -267,7 +267,7 @@ See the **[full Web workbench guide](docs/web-ui.md#english)** for running from 
   </picture>
 </p>
 
-Requires **Node.js 22+**, Git, and [Bun](https://bun.sh).
+Use **Node.js 24 LTS (24.15.0 or later)**, Git, and [Bun](https://bun.sh) to build from source. Node.js 22.x from 22.22.2 and Node.js 26 or later are also supported.
 
 ```bash
 git clone --recurse-submodules https://github.com/the-snowpear/omp-studio.git

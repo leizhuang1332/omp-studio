@@ -12,7 +12,6 @@ import type {
   RuntimeInstallationManifest,
   RequestId,
   RuntimeInstanceId,
-  RuntimePreference,
   StateVersion,
   StudioHelloResponse,
 } from "@omp-studio/studio-protocol";
@@ -29,7 +28,6 @@ import {
   type RuntimeProbeContext,
   type RuntimeProbeOutcome,
   type RuntimeProbePort,
-  type RuntimeResolution,
   type RuntimeResolverEnvironment,
 } from "../src/index.js";
 
@@ -645,7 +643,7 @@ test("a transient probe failure is retried and a healthy second attempt is accep
   assert.equal(resolution.probeFailure, undefined);
   // A cold first launch pays for page faults, virus scanning and first-run
   // config creation, so the default budget is not a warm-machine guess.
-  assert.equal(calls[0]?.probeTimeoutMs, 30_000);
+  assert.equal(calls[0]?.probeTimeoutMs, 40_000);
 });
 
 test("a probe verdict is never retried and probeAttempts caps transient retries", async () => {

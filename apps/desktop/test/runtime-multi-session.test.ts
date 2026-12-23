@@ -19,7 +19,8 @@ import type {
 } from "@omp-studio/studio-protocol";
 
 import type { DesktopRuntimeSession, DesktopRuntimeSessionPort } from "../src/host-composition.js";
-import { createDesktopRuntimeSessionPort, type DesktopRuntimeSessionPortOptions } from "../src/runtime-session.js";
+import { createDesktopRuntimeSessionPort } from "../src/runtime-session.js";
+import type { DesktopRuntimeSessionPortOptions } from "../src/runtime-session-types.js";
 import { UpdateRestartBlockedError } from "../src/update-restart.js";
 import { SessionWorkspaceConflictError } from "../src/runtime-session-shared.js";
 
@@ -163,7 +164,7 @@ function createHarness(
   return { port, state };
 }
 
-test("scoped context launches overlap and read-only resident lookups stay unblocked", async () => {
+test("scoped launches overlap without blocking reads and shut down in reverse launch order", async () => {
   const started = deferred<void>(), release = deferred<void>();
   const h = createHarness(3, async sessionId => {
     if (sessionId === "fresh-2") { started.resolve(); await release.promise; }
@@ -185,6 +186,9 @@ test("scoped context launches overlap and read-only resident lookups stay unbloc
     release.resolve();
     assert.equal((await launchA)?.controller.publication()?.snapshot.sessionId, "fresh-2");
   } finally { release.resolve(); await h.port.stop(); }
+  // The last Worker to become ready was not the last one launched. Later
+  // sessions still need the earlier process tree's lease daemon on exit.
+  assert.deepEqual(h.state.stopped, ["saved-b", "fresh-2", "fresh-1"]);
 });
 
 test("a slow start renews its lease, stops on ownership loss and cannot publish the stale Worker", async () => {
@@ -1118,7 +1122,8 @@ test("maintenance stops every idle worker, restores session cwd and selects the 
     await port.rebind?.(WORKSPACE_B);
     await port.rebind?.(WORKSPACE_A);
     const result = await port.withRuntimeMaintenance?.(async () => {
-      assert.deepEqual(state.stopped.sort(), ["fresh-1", "fresh-2"]);
+      // Reselecting the first Worker must not shut down its shared daemon ahead of the second.
+      assert.deepEqual(state.stopped, ["fresh-2", "fresh-1"]);
       assert.equal(port.listResidents?.().residents.length, 0);
       state.runtimeVersion = "2.0.0";
       return "installed";

@@ -78,10 +78,10 @@ export type AssistantSegment = ContentState & (
   | { readonly type: "thinking"; readonly key: string; readonly text: string; readonly truncated?: boolean }
   | { readonly type: "batch"; readonly key: string; readonly tools: readonly ToolView[] });
 export type TimelineRow = ContentState & (
-  | { readonly type: "user"; readonly blocks?: readonly ConversationContentBlock[]; readonly historical?: boolean; readonly branchNav?: ConversationBranchNav; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly turnId?: string; readonly richText?: readonly RichTextPart[]; readonly atomReferences?: ConversationAtomReferences; readonly pending?: PendingUser["status"]; readonly requestId?: string; readonly error?: string; readonly doc?: ComposerDoc; readonly thumbs?: readonly UserMessageThumb[]; readonly restoringThumbs?: true }
-  | { readonly type: "extension"; readonly historical?: boolean; readonly excludeFromContext?: boolean; readonly asyncNotify?: boolean; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly atomReferences?: ConversationAtomReferences }
+  | { readonly type: "user"; readonly turnStartedAt?: number | null; readonly blocks?: readonly ConversationContentBlock[]; readonly historical?: boolean; readonly branchNav?: ConversationBranchNav; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly turnId?: string; readonly richText?: readonly RichTextPart[]; readonly atomReferences?: ConversationAtomReferences; readonly pending?: PendingUser["status"]; readonly requestId?: string; readonly clientSubmissionId?: string; readonly error?: string; readonly doc?: ComposerDoc; readonly thumbs?: readonly UserMessageThumb[]; readonly restoringThumbs?: true }
+  | { readonly type: "extension"; readonly turnStartedAt?: number | null; readonly historical?: boolean; readonly excludeFromContext?: boolean; readonly asyncNotify?: boolean; readonly forwardedBy?: "btw" | "live"; readonly liveNotice?: ConversationMessageItem["liveNotice"]; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly atomReferences?: ConversationAtomReferences }
   | { readonly type: "advisor"; readonly itemId: string; readonly createdAt: string; readonly notes: readonly Extract<ConversationContentBlock, { type: "text" }>[] }
-  | { readonly type: "assistant"; readonly stepSummary?: string; readonly turnLatency?: TurnLatencyMeta; readonly branchNav?: ConversationBranchNav; readonly persisted?: boolean; readonly itemId: string; readonly createdAt: string; readonly segments: readonly AssistantSegment[]; readonly status: "streaming" | "completed" | "aborted" | "error"; readonly presentation?: "process" | "reply"; readonly turnId?: string; readonly turnOpen?: boolean; readonly error?: ConversationMessageError }
+  | { readonly type: "assistant"; readonly stepSummary?: string; readonly turnLatency?: TurnLatencyMeta; readonly requestUsage?: ConversationMessageItem["requestUsage"]; readonly branchNav?: ConversationBranchNav; readonly persisted?: boolean; readonly itemId: string; readonly createdAt: string; readonly segments: readonly AssistantSegment[]; readonly status: "streaming" | "completed" | "aborted" | "error"; readonly presentation?: "process" | "reply"; readonly turnId?: string; readonly turnOpen?: boolean; readonly error?: ConversationMessageError }
   | { readonly type: "compaction"; readonly item: ConversationCompactionItem }
   | { readonly type: "compacting"; readonly action?: string }
   | { readonly type: "resetBoundary"; readonly item: ConversationResetBoundaryItem });
@@ -95,6 +95,54 @@ function isEmptyAssistantText(text: string): boolean {
 }
 
 export function timelineRowKey(row: TimelineRow): string { return row.type === "compacting" ? COMPACTING_ROW_ID : row.type === "compaction" || row.type === "resetBoundary" ? row.item.itemId : row.itemId; }
+
+export type TranscriptRenderItem =
+  | { readonly kind: "row"; readonly index: number; readonly key: string }
+  | {
+      readonly kind: "assistantRun";
+      readonly start: number;
+      readonly end: number;
+      readonly key: string;
+      readonly continued: boolean;
+      readonly continues: boolean;
+    };
+
+// A virtual row is a rendering unit, independent of prompt and turn boundaries.
+// Count text in UTF-16 units without encoding it on the UI thread. A message
+// stays atomic, including its actions and tool owners.
+const RESPONSES_PER_ROW = 8;
+const TEXT_PER_ROW = 64 * 1024;
+export const MAX_CHAIN_ITEMS = 16;
+
+export function transcriptRenderItems(rows: readonly TimelineRow[]): TranscriptRenderItem[] {
+  const items: TranscriptRenderItem[] = [];
+  for (let start = 0; start < rows.length;) {
+    const row = rows[start]!;
+    if (row.type !== "assistant") {
+      items.push({ kind: "row", index: start, key: timelineRowKey(row) });
+      start++;
+      continue;
+    }
+    let next = start, tools = 0, text = 0;
+    while (next - start < RESPONSES_PER_ROW && tools < MAX_CHAIN_ITEMS && text < TEXT_PER_ROW) {
+      const member = rows[next];
+      if (member?.type !== "assistant") break;
+      for (const segment of member.segments) {
+        if (segment.type === "batch") tools += segment.tools.length;
+        else text += segment.text.length;
+      }
+      next++;
+    }
+    // Key from the first member so extending the live tail preserves its DOM.
+    items.push({
+      kind: "assistantRun", key: `assistant-run:${row.itemId}`, start, end: next - 1,
+      continued: rows[start - 1]?.type === "assistant", continues: rows[next]?.type === "assistant",
+    });
+    start = next;
+  }
+  return items;
+}
+
 export function withCompactingRow(rows: readonly TimelineRow[], compacting: boolean, action?: string): readonly TimelineRow[] {
   if (!compacting || rows[rows.length - 1]?.type === "compacting") return rows;
   return [...rows, { type: "compacting", ...(action ? { action } : {}) }];
@@ -142,8 +190,8 @@ export function tailInterrupted(rows: readonly TimelineRow[]): boolean {
  * 时间线的两级内容版本。
  *
  * `structure` 在**任何**行内容变化时前进（含工具启停 —— 见 store 的 `markRowChanged`），
- * `shape` 只在行序列/行类型变化时前进。区分两者的原因：`renderItems` 这类只按行 type
- * 分组的派生结果不该因为某张工具卡开始跑就对全对话重算，而 `turnChangeBinds` /
+ * `shape` 只在行序列/行类型变化时前进。虚拟行分组在消息边界更新，避免因为
+ * 某张工具卡开始跑就对全对话重新分段，而 `turnChangeBinds` /
  * `planCreatedBinds` 确实要读工具内容，必须跟着 `structure`。
  */
 type TimelineTokens = { readonly structure: object; readonly shape: object };
@@ -367,17 +415,17 @@ function liveToolsByMessage(state: ConversationState): Map<string, LiveTool[]> {
 
 function persistedTimelineRow(state: ConversationState, item: ConversationItem, tools: readonly LiveTool[], cache: TimelineRowCache, turnId?: string): TimelineRow {
   if (item.kind === "compaction" || item.kind === "resetBoundary") return cachedRow(cache, item.itemId, [item], () => item.kind === "compaction" ? { type: "compaction", item } : { type: "resetBoundary", item });
-  if (item.role === "extension" || item.asyncNotify) return cachedRow(cache, item.itemId, [item], () => ({ type: "extension", ...bodyState(item), historical: true, ...(item.excludeFromContext ? { excludeFromContext: true } : {}), ...(item.asyncNotify ? { asyncNotify: true } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }) }));
+  if (item.role === "extension" || item.asyncNotify) return cachedRow(cache, item.itemId, [item], () => ({ type: "extension", ...bodyState(item), ...(item.turnStartedAt !== undefined && { turnStartedAt: item.turnStartedAt }), historical: true, ...(item.excludeFromContext ? { excludeFromContext: true } : {}), ...(item.asyncNotify ? { asyncNotify: true } : {}), ...(item.forwardedBy && { forwardedBy: item.forwardedBy }), ...(item.liveNotice && { liveNotice: item.liveNotice }), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }) }));
   if (item.role === "advisor") return cachedRow(cache, item.itemId, [item], () => ({
     type: "advisor", ...(item.contentCursor && { contentCursor: item.contentCursor }), itemId: item.itemId, createdAt: item.createdAt, notes: item.content.filter(block => block.type === "text"),
   }));
   if (item.role === "user") {
     const doc = state.userDisplays[item.itemId]; const thumbs = state.userThumbs[item.itemId];
     const restoringThumbs = state.restoringThumbs?.has(item.itemId) === true;
-    return cachedRow(cache, item.itemId, [item, doc, thumbs, restoringThumbs, turnId], () => ({ type: "user", ...bodyState(item), blocks: item.content, historical: true, ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(turnId === undefined ? {} : { turnId }), ...(item.richText === undefined ? {} : { richText: item.richText }), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }), ...(doc === undefined ? {} : { doc }), ...(restoringThumbs && { restoringThumbs: true as const }), ...(thumbs === undefined ? {} : { thumbs }) }));
+    return cachedRow(cache, item.itemId, [item, doc, thumbs, restoringThumbs, turnId], () => ({ type: "user", ...bodyState(item), ...(item.clientSubmissionId && { clientSubmissionId: item.clientSubmissionId }), ...(item.turnStartedAt !== undefined && { turnStartedAt: item.turnStartedAt }), blocks: item.content, historical: true, ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(turnId === undefined ? {} : { turnId }), ...(item.richText === undefined ? {} : { richText: item.richText }), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }), ...(doc === undefined ? {} : { doc }), ...(restoringThumbs && { restoringThumbs: true as const }), ...(thumbs === undefined ? {} : { thumbs }) }));
   }
   const turnOpen = state.openTurnItems[item.itemId] !== undefined; const error = state.messageErrors?.[item.itemId];
-  return cachedRow(cache, item.itemId, [item, ...tools, turnOpen, error, turnId], toolCache => ({ type: "assistant", ...(item.contentCursor && { contentCursor: item.contentCursor }), persisted: true, ...(item.stepSummary ? { stepSummary: item.stepSummary } : {}), ...(item.turnLatency ? { turnLatency: item.turnLatency } : {}), ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, segments: assistantSegments(toolCache, item.itemId, item.content, tools, turnOpen, false, item.atomReferences), status: error === undefined ? "completed" : "error", presentation: "reply", ...(turnId === undefined ? {} : { turnId }), ...(turnOpen ? { turnOpen: true } : {}), ...(error === undefined ? {} : { error }) }), state);
+  return cachedRow(cache, item.itemId, [item, ...tools, turnOpen, error, turnId], toolCache => ({ type: "assistant", ...(item.contentCursor && { contentCursor: item.contentCursor }), persisted: true, ...(item.stepSummary ? { stepSummary: item.stepSummary } : {}), ...(item.turnLatency ? { turnLatency: item.turnLatency } : {}), ...(item.requestUsage && { requestUsage: item.requestUsage }), ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, segments: assistantSegments(toolCache, item.itemId, item.content, tools, turnOpen, false, item.atomReferences), status: error === undefined ? "completed" : "error", presentation: "reply", ...(turnId === undefined ? {} : { turnId }), ...(turnOpen ? { turnOpen: true } : {}), ...(error === undefined ? {} : { error }) }), state);
 }
 
 export function buildPersistedTimelineRow(state: ConversationState, item: ConversationItem, cache: TimelineRowCache = new Map(), turnId?: string): TimelineRow {

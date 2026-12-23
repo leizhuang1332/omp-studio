@@ -1,3 +1,4 @@
+import type { BtwConversation } from "./generated/contracts/runtime-upgrade";
 import type { BtwInjection } from "./btw-protocol";
 export interface BtwImage {
 	type: "image";
@@ -11,6 +12,7 @@ export type UpgradeOperation =
 	| { kind: "btw.history.list" }
 	| { kind: "btw.images.resolve"; text: string }
 	| { kind: "btw.history.read"; topicId: string }
+	| { kind: "btw.history.steer"; sessionId: string; topicId: string; revision: string }
 	| { kind: "btw.followUp"; topicId: string; question: string; images?: BtwImage[] }
 	| { kind: "session.models.mentions" }
 	| { kind: "session.import.list"; source: ForeignSource; scope?: "project" | "all" }
@@ -32,6 +34,7 @@ export type UpgradeOperation =
 export const UPGRADE_OPERATION_KINDS = [
 	"btw.history.list",
 	"btw.history.read",
+	"btw.history.steer",
 	"btw.followUp",
 	"btw.images.resolve",
 	"session.models.mentions",
@@ -86,7 +89,8 @@ export interface ModelMentionInfo {
 export interface UpgradeResultMap {
 	"btw.images.resolve": { images: BtwImage[] };
 	"btw.history.list": { sessionId: string; topics: BtwTopicSummary[] };
-	"btw.history.read": { sessionId: string; topicId: string; turns: BtwHistoryTurn[] };
+	"btw.history.read": { sessionId: string; topicId: string; turns: BtwHistoryTurn[]; conversation?: BtwConversation };
+	"btw.history.steer": { sent: true };
 	"btw.followUp": { ephemeralId: string; status: "running" };
 	"session.models.mentions": {
 		sessionId: string;
@@ -126,6 +130,7 @@ export function validateUpgradeOperation(value: unknown): asserts value is Upgra
 	const fields: Record<UpgradeOperation["kind"], string[]> = {
 		"btw.history.list": [],
 		"btw.history.read": ["topicId"],
+		"btw.history.steer": ["sessionId", "topicId", "revision"],
 		"btw.followUp": ["topicId", "question", "images"],
 		"btw.images.resolve": ["text"],
 		"session.models.mentions": [],
@@ -157,7 +162,10 @@ export function validateUpgradeOperation(value: unknown): asserts value is Upgra
 		if (key === "instructions") {
 			if (
 				op.instructions !== undefined &&
-				(typeof op.instructions !== "string" || !op.instructions.trim() || op.instructions.length > 4096 || op.instructions.includes("\0"))
+				(typeof op.instructions !== "string" ||
+					!op.instructions.trim() ||
+					op.instructions.length > 4096 ||
+					op.instructions.includes("\0"))
 			)
 				throw new Error("Invalid Runtime operation field: instructions");
 			continue;

@@ -2,15 +2,9 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import type { MulticaAppUrlReadModel, MulticaAppUrlSource } from "@omp-studio/client-contract";
+import type { MulticaAppUrlReadModel } from "@omp-studio/client-contract";
 
 import { desktopText } from "./desktop-language-shared.js";
-
-/** Explicit override, then the Multica CLI profile, then the Multica desktop app. */
-const CANDIDATES: ReadonlyArray<{ readonly file: string; readonly key: string; readonly source: MulticaAppUrlSource }> = [
-  { file: "config.json", key: "app_url", source: "cli-config" },
-  { file: "desktop.json", key: "appUrl", source: "desktop-config" },
-];
 
 function isHttpUrl(value: string): boolean {
   try {

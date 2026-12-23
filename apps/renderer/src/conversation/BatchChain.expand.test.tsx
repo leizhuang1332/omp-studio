@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BatchChain, type ChainItem } from "./BatchChain";
 import type { ToolView } from "./conversationViewModel";
 import { I18nProvider } from "../i18n";
-import { PreviewSurface } from "../preview/PreviewContext";
+import { PreviewModeProvider, PreviewSurface } from "../preview/PreviewContext";
 import { getNativeToolGallery } from "../preview/nativeToolGallery";
 
 afterEach(cleanup);
@@ -21,6 +21,30 @@ async function nextFrame(): Promise<void> {
 }
 
 describe("BatchChain expand", () => {
+  it("combines adjacent open waits with their total time, leaving terminal results and interruptions inspectable", async () => {
+    const wait = (id: string, data: Record<string, boolean | number | { status: string }[]>): ChainItem => ({
+      kind: "tool", tool: { toolName: "wait", toolCallId: id, status: "succeeded", result: {
+        type: "toolResult", toolCallId: id, isError: false, data, output: `result ${id}`,
+      } },
+    });
+    const items = [
+      wait("a", { jobs: [{ status: "running" }], elapsedMs: 1000 }),
+      wait("b", { expired: true, elapsedMs: 1500 }),
+      wait("c", { hasNewOutput: true, jobs: [{ status: "running" }], elapsedMs: 500 }),
+      wait("d", { interrupted: true, elapsedMs: 2000 }),
+      { kind: "tool" as const, tool: bash("separate", "done") },
+      wait("e", { expired: true }),
+    ];
+    const view = render(<I18nProvider forcedLanguage="en"><BatchChain items={items} batchKey="polls" expandAll /></I18nProvider>);
+    expect(Array.from(view.container.querySelectorAll<HTMLElement>(".tl-item"), el => el.dataset.toolCallId)).toEqual(["c", "d", "separate", "e"]);
+    expect(view.container.querySelector(".tl-name")?.textContent).toContain("×3");
+    expect(view.container.querySelector(".tl-elapsed")?.textContent).toBe("3.0s");
+    const earlier = view.getByText("Earlier waits (2)").parentElement as HTMLDetailsElement;
+    fireEvent.click(earlier.querySelector("summary")!);
+    await view.findByText("result a");
+    expect(earlier.textContent).toContain("result b");
+  });
+
   it("keeps all concurrent bodies live in invocation order and preserves per-call collapse when a sibling completes", () => {
     const first = { ...bash("first", "first running"), status: "running" as const };
     const second = { ...bash("second", "second running"), status: "running" as const, parentToolCallId: "parent-eval" };
@@ -42,9 +66,9 @@ describe("BatchChain expand", () => {
   it("mounts a tool body on first open and only then starts the transition", async () => {
     const items: ChainItem[] = [{ kind: "tool", tool: bash("b1", "first output") }, { kind: "tool", tool: bash("b2", "second output") }];
     const { container } = render(<BatchChain items={items} batchKey="chain" />);
+    expect(container.querySelector(".tl-item")).toBeNull();
+    fireEvent.click(container.querySelector(".batch-sum")!);
     const item = container.querySelector<HTMLElement>('[data-tool-call-id="b1"]')!;
-    // Collapsed cards are hidden by CSS rather than unmounted, so a body that is
-    // rendered eagerly costs a full payload per card in the viewport.
     expect(item.querySelector(".tc-body")!.childElementCount).toBe(0);
     expect(item.className).not.toContain("open");
 
@@ -63,6 +87,7 @@ describe("BatchChain expand", () => {
   it("keeps the body mounted through a collapse so the animation has content", async () => {
     const items: ChainItem[] = [{ kind: "tool", tool: bash("b1", "first output") }, { kind: "tool", tool: bash("b2", "second output") }];
     const { container } = render(<BatchChain items={items} batchKey="chain" />);
+    fireEvent.click(container.querySelector(".batch-sum")!);
     const item = container.querySelector<HTMLElement>('[data-tool-call-id="b1"]')!;
     act(() => {
       fireEvent.click(item.querySelector(".tl-row")!);
@@ -83,6 +108,7 @@ describe("BatchChain expand", () => {
     try {
       const items: ChainItem[] = [{ kind: "tool", tool: bash("b1", "first output") }, { kind: "tool", tool: bash("b2", "second output") }];
       const { container } = render(<BatchChain items={items} batchKey="chain" />);
+      fireEvent.click(container.querySelector(".batch-sum")!);
       const item = container.querySelector<HTMLElement>('[data-tool-call-id="b1"]')!;
       act(() => { fireEvent.click(item.querySelector(".tl-row")!); });
       await act(async () => { await vi.advanceTimersByTimeAsync(50); });
@@ -255,8 +281,9 @@ describe("BatchChain expand", () => {
       { kind: "think", think: { key: "t2", text: "Next" } },
     ]} batchKey="chain" />);
     const expected = "Plan foo_bar_baz docs diagram const a_b = 1; ready old next last";
-    expect(container.querySelector(".tl-detail")?.textContent).toBe(expected);
     expect(container.querySelector(".batch-text")?.textContent).toContain(expected.slice(0, 36));
+    fireEvent.click(container.querySelector(".batch-sum")!);
+    expect(container.querySelector(".tl-detail")?.textContent).toBe(expected);
     expect(container.querySelector(".think-scroll .ev-body")).toBeNull();
   });
 
@@ -314,6 +341,57 @@ describe("BatchChain expand", () => {
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
       expect(toggle.getAttribute("aria-label")).toContain(language === "zh" ? "收起" : "collapse");
       expect(view.container.querySelector(".think-scroll h3")?.textContent).toBe(preview ? (language === "zh" ? "展示结构" : "Display structure") : "User reasoning");
+    }
+  });
+
+  it("floats thinking actions and optional duration as capsules over the scroll surface", () => {
+    const plain = render(
+      <I18nProvider forcedLanguage="zh">
+        <BatchChain items={[{ kind: "think", think: { key: "plain", text: "Check layout" } }]} batchKey="plain" expandAll />
+      </I18nProvider>,
+    );
+    expect(plain.container.querySelector(".think-tools")).toBeNull();
+    expect(plain.container.querySelector(".think-float-meta")).toBeNull();
+    expect(plain.container.querySelectorAll(".think-surface > .think-float-actions button")).toHaveLength(3);
+    plain.unmount();
+
+    const timedTool: ToolView = {
+      toolCallId: "timed-think",
+      toolName: "think",
+      status: "succeeded",
+      arguments: { thoughts: "Verify capsules" },
+      result: { type: "toolResult", toolCallId: "timed-think", isError: false, data: { wallTimeMs: 2400 }, output: "Verify capsules" },
+    };
+    const renderTimed = (language: "zh" | "en") => (
+      <PreviewModeProvider switchEnabled={false}>
+        <I18nProvider forcedLanguage={language}>
+          <BatchChain items={[{ kind: "tool", tool: timedTool }]} batchKey="timed" expandAll />
+        </I18nProvider>
+      </PreviewModeProvider>
+    );
+    window.history.replaceState({}, "", "?preview=1&marks=on");
+    try {
+      const view = render(renderTimed("zh"));
+      expect(view.container.querySelector(".tl-row .tc-demo")).not.toBeNull();
+      expect(view.container.querySelector(".think-float-meta")?.textContent).toBe("思考了 2.40s");
+      const taller = view.getByRole("button", { name: "展开更高" });
+      fireEvent.click(taller);
+      expect(view.container.querySelector(".think-surface.is-raised")).not.toBeNull();
+      expect(view.container.querySelector(".think-scroll.is-raised")).not.toBeNull();
+      for (const language of ["en", "zh"] as const) {
+        view.rerender(renderTimed(language));
+        expect(view.container.querySelector(".think-surface.is-raised")).not.toBeNull();
+        expect(view.container.querySelector(".think-float-meta")?.textContent).toBe(language === "zh" ? "思考了 2.40s" : "Thought for 2.40s");
+        expect(view.container.querySelector(".think-float-actions")?.getAttribute("aria-label")).toBe(language === "zh" ? "思考" : "Thinking");
+      }
+      view.unmount();
+
+      window.history.replaceState({}, "", "?preview=1&marks=off");
+      const unmarked = render(renderTimed("en"));
+      expect(unmarked.container.querySelector(".tl-row .tc-demo")).toBeNull();
+      expect(unmarked.container.querySelector(".think-float-meta")?.textContent).toBe("Thought for 2.40s");
+    } finally {
+      window.history.replaceState({}, "", "/");
     }
   });
 });

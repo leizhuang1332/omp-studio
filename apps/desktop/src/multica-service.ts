@@ -47,7 +47,6 @@ const DEFAULT_SETTINGS: MulticaSettings = Object.freeze({
 
 class MulticaSettingsStore {
   #loaded = false;
-  #value: MulticaSettings = DEFAULT_SETTINGS;
   #last: MulticaSettings = DEFAULT_SETTINGS;
 
   constructor(readonly path: string) {}

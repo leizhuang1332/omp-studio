@@ -12,7 +12,7 @@ import { IdeaGitMergedGraphs, readLogView } from "./idea-git-log-view.js";
 import { IdeaGitProcess } from "./idea-git-process.js";
 import { discoverRepositories } from "./idea-git-repositories.js";
 import { readRefs } from "./idea-git-refs.js";
-import type { IdeaGitChanged, IdeaGitRefs, IdeaGitRepositoryUnit, IdeaGitRequest } from "./idea-git-shared.js";
+import type { IdeaGitChanged, IdeaGitRepositoryUnit, IdeaGitRequest } from "./idea-git-shared.js";
 import { IdeaGitUnitWatchers } from "./idea-git-watch.js";
 
 const git = new IdeaGitProcess();

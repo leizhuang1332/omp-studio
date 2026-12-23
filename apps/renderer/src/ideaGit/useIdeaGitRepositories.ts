@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkspaceId } from "@omp-studio/client-contract";
-import type { IdeaGitApi, IdeaGitRepositories, IdeaGitRepositoryUnit, IdeaGitWatchUnit } from "../../../desktop/src/idea-git-shared";
+import type { IdeaGitRepositories, IdeaGitRepositoryUnit, IdeaGitWatchUnit } from "../../../desktop/src/idea-git-shared";
 import { hostErrorMessage } from "../hostError";
 import { getPreviewIdeaGitRepositories } from "../preview/ideaGitPreview";
 import { usePreviewMode } from "../preview/PreviewContext";

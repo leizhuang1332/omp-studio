@@ -1,7 +1,9 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 
 import type { IdeaGitChange, IdeaGitDiff, IdeaGitDiffScope } from "../../../../desktop/src/idea-git-shared";
-import { ChangeDelta, DiffDisplayMode, FileStat } from "../../conversation/ChangesPanel";
+import { ChangeDelta } from "../../conversation/ChangesPanel";
+import { DiffDisplayMode } from "../../review/DiffLine";
+import { IdeaGitStatusBadge, type IdeaGitTreeStatus } from "./StatusBadge";
 import { splitDisplayPath } from "../../conversation/filePathMeta";
 import { useSurfaceDocument } from "../../dock/SurfaceContext";
 import { fileTypeOf, iconNameFor, isSensitive } from "../../explorer-types";
@@ -75,7 +77,7 @@ function fileKey(event: KeyEvent, mac: boolean): Direction | undefined {
 const ready = (diff: IdeaGitQueryRead<IdeaGitDiff>): boolean => diff.state === "ready" && diff.data !== undefined && !diff.data.truncated && !diff.data.binary;
 
 /** 提交里的变更状态和 Changes 面板用的是同一套标记。 */
-type FileStatStatus = ComponentProps<typeof FileStat>["status"];
+type FileStatStatus = IdeaGitTreeStatus | undefined;
 
 function treeStatus(status: IdeaGitChange["status"]): FileStatStatus {
   if (status === "added" || status === "modified" || status === "deleted" || status === "renamed") return status;
@@ -171,7 +173,7 @@ function DiffBrowser<T extends DiffFile>({ diff, file, files, onFile, viewer, on
         <span className="ch-row-icon" aria-hidden="true"><Icon name={iconNameFor(ftype, display.name)} /></span>
         <span className="ch-detail-title">
           <span className="ch-detail-name" title={label}>{display.name}</span>
-          <FileStat status={treeStatus(file.status)} />
+          <IdeaGitStatusBadge status={treeStatus(file.status)} />
           {display.dir ? <span className="ch-detail-dir">{display.dir}</span> : null}
         </span>
         <ChangeDelta add={addition} del={deletion} />

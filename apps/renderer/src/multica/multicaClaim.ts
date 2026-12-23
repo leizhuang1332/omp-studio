@@ -260,7 +260,6 @@ export interface ClaimBriefOptions {
 
 const DESCRIPTION_LIMIT = 6_000;
 const COMMENT_LIMIT = 1_500;
-const clip = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit)}…` : text;
 
 /** Mention links become plain names: the brief is text to read, never something that enqueues an agent. */
 const withoutMentionLinks = (text: string) => text.replace(/\[([^\]]+)\]\(mention:\/\/[^)]*\)/gu, "$1");

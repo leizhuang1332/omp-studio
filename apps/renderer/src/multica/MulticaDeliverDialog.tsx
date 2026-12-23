@@ -147,7 +147,7 @@ export function MulticaDeliverDialog({ client, binding, onClose, onIssueChanged 
 
   const [issue, setIssue] = useState<MulticaIssueSummary>();
   const [issueState, setIssueState] = useState<"loading" | "ready" | "failed">("loading");
-  const [comments, setComments] = useState<readonly MulticaComment[]>();
+  const [, setComments] = useState<readonly MulticaComment[]>();
   const [commentsState, setCommentsState] = useState<"loading" | "ready" | "failed">("loading");
   const [me, setMe] = useState<string>();
 

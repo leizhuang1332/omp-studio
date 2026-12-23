@@ -71,7 +71,7 @@ afterEach(() => {
 it("lists repositories from the bridge with both addresses", async () => {
   installBridge();
   mount();
-  const list = await screen.findByRole("list", { name: "仓库列表" });
+  await screen.findByRole("list", { name: "仓库列表" });
   const order = getRow("order-center");
   expect(order.textContent).toContain("ssh://git@host/o/order-center.git");
   expect(order.textContent).toContain("https://host/o/order-center.git");
@@ -178,7 +178,7 @@ it("shows an empty pool honestly", async () => {
 });
 
 it("keeps import available while the store reports a read error", async () => {
-  const bridge = installBridge({ list: vi.fn(async () => { throw new Error("repos.yaml 第 3 行格式错误"); }) });
+  installBridge({ list: vi.fn(async () => { throw new Error("repos.yaml 第 3 行格式错误"); }) });
   mount();
   expect((await screen.findByRole("alert")).textContent).toContain("repos.yaml 第 3 行格式错误");
   expect((screen.getByRole("button", { name: "导入 YAML" }) as HTMLButtonElement).disabled).toBe(false);

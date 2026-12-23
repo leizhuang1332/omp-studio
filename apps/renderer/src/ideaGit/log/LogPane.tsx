@@ -2,7 +2,6 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { IdeaGitLogPage, IdeaGitRepositoryUnit } from "../../../../desktop/src/idea-git-shared";
 import { useSurfaceDocument } from "../../dock/SurfaceContext";
-import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { commitDateLabel } from "./commitDate";
 import { parseDecorations } from "./decorations";

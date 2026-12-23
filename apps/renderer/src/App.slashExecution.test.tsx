@@ -11,8 +11,6 @@ import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 import { setSlashUiIntent, takeSlashUiIntent } from "./workbench/slashUiIntent";
 
 const clients: StudioClientImpl[] = [];
-const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
-const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
 afterEach(async () => {
   cleanup();
   window.dispatchEvent(new Event("pagehide"));
@@ -23,8 +21,6 @@ afterEach(async () => {
   __resetAppSettingsForTests(null);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  if (rangeRects) Object.defineProperty(Range.prototype, "getClientRects", rangeRects); else Reflect.deleteProperty(Range.prototype, "getClientRects");
-  if (rangeBounds) Object.defineProperty(Range.prototype, "getBoundingClientRect", rangeBounds); else Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
 });
 
 type CommandRequest = ClientCommandRequest<CommandName>;
@@ -146,8 +142,6 @@ async function mountApp(harness: ReturnType<typeof createHarness>) {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".app-body") ? 1440 : 640; });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) { return new DOMRect(0, 0, this.matches(".app-body") ? 1440 : 640, 760); });
   vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 640, 760)] as unknown as DOMRectList);
-  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [] });
-  Object.defineProperty(Range.prototype, "getBoundingClientRect", { configurable: true, value: () => new DOMRect() });
   render(<App client={harness.client} />);
   await waitFor(() => expect(document.querySelector("#composerInput")).not.toBeNull());
   const expandSidebar = screen.queryByRole("button", { name: "Expand Sidebar" });
@@ -324,9 +318,11 @@ it("opens /local notes.md in the native file window rather than invoking a Runti
   const harness = createHarness();
   await mountApp(harness);
   await executeFrom("Composer", "local", "notes.md");
-  await waitFor(() => expect(harness.calls.some(request => request.commandName === "resource.local.open" && (request.input as { uri?: string }).uri === "local://notes.md")).toBe(true));
+  await act(async () => { await vi.dynamicImportSettled(); });
   const editor = await screen.findByRole("textbox", { name: "Local file content" });
-  expect(editor.textContent).toContain("Native file: local://notes.md");
+  await waitFor(() => expect(editor.textContent).toContain("Native file: local://notes.md"));
+  const opened = harness.calls.filter(request => request.commandName === "resource.local.open");
+  expect(opened.map(request => (request.input as { uri: string }).uri)).toEqual(["local://notes.md"]);
   expect(harness.calls.some(request => request.commandName === "operator.invoke" || request.commandName === "core.prompt")).toBe(false);
 });
 

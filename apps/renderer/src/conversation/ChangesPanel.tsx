@@ -1,6 +1,8 @@
+import { DiffDisplayMode, type ChangesDiffLine } from "../review/DiffLine";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChunkedRows } from "./textChunks";
-import { GIT_STATUS_META, gitStatusLabel, type TreeGitStatus } from "../git/treeStatus";
+import { ReviewRows } from "../review/ReviewRows";
+import type { TreeGitStatus } from "../git/treeStatus";
+import { GitStatusBadge } from "../git/GitStatusBadge";
 import { Icon } from "../icons";
 import { fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
 import { splitDisplayPath } from "./filePathMeta";
@@ -12,17 +14,14 @@ import { SelectiveCommitButton } from "../commit/SelectiveCommitLauncher";
 /** From this body width the panel reads like a review page: file list beside one file's diff. */
 const CHANGES_WIDE_MIN = 820;
 
-export type ChangesDiffLine =
-  | { readonly kind: "row"; readonly mark: "+" | "-" | " "; readonly oldLn: string; readonly newLn: string; readonly text: string }
-  | { readonly kind: "collapse"; readonly label: string };
-
 export type ChangesDiffHunk = {
   readonly hunkLabel: string;
   readonly lines: readonly ChangesDiffLine[];
   /** Observed Bash/Eval changes stay attributed to the actual invoking call. */
   readonly toolCallId?: string;
   readonly parentToolCallId?: string;
-  readonly operation?: "create" | "update" | "delete";
+  readonly operation?: "create" | "update" | "delete" | "move";
+  readonly sourcePath?: string;
 };
 
 export type ChangesDiffFile = {
@@ -45,25 +44,14 @@ export type ChangesTurnOption = {
 };
 
 function observedFileStatus(file: ChangesDiffFile): TreeGitStatus | undefined {
-  const operation = file.hunks.at(-1)?.operation;
+  const operation = file.hunks.findLast(hunk => hunk.operation && hunk.operation !== "update")?.operation ?? file.hunks.at(-1)?.operation;
+  if (operation === "move") return "renamed";
   return operation === "delete" ? "deleted" : operation === "create" ? "added" : operation === "update" ? "modified" : undefined;
 }
 
 function PartialEditBadge() {
   const { resolvedLanguage } = useI18n();
   return <span className="ch-partial-tag"><Icon name="alert-c" extra="sm" />{resolvedLanguage === "zh" ? "部分完成" : "Partial"}</span>;
-}
-
-export function FileStat({ status }: { status: TreeGitStatus | undefined }) {
-  const { resolvedLanguage } = useI18n();
-  if (!status) return null;
-  const meta = GIT_STATUS_META[status];
-  return (
-    <span className={`fstat ${meta.className}`}>
-      <span aria-hidden="true">{meta.letter}</span>
-      <span className="sr-only"> {gitStatusLabel(status, resolvedLanguage === "zh")}</span>
-    </span>
-  );
 }
 
 export function ChangeCountHint({ file }: { file: Pick<ChangesDiffFile, "linesUnknown" | "replacements"> }) {
@@ -85,62 +73,6 @@ export function ChangeDelta({ add, del }: { add: number; del: number }) {
   );
 }
 
-export function DiffLine({ line, split, kind, current, edge, changeStart, onClick }: {
-  line: ChangesDiffLine;
-  split: boolean;
-  /** 原始差异行的类型（`add` / `delete` / `context`）：差异导航和测试用。 */
-  kind?: string | undefined;
-  /** 差异导航用：这一行属于选中的那一处差异。 */
-  current?: boolean | undefined;
-  /** `top` / `bottom`：这一处差异的头一行、末一行。 */
-  edge?: string | undefined;
-  /** 这一处差异的第一行：差异导航滚到它。 */
-  changeStart?: number | undefined;
-  onClick?: (() => void) | undefined;
-}) {
-  if (line.kind === "collapse") {
-    return <div className="dl collapse"><Icon name="chevron-ud" extra="sm" /> {line.label}</div>;
-  }
-  const cls = line.mark === "+" ? "add" : line.mark === "-" ? "del" : "";
-  const mark = line.mark === "+" ? "+" : line.mark === "-" ? "−" : " ";
-  const props = {
-    "data-kind": kind,
-    "data-current": current ? "" : undefined,
-    "data-edge": edge,
-    "data-change-start": changeStart,
-    onClick,
-  };
-  if (split) {
-    const left = line.mark !== "+"
-      ? <div className="half"><span className="ln">{line.oldLn}</span><span className="lc">{line.text}</span></div>
-      : <div className="half"><span className="ln" /><span className="lc" /></div>;
-    const right = line.mark !== "-"
-      ? <div className="half"><span className="ln">{line.newLn}</span><span className="lc">{line.text}</span></div>
-      : <div className="half"><span className="ln" /><span className="lc" /></div>;
-    return <div className={`dl ${cls}`} {...props}>{left}{right}</div>;
-  }
-  return (
-    <div className={`dl ${cls}`} {...props}>
-      <span className="ln">{line.oldLn}</span>
-      <span className="ln">{line.newLn}</span>
-      <span className="dm" aria-hidden="true">{mark}</span>
-      <span className="lc">{line.text}</span>
-    </div>
-  );
-}
-
-export function DiffDisplayMode({ split, onSplit }: { split: boolean; onSplit: (next: boolean) => void }) {
-  const { t } = useI18n();
-  return <span className="seg" role="radiogroup" aria-label={t("changes.diffDisplayMode")}>
-    <button type="button" role="radio" aria-checked={!split} aria-label={t("changes.unifiedDiff")} data-tip={t("changes.unified")} className={split ? "" : "active"} onClick={() => onSplit(false)}>
-      <Icon name="rows" extra="sm" />
-    </button>
-    <button type="button" role="radio" aria-checked={split} aria-label={t("changes.splitDiff")} data-tip={t("changes.split")} className={split ? "active" : ""} onClick={() => onSplit(true)}>
-      <Icon name="columns" extra="sm" />
-    </button>
-  </span>;
-}
-
 /** `bare`: the wide detail pane shows the truncation chip in its own header. */
 function FileDiff({ file, split, bare = false }: { file: ChangesDiffFile; split: boolean; bare?: boolean }) {
   const { t, resolvedLanguage } = useI18n();
@@ -150,23 +82,18 @@ function FileDiff({ file, split, bare = false }: { file: ChangesDiffFile; split:
     <div className={`ch-file-diff diff-scroll${split ? " diff-split" : ""}`}>
       <div className="ch-file-diff-inner">
         {file.truncated && !bare ? <span className="chip gray xs">{t("changes.truncated")}</span> : null}
-        {lines.length === 0 ? (
+        {!lines.length && !file.hunks.some(hunk => hunk.operation === "move") ? (
           <div className="ch-file-diff-empty">{deleted ? (resolvedLanguage === "zh" ? "文件已删除，差异预览已省略。" : "The file was deleted; its diff preview was omitted.") : t("changes.noDiffToShow")}</div>
         ) : (
           file.hunks.map((hunk, hunkIndex) => (
             <div className="ch-file-hunk" key={`${file.file}-${hunkIndex}`} data-tool-call-id={hunk.toolCallId} data-parent-tool-call-id={hunk.parentToolCallId}>
               <div className="diff-head-row">{hunk.hunkLabel}</div>
-              <ChunkedRows
-                count={hunk.lines.length}
-                chunkClassName="cv-chunk-rows"
-                renderRow={(lineIndex) => (
-                  <DiffLine
-                    key={`${file.file}-${hunkIndex}-${lineIndex}`}
-                    line={hunk.lines[lineIndex]!}
-                    split={split}
-                  />
-                )}
-              />
+              {hunk.operation === "move" && <div className="ch-move-path">
+                <Icon name="arrow-r" extra="sm" />
+                {hunk.sourcePath ? <code>{hunk.sourcePath} → {file.file}</code>
+                  : resolvedLanguage === "zh" ? "文件已移动" : "File moved"}
+              </div>}
+              <ReviewRows rows={hunk.lines} split={split} path={file.file} originalPath={hunk.sourcePath} />
             </div>
           ))
         )}
@@ -269,6 +196,7 @@ export function ChangesPanel({
   return (
     <div className={`changes-panel${wide ? " is-wide" : ""}`} ref={rootRef}>
       <div className="ch-toolbar">
+        <span className="chip gray xs">{resolvedLanguage === "zh" ? "Agent 变更" : "Agent changes"}</span>
         <TurnPicker turns={turns} turnId={turnId} onTurnChange={onTurnChange} />
         {demo === true && marks ? <span className="chip gray xs">{t("common.demo")}</span> : null}
         <span className="spacer" />
@@ -313,7 +241,7 @@ export function ChangesPanel({
                 </span>
                 <span className="ch-file-meta">
                   <span className="ch-file-name">{display.name}</span>
-                  <FileStat status={observedFileStatus(file)} />
+                  <GitStatusBadge status={observedFileStatus(file)} />
                   {file.partial ? <PartialEditBadge /> : null}
                   {display.dir ? <span className="ch-file-dir">{display.dir}</span> : null}
                 </span>
@@ -383,7 +311,7 @@ function ChangesBrowser({ files, expanded, split }: { files: readonly ChangesDif
               <span className="ch-row-icon" aria-hidden="true"><Icon name={iconNameFor(rowType, row.name)} extra="sm" /></span>
               <span className="ch-browser-copy">
                 <span className="ch-browser-name">{row.name}</span>
-                <FileStat status={observedFileStatus(file)} />
+                <GitStatusBadge status={observedFileStatus(file)} />
                 {file.partial ? <PartialEditBadge /> : null}
                 {row.dir ? <span className="ch-browser-dir">{row.dir}</span> : null}
               </span>
@@ -397,7 +325,7 @@ function ChangesBrowser({ files, expanded, split }: { files: readonly ChangesDif
           <span className="ch-row-icon" aria-hidden="true"><Icon name={iconNameFor(ftype, display.name)} /></span>
           <span className="ch-detail-title">
             <span className="ch-detail-name">{display.name}</span>
-            <FileStat status={observedFileStatus(selected)} />
+            <GitStatusBadge status={observedFileStatus(selected)} />
             {display.dir ? <span className="ch-detail-dir">{display.dir}</span> : null}
           </span>
           <ChangeCountHint file={selected} /><ChangeDelta add={selected.add} del={selected.del} />

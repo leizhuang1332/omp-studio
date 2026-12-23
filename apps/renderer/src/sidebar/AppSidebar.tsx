@@ -37,8 +37,6 @@ import { AppMenu } from "../workbench/menus";
 import { ExplorerCloneInto } from "./ExplorerCloneInto"; // [fork-seam] fork 自有，见 doc/fork-seams.md
 import { REPO_POOL_SETTINGS_EVENT } from "../repoPool/settingsIntent"; // [fork-seam] fork 自有「克隆到此处」打开仓库池设置，见 doc/fork-seams.md
 
-const noSelectionSubscription = () => () => {};
-
 import { useShellProps } from "../conversationWorkspace/shellBridge";
 import { ConversationDirectory } from "./directory/ConversationDirectory";
 import type { DirectoryActions } from "./directory/view";

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { MODEL_THINKING_MODES, modelParameterValues, thinkingForRoleModel, clampRoleThinking, type ModelCatalogDocument, type ModelThinkingConfig } from "@omp-studio/client-contract";
+import { MODEL_THINKING_MODES, thinkingForRoleModel, clampRoleThinking, type ModelCatalogDocument, type ModelThinkingConfig } from "@omp-studio/client-contract";
 import { createModelCatalogService, resolveModelAdaptation, decodeModelCatalog, MODEL_CATALOG_URL } from "../src/model-adaptation.js";
 import {
   MODELS_DEV_CATALOG_URL,
@@ -109,6 +109,7 @@ test("models.dev and OpenRouter converters map multimodal, pricing, and API-appr
     reasoning: true,
     thinkingConfig: { mode: "anthropic-budget-effort", efforts: ["low", "medium", "high", "max"] },
     image: true,
+    audio: false,
     tools: true,
     cost: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
   });
@@ -194,7 +195,7 @@ test("startup sync falls back across sources, respects staleness cooldown, and s
             name: "Claude Fresh 1",
             context_length: 1000000,
             top_provider: { max_completion_tokens: 64000 },
-            architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] },
+            architecture: { input_modalities: ["text", "image", "audio"], output_modalities: ["text"] },
             supported_parameters: ["tools", "reasoning"],
             pricing: { prompt: "0.000003", completion: "0.000015" },
             reasoning: { mandatory: true, supported_efforts: ["low", "medium", "high"], default_effort: "medium" },
@@ -204,7 +205,7 @@ test("startup sync falls back across sources, respects staleness cooldown, and s
             name: "Claude Manual 1",
             context_length: 1000000,
             top_provider: { max_completion_tokens: 64000 },
-            architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] },
+            architecture: { input_modalities: ["text", "image", "audio"], output_modalities: ["text"] },
             supported_parameters: ["tools"],
             pricing: { prompt: "0.00001", completion: "0.00005" },
           },
@@ -236,7 +237,7 @@ test("startup sync falls back across sources, respects staleness cooldown, and s
   assert.equal(relayModels[0]!.contextWindow, 150000);
   assert.equal(relayModels[0]!.maxTokens, 64000);
   assert.equal(relayModels[0]!.reasoning, true);
-  assert.deepEqual(relayModels[0]!.input, ["text", "image"]);
+  assert.deepEqual(relayModels[0]!.input, ["text", "image", "audio"]);
   assert.deepEqual(relayModels[0]!.cost, { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 });
   assert.deepEqual(relayModels[0]!.thinking, { mode: "anthropic-adaptive", efforts: ["low", "medium", "high"], defaultLevel: "medium", requiresEffort: true });
 

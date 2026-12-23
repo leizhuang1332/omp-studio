@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { ActionId, ActionRepository, ActionTarget, ActionValues } from "./operations";
+import type { ActionId, ActionTarget, ActionValues } from "./operations";
 
 export interface ActionsApi {
   /**

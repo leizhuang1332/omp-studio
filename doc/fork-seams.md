@@ -56,6 +56,24 @@
 
 根 `package.json` 的 `electron ^45.6.2` 与 `apps/desktop` 的 `electron ^43.8.8` 仍并存，本次未改，需要单独决定统一版本。
 
+### 同步记录（2026-12-23，0.2.21 / 上游 `5950813f`）
+
+上游包含 0.2.20、0.2.21、OMP 19.8.2（vendor `e3b95344`）、Electron 45.8.2 与文件工作台。本次 12 个文本冲突按「保留 fork 改动且尽量跟上游结构」处理：
+
+- `package.json` / `apps/desktop/package.json` / `package-lock.json`：采用上游 0.2.21 版本与依赖；`apps/desktop` 保留 `yaml ^2.9.0`；根级 `electron` 删除（上游架构检查新增 `root declares electron`，Electron 由 `apps/desktop` 的 `^45.8.2` 提供）；锁文件由 `npm install --package-lock-only` 重生成。
+- `apps/desktop/src/git-process.ts`：保留 fork 的 `settle()` 与进程选项，同时接纳上游 `overflow` 流类型和 `HostProcessError.stream`。
+- `apps/desktop/src/remote/wire.ts`：同时保留上游 `FrameSizeError` 文件超限响应和 fork 的 plain-object 错误消息提取。
+- `apps/renderer/src/conversation/ChangesPanel.tsx`：采用上游 `ReviewRows` / `GitStatusBadge` 重构；fork 的 IdeaGit 导航 props 迁到共享 `review/DiffLine.tsx`；`DiffView` / `DiffDialog` 改用共享模块；`DiffDialog` 的状态徽章改为 `ideaGit/details/StatusBadge.tsx`（满足 `architecture.md` 禁止项 1，不 import 上游 Git 面板）。
+- `apps/renderer/src/conversationWorkspace/model.ts`：采用上游 `WindowSnapLayout` / `../dock/snap`，保留 `multica` 路由。
+- `apps/renderer/src/workbench/WorkbenchCanvas.tsx`：保留搜索、Multica 与 IdeaGit 接缝，采用上游 `files/formats`、`files/references` 拆分。
+- `packages/studio-host/src/command-arbiter.ts`：保留 `delivery.summarize`，加入上游 `btw.history.steer`；Precise 模式分支自动保留。
+- `omp-patch/overlay/.../bridge-server.ts` 与 `patches/series.json`：采用上游 Runtime 改动；patchset 保留 fork 连续编号，由 `omp:patches:regen` 从 `studio.40` 递增到 `studio.41`（vendor 同步到 `e3b95344` 后 apply/regen）。
+- `doc/feature-index.md`：采用上游表格与 `GitStatusBadge` 更新，保留 fork 行。
+- 上游 `tsconfig.base.json` 开启 `noUnusedLocals`；清理 fork 文件里 30 处未使用导入/变量/私有字段（其中 IdeaGit 图测试的空窗口循环补上 `graph.window(offset, count)`）。
+- 自动合并把 fork 原先在 `[Unreleased]` 的 CHANGELOG 条目并进了 `[0.2.19]`，已移回顶部 `[Unreleased]`。
+
+验证：`node scripts/check.mjs --fast`、`node scripts/check.mjs --production`（`test:runtime-installer` 一次临时文件锁抖动，重跑 `--only runtime-installer` 通过）、fork desktop 139 项、fork renderer 326 项、`protocol:sync:check`、`test:tooling`（179 pass / 1 skip，需设 `BUN_EXE`）通过。`omp:verify:patches` 在本机停在 `studio-18180-workers.test.ts` 的 `worker pause mirror` 超时；把 5 个 fork overlay 差异换回上游原文件后同样复现，判定为上游 19.8.2 在本机 Windows / Bun 1.4.4/1.4.5 的 worker 暂停镜像时序问题。
+
 ## Explorer「克隆到此处」
 
 把远程仓库克隆到当前项目选中的目录下（没选中目录 = 项目根），不注册成新项目。

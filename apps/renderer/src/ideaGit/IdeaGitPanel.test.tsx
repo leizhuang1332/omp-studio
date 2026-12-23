@@ -313,7 +313,7 @@ it("resizes the panes from the handles between them, and remembers the sizes", a
 
   // 差异对话框默认并排；在里面换成统一查看器，也记在这里，下次打开还是统一。
   fireEvent.click(screen.getAllByRole("treeitem").find(element => element.textContent?.includes("package.json"))!);
-  const diff = await screen.findByRole("dialog", { name: "差异" });
+  await screen.findByRole("dialog", { name: "差异" });
   flush(); flush();
   await waitFor(() => expect(document.querySelector(".idea-git-diff-scroll.diff-split")).not.toBeNull());
   fireEvent.click(screen.getByRole("radio", { name: "上下对照" }));

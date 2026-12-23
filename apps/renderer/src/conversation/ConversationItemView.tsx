@@ -1,3 +1,5 @@
+import { LiveUsage } from "../media/LiveUsage";
+import { ReplyUsage } from "./ReplyUsage";
 import { BlockExpansionActions } from "../content/blocks/TruncatedBlockBar";
 import { useBlockHydrationController } from "../content/blocks/blockHydrationController";
 import type { OmittedField } from "../content/blockReader";
@@ -12,9 +14,9 @@ import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { useAppSettings, type ToolActivityDetail } from "../settings/appSettings";
 import { useI18n } from "../i18n";
 import { BatchChain, type ChainItem } from "./BatchChain";
-import { TruncationMark } from "./ToolBody";
+import { TruncationMark } from "./tools/primitives";
 import { ContentContinuation, MessagePreset, TruncatedBlockBar } from "../content";
-import { omittedFields as fieldsForBlock } from "./conversationViewModel";
+import { MAX_CHAIN_ITEMS, omittedFields as fieldsForBlock } from "./conversationViewModel";
 import { ContentView, UserContentView, type CopyRichMessage } from "../content";
 import type { SubagentHubTarget } from "./subagentMeta";
 import type { ThinkView } from "./tools/registry";
@@ -24,6 +26,8 @@ import { compactRuleLabel, compactSummaryFoldable } from "./compactSummary";
 import type { AssistantSegment, TimelineRow } from "./conversationViewModel";
 import { SubmissionAction, SubmissionProgress } from "../composer/SubmissionProgress";
 import { AssistantArrival, UserArrival } from "./messageMotion";
+import { UserBubbleFold } from "./UserBubbleFold";
+import type { UserBubbleMemory } from "./userBubbleMemory";
 import { afterConversationLayoutChange, beforeConversationLayoutChange } from "./conversationReflow";
 
 type UserRow = Extract<TimelineRow, { type: "user" }>;
@@ -548,6 +552,8 @@ function renderAssistantSegments(
           }
           if (toolActivity !== "hidden") {
             flushThink();
+            // A single assistant message may itself contain a large batch.
+            if (items.length >= MAX_CHAIN_ITEMS) flushChain(false);
             items.push({ kind: "tool", tool, round });
           }
         }
@@ -571,6 +577,8 @@ export type AssistantRunEntry = {
 /** Render one visual assistant response for all assistant rows in a turn. */
 function AssistantRunViewInner({
   entries,
+  continued = false,
+  continues = false,
   sessionId,
   expandAll = false,
   tail = true,
@@ -582,6 +590,8 @@ function AssistantRunViewInner({
   ...treeActions
 }: ConversationTreeActionsProps & {
   entries: readonly AssistantRunEntry[];
+  continued?: boolean;
+  continues?: boolean;
   sessionId?: string;
   expandAll?: boolean;
   tail?: boolean;
@@ -636,7 +646,7 @@ function AssistantRunViewInner({
     ...(sessionId === undefined ? {} : { sessionId }),
   } as const;
   const process = entries.every((entry) => entry.row.presentation === "process");
-  const gallery = entries.length === 1 && expandAll && !hasAssistantText(segments);
+  const gallery = !continued && !continues && entries.length === 1 && expandAll && !hasAssistantText(segments);
   const changes = entries.map((entry) => entry.fileChanges === undefined || entry.fileChanges.length === 0 ? null : (
     <TurnChanges
       key={`changes-${entry.row.itemId}`}
@@ -682,23 +692,24 @@ function AssistantRunViewInner({
   }
   if (process && orphanBranchActions.length === 0 && segments.length === 0 && errors.every((entry) => entry === null) && changes.every((entry) => entry === null) && plans.every((entry) => entry === null)) return null;
   return (
-    <AssistantArrival className={`ev ev-assistant${process ? " ev-process" : ""}`} itemId={first.row.itemId}>
+    <AssistantArrival className={`ev ev-assistant${process || continues ? " ev-process" : ""}`} itemId={first.row.itemId}>
       {/* A live run shows its head from its first block: adding it when the
           first message is saved pushed everything below it down. */}
-      <div className="ev-head">
+      {continued ? <AssistantStatus status={last.row.status} /> : <div className="ev-head">
         <span className="who"><span className="role-badge a">π</span>OMP</span>
         <span className="muted">{formatTime(first.row.createdAt)}</span>
         <AssistantStatus status={last.row.status} />
-      </div>
+      </div>}
       {renderAssistantSegments(segments, {
         ...(expandAll === true && !process ? { expandAll: true } : {}),
         /* liveTail 语义：轮次还在进行（streaming，或 item 已落盘但 turnOpen——
            两次模型请求之间的间隔）时尾链保持展开，直到下一条正文出现或轮次结束。 */
         ...((last.row.status === "streaming" || last.row.turnOpen === true) && tail ? { liveTail: true } : {}),
         ...displayOptions,
-        ...(!process && last.row.status !== "streaming" ? { allowCopy: true } : {}),
+        ...(!continues && !process && last.row.status !== "streaming" ? { allowCopy: true } : {}),
       })}
       {continuations}{orphanBranchActions}
+      <ReplyUsage entries={entries} />
       {errors}
       {plans}
       {changes}
@@ -725,6 +736,7 @@ function AssistantRunViewInner({
 }
 
 export const AssistantRunView = memo(AssistantRunViewInner, (previous, next) => {
+  if (previous.continued !== next.continued || previous.continues !== next.continues) return false;
   if (previous.expandAll !== next.expandAll || previous.tail !== next.tail || previous.demo !== next.demo || previous.sessionId !== next.sessionId) return false;
   if (previous.onReviewChanges !== next.onReviewChanges || previous.onInspectSubagent !== next.onInspectSubagent || previous.liveAgents !== next.liveAgents) return false;
   if (previous.retryTurn?.disabled !== next.retryTurn?.disabled || previous.retryTurn?.reason !== next.retryTurn?.reason) return false;
@@ -799,6 +811,12 @@ function CompactionRule({ item }: { item: Extract<TimelineRow, { type: "compacti
   );
 }
 
+function noticeLabel(row: Extract<TimelineRow, { type: "extension" }>, zh: boolean) {
+  if (row.forwardedBy) return `${row.forwardedBy === "btw" ? "BTW" : "Live"} → ${zh ? "主会话" : "main"}`;
+  if (row.asyncNotify) return zh ? "后台输出通知" : "Background output";
+  return zh ? "扩展通知" : "Extension notice";
+}
+
 export const ConversationItemView = memo(function ConversationItemView({
   row,
   sessionId,
@@ -818,6 +836,7 @@ export const ConversationItemView = memo(function ConversationItemView({
   planBind,
   planLink,
   advisorOpen,
+  bubbleMemory,
   onToggleAdvisor,
   ...treeActions
 }: ConversationTreeActionsProps & {
@@ -840,13 +859,29 @@ export const ConversationItemView = memo(function ConversationItemView({
   planBind?: RowPlanBind;
   planLink?: PlanCreatedLink;
   advisorOpen?: boolean;
+  bubbleMemory?: UserBubbleMemory;
   onToggleAdvisor?: (itemId: string, defaultOpen: boolean) => void;
 }) {
   const { settings: appSettings } = useAppSettings();
   const { resolvedLanguage } = useI18n();
   if (row.type === "advisor") return <AdvisorMessage row={row} {...(advisorOpen === undefined ? {} : { open: advisorOpen })} {...(onToggleAdvisor === undefined ? {} : { onToggle: onToggleAdvisor })} />;
+  if (row.type === "extension" && row.liveNotice) {
+    const notice = row.liveNotice;
+    const zh = resolvedLanguage === "zh";
+    const human = notice.kind === "speech" && notice.speaker === "user";
+    return <div className="ev ev-extension ev-live" data-item-id={row.itemId} data-speaker={human ? "user" : "assistant"}>
+      <div className="ev-head">
+        <Icon name={human ? "mic" : "speaker"} extra="sm" />
+        <span className="who">{notice.kind === "usage" ? "Live" : human ? (zh ? "你 · 语音" : "You · Voice") : (zh ? "语音助手" : "Voice assistant")}</span>
+        <span>{formatTime(row.createdAt)}</span>
+        {notice.kind === "speech" && <MessageCopyButton text={row.text} />}
+      </div>
+      {notice.kind === "usage" ? <LiveUsage usage={notice.usage} /> : <div className="ev-live-text">{row.text}</div>}
+      {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
+    </div>;
+  }
   if (row.type === "extension") return <div className="ev ev-extension" data-item-id={row.itemId}>
-    <div className="ev-head"><span className="who">{row.asyncNotify ? resolvedLanguage === "zh" ? "后台输出通知" : "Background output" : resolvedLanguage === "zh" ? "扩展通知" : "Extension notice"}</span>{row.excludeFromContext && <span className="chip gray xs ev-context-excluded" data-tip={resolvedLanguage === "zh" ? "这条消息只显示在界面里，模型看不到" : "Shown here only. The model does not see this message."}><Icon name="eye-off" extra="xs" />{resolvedLanguage === "zh" ? "仅界面可见" : "UI only"}</span>}<span>{formatTime(row.createdAt)}</span></div>
+    <div className="ev-head"><span className="who">{noticeLabel(row, resolvedLanguage === "zh")}</span>{row.excludeFromContext && <span className="chip gray xs ev-context-excluded" data-tip={resolvedLanguage === "zh" ? "这条消息只显示在界面里，模型看不到" : "Shown here only. The model does not see this message."}><Icon name="eye-off" extra="xs" />{resolvedLanguage === "zh" ? "仅界面可见" : "UI only"}</span>}<span>{formatTime(row.createdAt)}</span></div>
     <MessageBody text={row.text} omittedFields={row.omittedFields} historical={row.historical === true} copyText={row.text} {...(row.atomReferences === undefined ? {} : { atomReferences: row.atomReferences })} {...(sessionId === undefined ? {} : { sessionId })} />
     {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
   </div>;
@@ -878,6 +913,9 @@ export const ConversationItemView = memo(function ConversationItemView({
           status: <SubmissionProgress id={row.requestId} />, cancelAction: <SubmissionAction id={row.requestId} />,
         })}
         historical={full || row.historical === true}
+        {...(bubbleMemory && { wrapBody: content => (
+          <UserBubbleFold memory={bubbleMemory} row={row}>{content}</UserBubbleFold>
+        ) })}
         magicKeywords
         {...(full || row.doc === undefined ? {} : { doc: row.doc })}
         {...(full || row.richText === undefined ? {} : { richText: row.richText })}

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { IdeaGitDiff } from "../../../../desktop/src/idea-git-shared";
-import { DiffLine, type ChangesDiffLine } from "../../conversation/ChangesPanel";
+import { DiffLine, type ChangesDiffLine } from "../../review/DiffLine";
 import { ChunkedRows } from "../../conversation/textChunks";
 import { useSurfaceDocument } from "../../dock/SurfaceContext";
 import { useI18n } from "../../i18n";

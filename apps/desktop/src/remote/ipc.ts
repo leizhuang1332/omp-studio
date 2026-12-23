@@ -1,6 +1,7 @@
 import { IpcReads } from "../ipc-reads.js";
 import { randomUUID } from "node:crypto";
 import type { ClientContextScope, ClientEvent, ClientQueryRequest, ClientTransport, CommandName } from "@omp-studio/client-contract";
+import { toClientError } from "@omp-studio/host-client-api";
 import { parseClientCommandRequest, parseClientQueryRequest } from "@omp-studio/transport-desktop";
 import { listWslDistributions } from "./wsl.js";
 import { REMOTE_CHANNELS, remoteWorkspaceName, type RemoteConnectionProfile, type RemoteCredentials, type GatewaySelection } from "./shared.js";
@@ -156,7 +157,22 @@ export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnection
     const entry = contexts.get(String(contextId)); if (!entry || entry.id !== idOf(id)) return;
     contexts.delete(String(contextId)); entry.off(); await entry.transport.close();
   });
-  handle(REMOTE_CHANNELS.bootstrap, (id, contextId) => read(id, () => target(idOf(id), contextId).bootstrap()));
+  handle(REMOTE_CHANNELS.bootstrap, (id, contextId) => read(id, async () => {
+    const name = idOf(id);
+    const bootstrap = await target(name, contextId).bootstrap();
+    const wsl = typeof manager.profile === "function" && manager.profile(name).kind === "wsl";
+    const surface = bootstrap.surface && typeof bootstrap.surface === "object" ? bootstrap.surface : undefined;
+    return {
+      ...bootstrap,
+      surface: {
+        previewInput: false,
+        ...surface,
+        terminalAttach: true,
+        fileReveal: wsl,
+        openExternal: true,
+      },
+    };
+  }));
   forSender(REMOTE_CHANNELS.cancelQuery, (sender, id) => reads.cancel(sender, id));
   forSender(REMOTE_CHANNELS.query, (sender, id, request, contextId, readId) => {
     const name = idOf(id);
@@ -170,7 +186,12 @@ export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnection
     const transport = target(name, contextId);
     const command = parseClientCommandRequest(request);
     try { return { ok: true, accepted: await transport.command(command) }; }
-    catch (error) { return { ok: false, error: { code: error instanceof RemoteOperationError ? "UNAVAILABLE" : "OUTCOME_UNKNOWN", message: error instanceof Error ? error.message : desktopText("命令结果未知；未自动重发，请重新连接核对", "Command outcome is unknown; it was not resent — reconnect to verify") } }; }
+    catch (error) {
+      // Send a plain ClientError. Structured cloning an Error drops its custom code and reason.
+      if (error instanceof RemoteOperationError) return { ok: false, error: toClientError(error, "UNAVAILABLE") };
+      const message = error instanceof Error ? error.message : desktopText("命令结果未知；未自动重发，请重新连接核对", "Command outcome is unknown; it was not resent — reconnect to verify");
+      return { ok: false, error: { code: "OUTCOME_UNKNOWN", message } };
+    }
   });
   handle(REMOTE_CHANNELS.directories, (id, path) => read(id, remote => remote.transport.peer.request("directories", typeof path === "string" ? { path } : {})));
   handle(REMOTE_CHANNELS.register, async (id, path, name) => {

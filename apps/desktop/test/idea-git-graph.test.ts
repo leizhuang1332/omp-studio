@@ -201,6 +201,7 @@ test("IdeaGit returns the same rows from a window as from the whole graph, howev
   // 同一份图反复取窗口：推连线用的工作区是复用的，上一次留下的线不能混进这一次，上一行的位置也不能记串。
   const windows: readonly (readonly [number, number])[] = [[2, 2], [0, 6], [5, 1], [1, 4], [3, 10], [0, 1], [2, 2]];
   for (const [offset, count] of windows) {
+    graph.window(offset, count);
   }
   assert.deepEqual(graph.rows(3), whole.slice(0, 3));
   // 窗口之前的行只推位置；窗口第一行里的线要接得上它上面那一行的位置。

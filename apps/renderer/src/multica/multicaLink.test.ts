@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { GitRemoteRecord, MulticaLinkResource, MulticaLinksReadModel, MulticaLinkWriteInput, MulticaOperation, MulticaProjectLink, StudioClient } from "@omp-studio/client-contract";
+import type { GitRemoteRecord, MulticaLinkResource, MulticaLinksReadModel, MulticaOperation, MulticaProjectLink, StudioClient } from "@omp-studio/client-contract";
 import { detectLinkResource, findDuplicateProject, linkProject, multicaProjectUrl, MulticaLinkError, openIssueCount, retryLinkResources } from "./multicaLink";
 
 // A fake Host: every command gets a receipt; a receipt that holds an Error is a failed write.

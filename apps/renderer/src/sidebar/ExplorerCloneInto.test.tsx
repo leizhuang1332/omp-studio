@@ -217,7 +217,7 @@ it("keeps the dialog open with per-row errors when one repository fails while th
 });
 
 it("cancels every clone in flight and never starts the rest", async () => {
-  const { client, command, settle, listeners } = gitClientDouble();
+  const { client, command, settle } = gitClientDouble();
   const onCreated = vi.fn();
   installPool();
   mount(<ExplorerCloneInto client={client} workspaceId={workspaceId} parentPath="libs" onCreated={onCreated} />);

@@ -1,4 +1,5 @@
-import { composerDocToRichText, localizedAtomChipLabel, richTextToPlainCopy } from "./richTextAdapter";
+import type { RichTextPart } from "@omp-studio/studio-protocol";
+import { flattenRichText, localizedAtomChipLabel, richTextToPlainCopy, secretFields } from "./richText";
 import { nextGithubReference, serializeGithubReference } from "./githubReference";
 import { nextBrowserReference, serializeBrowserReference } from "./browserReference";
 import { gitCommitReferenceLabel, nextGitCommitReference, serializeGitCommitReference } from "./gitCommitReference";
@@ -44,6 +45,7 @@ export function serializeChip(chip: ComposerChip, imageIndex?: number): string {
   if (chip.atom?.type === "mention") return chip.atom.url;
   switch (chip.kind) {
     case "secret": return chip.secretAtom?.ephemeral ? "" : `@s:${chip.secretAtom?.id ?? chip.name ?? ""}`;
+    case "audio": return chip.atom?.type === "audio" ? `$$AUD${chip.atom.ref ?? chip.atom.n}$$` : chip.label;
     case "video": return chip.atom?.type === "video" ? `$$VID${chip.atom.ref ?? chip.atom.n}$$` : chip.path ? `@${quoteMentionPath(chip.path)}` : chip.label;
     case "paste": return chip.atom?.type === "paste" ? richTextToPlainCopy(chip.atom.content) : "";
     case "github": return chip.reference && chip.reference.kind !== "commit" && chip.reference.kind !== "browser" ? serializeGithubReference(chip.reference) : chip.label;
@@ -74,6 +76,42 @@ export function serializeChip(chip: ComposerChip, imageIndex?: number): string {
   }
 }
 
+export function composerDocToRichText(doc: ComposerDoc): readonly RichTextPart[] {
+  let image = 0, video = 0, audio = 0, paste = 0;
+  return doc.nodes.flatMap((node): RichTextPart[] => {
+    if (node.type === "text") return [node.value];
+    const chip = node.chip;
+    if (chip.kind === "mode") return [];
+    const sessionWire = sessionChipWire(chip);
+    if (sessionWire) return [sessionWire.kind === "native" ? sessionWire.atom : sessionWire.text];
+    if (chip.kind === "secret" && chip.secretAtom) {
+      return [{ type: "secret", ...secretFields(chip.secretAtom) }];
+    }
+    if (chip.kind === "image" && chip.image && !chip.path) {
+      image++;
+      const atom = chip.atom?.type === "image" ? chip.atom : undefined;
+      return [{ type: "image", n: image, ...(atom?.ref === undefined ? {} : { ref: atom.ref }), ...(atom?.dims ? { dims: atom.dims } : {}) }];
+    }
+    if (chip.atom) {
+      if (chip.atom.type === "audio") return [{ ...chip.atom, n: ++audio }];
+      if (chip.atom.type === "video") {
+        return [{ ...chip.atom, n: ++video, ...(chip.path && !chip.atom.link ? { link: chip.path } : {}) }];
+      }
+      if (chip.atom.type === "paste") {
+        return [{ ...chip.atom, n: ++paste }];
+      }
+      return [chip.atom];
+    }
+    if (chip.kind === "audio" && chip.path) return [{type: "audio", n: ++audio, link: chip.path}];
+    if (chip.kind === "video") return [{ type: "video", n: ++video, ...(chip.path ? { link: chip.path } : {}) }];
+    if (chip.kind === "paste") return [{ type: "paste", n: ++paste, content: [], wrapped: true }];
+    if (chip.kind === "model") return [{ type: "model", selector: chip.name ?? chip.label, name: chip.label }];
+    if (chip.kind === "skill") return [{ type: "skill", name: chip.name ?? chip.label, ...(chip.path ? { path: chip.path } : {}) }];
+    // Existing Studio references retain their stable serialized representation.
+    return [serializeChip(chip)];
+  });
+}
+
 export function serializeDoc(doc: ComposerDoc): { text: string; images: PromptImage[] } {
   const images: PromptImage[] = [];
   let text = "";
@@ -90,6 +128,27 @@ export function serializeDoc(doc: ComposerDoc): { text: string; images: PromptIm
     text += serializeChip(node.chip);
   }
   return { text, images };
+}
+
+/** BTW receives plain text and inline images. It does not resolve media tokens or load an image from @path. */
+export function sideQuestionInput(doc: ComposerDoc, zh: boolean) {
+  const nodes: ComposerNode[] = [];
+  for (const node of doc.nodes) {
+    if (node.type === "text" || node.chip.kind === "file" || node.chip.kind === "dir") {
+      nodes.push(node);
+      continue;
+    }
+    const { chip } = node;
+    if (chip.kind === "image" && chip.image) {
+      const { path: _path, ...inline } = chip;
+      nodes.push({ type: "chip", chip: inline });
+    } else if (chip.atom?.type === "paste" && flattenRichText(chip.atom.content).every(part => typeof part === "string" || part.type === "md")) {
+      nodes.push(node);
+    } else {
+      return { error: zh ? "BTW 只支持文字、文件路径和图片。请移除其他附件或引用后重试。" : "BTW supports text, file paths and images only. Remove other attachments or references and try again." };
+    }
+  }
+  return serializeDoc({ nodes });
 }
 
 export function snapshotFromDoc(doc: ComposerDoc): ComposerSnapshot {
@@ -349,12 +408,12 @@ export function chipCopyToken(chip: ComposerChip): string {
   return serializeChip(chip);
 }
 
-/** Join adjacent text nodes; drop empty text. Used after DOM reads. */
 /** The editable gap after a capsule is part of the draft, including before first mount. */
 export function needsEditingSpacer(chip: ComposerChip): boolean {
   return !["mode", "github", "git-commit", "browser", "session"].includes(chip.kind);
 }
 
+/** Join adjacent text nodes; drop empty text. Used after DOM reads. */
 export function normalizeDoc(doc: ComposerDoc): ComposerDoc {
   const nodes: Array<ComposerDoc["nodes"][number]> = [];
   for (const node of doc.nodes) {

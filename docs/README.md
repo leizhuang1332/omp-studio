@@ -27,6 +27,10 @@ Public documentation for OMP Studio.
 | [dictation.md](dictation.md) | 工作台与 BTW 语音输入、原生模式、麦克风配置和内存恢复 |
 | [btw.md](btw.md) | BTW 原生功能对齐、话题历史、图片、子代理与快捷键 |
 | [fonts.md](fonts.md) | Independent interface, terminal and output font preferences |
+| [releases/v0.2.21.md](releases/v0.2.21.md) | 0.2.21 文件编辑与冲突比较、选区加入对话、长消息阅读及平台下载 |
+| [reviews/v0.2.21-release-review.md](reviews/v0.2.21-release-review.md) | 0.2.21 发布审查、隔离临时目录后的验证结果与验收范围 |
+| [releases/v0.2.20.md](releases/v0.2.20.md) | 0.2.20 OMP 19.8.2、Electron 45.8.2、Precise/Aside/音频/Wrapped、WSL 文件操作与平台下载 |
+| [reviews/v0.2.20-release-review.md](reviews/v0.2.20-release-review.md) | 0.2.20 发布审查、macOS SDK 27.3 修复与验证范围 |
 | [releases/v0.2.19.md](releases/v0.2.19.md) | 0.2.19 本机模型网关、会话侧栏、工具输出与计划评审、平台下载 |
 | [reviews/v0.2.19-release-review.md](reviews/v0.2.19-release-review.md) | 0.2.19 发布审查、网关与打包验证范围 |
 | [releases/v0.2.18.md](releases/v0.2.18.md) | 0.2.18 工作树基准、原会话回退、指令与多图发送、平台下载 |
@@ -58,6 +62,8 @@ Public documentation for OMP Studio.
 | [reviews/v0.2.1-release-review.md](reviews/v0.2.1-release-review.md) | PR #25 / #26 / #28 审查、发布前验证与未覆盖范围 |
 | [releases/v0.1.11.md](releases/v0.1.11.md) | 0.1.11 发布页文案、三平台下载与升级说明 |
 | [releases/v0.1.10.md](releases/v0.1.10.md) | 0.1.10 发布页文案、三平台下载与升级说明 |
+| [migrations/omp-19.8.2.md](migrations/omp-19.8.2.md) | OMP 19.5.0 → 19.8.2 的功能、兼容边界和本地验收 |
+| [reviews/omp-19.8.2-feature-review.md](reviews/omp-19.8.2-feature-review.md) | 19.8.2-studio.1 功能对照、可复现的缺口与验收建议 |
 | [migrations/omp-18.13.2.md](migrations/omp-18.13.2.md) | 18.12.6 → 18.13.2 正式版本变化、完整 Runtime / GUI 迁移与无付费验收 |
 | [migrations/omp-19.0.1.md](migrations/omp-19.0.1.md) | OMP 19.0.1 Runtime、协议、工作台交互与验证记录 |
 | [migrations/omp-18.20.2.md](migrations/omp-18.20.2.md) | 18.19.0 → 18.20.2 分阶段迁移、同源 Runtime 与隔离验证范围 |
@@ -80,7 +86,8 @@ Public documentation for OMP Studio.
 | [performance-review-2026-10-29-round2.md](performance-review-2026-10-29-round2.md) | 第二轮综合审查：同 HEAD 复测、打包形态/GPU 软合成/6× 低配/动画 A/B、优化方案与门禁 |
 | [architecture.md](architecture.md) | Packages, Bridge, data rules |
 | [对话架构与维护指南](architecture/conversations/README.md) | 独立 Host、首发恢复、内容与工具投影、会话目录、计划评审，附设计和实测记录 |
-| [待实施方案](../doc/README.md#proposals) | Studio Connect 与 SSH / WSL 本机模型网关的设计原文，尚未交付 |
+| [文件工作台架构](architecture/file-workbench.md) | 语言识别、文档版本、磁盘变更、差异和选区的实现与验证记录 |
+| [架构方案](../doc/README.md#proposals) | 文件工作台设计原文、规划中的 Studio Connect 与 SSH / WSL 本机模型网关 |
 | [release-review.md](release-review.md) | 历史 Action 发布失败复盘、七道防坑准则与发布前审查清单 |
 | [releasing.md](releasing.md) | Version, changelog, tag, Windows installer, macOS build |
 | [updates.md](updates.md) | In-app updates on Windows and macOS: storage, trust, recovery |

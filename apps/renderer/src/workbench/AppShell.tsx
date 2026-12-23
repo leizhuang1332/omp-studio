@@ -1,3 +1,4 @@
+import { WrappedDialog } from "../usage/WrappedDialog";
 import { NEXT_MODE_KEY } from "../composer/turnSettings";
 import { supportsWorkbenchReads } from "../workbenchRead";
 import { CHAT_WORKSPACE_ID, type ChatSystemPromptConfig, type SessionKind } from "@omp-studio/client-contract";
@@ -19,7 +20,7 @@ import { useDockSelector, useDockEngine } from "../dock/DockContext";
 import { useDockMeters } from "../dock/panelMeters";
 import { DockViewMenu } from "../dock/DockMenus";
 import { locatePanel } from "../dock/model";
-import { type DockScope, type PanelId } from "../dock/types";
+import type { DockRegionId, DockScope, PanelId } from "../dock/types";
 import { DeferredPanel } from "../DeferredPanel";
 import { useModelConnection } from "../models/useModelConnection";
 import { useExecutionTarget, useExecutionTargets, useTargetMemory } from "../workspaces/ExecutionTargets";
@@ -29,7 +30,7 @@ import { SecondaryInteractionDeck } from "../deck/SecondaryInteractionDeck";
 import { useFormInteractionLifecycle } from "../deck/FormSession";
 import { AnnotationsProvider } from "../annotations/Annotations";
 import { BrowserRevealProvider, useLiveBrowserReopen } from "../browser/browserRevealContext";
-import { setCanvasIntent, setCapIntent, setModelConfigIntent, setSettingsIntent, setDiagnosticsIntent } from "../pageIntents";
+import { setCanvasIntent, setCapIntent, setMediaIntent, setModelConfigIntent, setSettingsIntent, setDiagnosticsIntent } from "../pageIntents";
 import { modelConfigHasUnsavedChanges } from "../models/modelConfigState";
 import { WorkbenchHealth } from "../WorkbenchHealth";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
@@ -47,7 +48,7 @@ import { snapshotFromText } from "../composer/serialize"; // [fork-seam] Multica
 import { applyTypography } from "../settings/typography";
 import { useWorkbenchLayout } from "../layout/useWorkbenchLayout";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
-import { layoutPanelForRegion, type DockRegion } from "../layout/workbenchLayout";
+import { layoutPanelForRegion } from "../layout/workbenchLayout";
 import { CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
 import type { CommandName, CommandInput, CommandResult, OperatorInvokeOutcome, OutboxEntry, SessionHistoryBranchSummary, SessionHistoryEntry, SessionHistoryReadModel, SessionId, StudioClient, ThreadId, StudioRuntimeSettingKey, StudioRuntimeSettingValue, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import type { ApprovalMode, OperatorStateSnapshot } from "@omp-studio/studio-protocol";
@@ -137,7 +138,6 @@ import { AppSidebar, SidebarFilesPanels } from "../sidebar/AppSidebar";
 import { AppTopbar } from "./AppTopbar";
 import { WorkbenchCanvas } from "./WorkbenchCanvas";
 import { launchDraftWorktree, WorktreeCancelled, type DraftWorktreeChoice } from "../workspaces/draftWorktreeLaunch";
-import { clampBottomHeight } from "./BottomPanelChrome";
 import { useSessionRename } from "../history/useSessionRename";
 import { bestSessionHistoryEntry, sessionHistoryEntryWithPatch, type SessionHistoryMetadataPatch } from "./historyMetadataSync";
 import { DeleteSessionDialog } from "../history/DeleteSessionDialog";
@@ -430,7 +430,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       key = createDraftId();
       composerDraftBook.deleteDraft(previousKey);
       if (current) {
-        mdi!.store.updateDocument(current.id, { ref: { ...current.ref, draftId: key, workspaceId }, title: draftTitlePreview(sanitizeDraftSnapshot(draft).text) ?? t("conversation.newChat") });
+        mdi!.store.updateDocument(current.id, { ref: { ...current.ref, draftId: key, workspaceId }, title: draftTitlePreview(sanitizeDraftSnapshot(draft)) ?? t("conversation.newChat") });
       } else commitDockSelection({ ...dockScope, session: `draft:${key}` });
     }
     composerDraftBook.set(key, draft, {
@@ -713,6 +713,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     setOmpMenuOpen((value) => (value ? false : value));
   }, [scope, railCollapsed]);
   const [dialog, setDialog] = useOwnerState<ShellDialog | null>(scope, null);
+  const [wrappedYear, setWrappedYear] = useOwnerState<string | null>(scope, null);
   /** 归档确认仅在偏好开启且不处于共享免提示期时显示。 */
   const [archivePending, setArchivePending] = useOwnerState<ArchivePending | null>(scope, null);
   const [archiveSuppressChecked, setArchiveSuppressChecked] = useOwnerState(scope, true);
@@ -808,7 +809,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
      机制：可见 → 抢优先级；不可见 → 只释放它自己那一个。 */
   useEffect(() => {
     const region = (event: Event) => {
-      const detail = (event as CustomEvent<{ region?: DockRegion; visible?: boolean }>).detail;
+      const detail = (event as CustomEvent<{ region?: DockRegionId; visible?: boolean }>).detail;
       if (detail === undefined || detail.region === undefined) return;
       if (mdi && detail.region === "left") mdi.store.shared({ sidebarVisible: detail.visible === true });
       const panel = layoutPanelForRegion(detail.region);
@@ -887,7 +888,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const btwOnBranchedRef = useOwnerRef<(sessionId: string) => Promise<boolean>>(scope, async () => false);
   const btwSession = useBtwSession({
     ...(btwTargetId ? { sessionId: btwTargetId } : {}),
-    targetActive: !btwTargetId || btwTargetId === snapshot?.sessionId,
+    targetActive: previewMode.preview || (!creatingSession && btwTargetId === snapshot?.sessionId),
     prepareTarget: prepareBtwTarget,
     snapshot: previewMode.preview
       ? previewBtwSnapshot(btwDemoRound, zh)
@@ -2190,18 +2191,22 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     }));
   }, [client, go, navigationGate, onNewThread, previewMode.preview, runSessionCreate, workspaceActionQueue, beginDockDraft, selectedProject?.id, state.model.workspaces?.activeWorkspaceId, mdi?.store, mdi?.view?.id, mdi?.document.id, dock.store, terminalStore, t, reuseEmptyDraft, executionTarget.id, newPureChat, chatAvailable, pureChat, state.model.workspaces, expandProject]);
 
+  const wrappedAvailable = previewMode.preview || (runtime?.status === "connected" && snapshot?.sessionId && can("stats.wrapped.read"));
   const applySlashUi = (ui: SlashNativeUi, args?: string): void => {
+    if (ui === "wrapped") { setWrappedYear(args ?? ""); return; }
     if (ui === "settings") { go("settings"); return; }
     if (ui === "model-config") { go("model-config"); return; }
     if (ui === "capabilities-mcp") { setCapIntent("mcp"); go("capabilities"); return; }
     if (ui === "capabilities-plugins") { setCapIntent("plugins"); go("capabilities"); return; }
     if (ui === "capabilities-slash") { setCapIntent("slash"); go("capabilities"); return; }
     if (ui === "agent-hub") { go("agent-hub"); return; }
+    if (ui === "git-panel") { go("workbench"); setSideTab("git"); return; }
+    if (ui === "live-audio") { setMediaIntent("live"); go("media"); return; }
     if (ui === "history") { go("history"); return; }
     if (ui === "new-chat") { startNewChat(); return; }
     if (ui === "command-palette") { openPalette(); return; }
     if (ui === "skills-drawer") { setSkillsOpen(true); return; }
-    if (ui === "scheduled-prompts") {
+    if (ui === "scheduled-prompts" || ui === "conversation-copy" || ui === "conversation-open" || ui === "annotations") {
       setSlashUiIntent({ ui, args: args ?? "" }, window);
       go("workbench");
       return;
@@ -2218,7 +2223,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     client,
     preview: previewMode.preview,
     sessionId: selectedBoundSessionId ?? viewedSessionId,
-    zh: zhRef.current,
+    get zh() { return zhRef.current; },
     ...(selected?.threadId === undefined ? {} : { threadId: selected.threadId }),
     onConfirmDestructive: (row, value) => window.confirm(zhRef.current ? `确定执行 /${row.name}${value ? ` ${value}` : ""}？此操作会改会话状态。` : `Run /${row.name}${value ? ` ${value}` : ""}? This modifies session state.`),
     onUnavailable: row => setShellNotice({ text: row.disabledReason ?? (zhRef.current ? `/${row.name} 暂不可用` : `/${row.name} is unavailable`), icon: "alert" }),
@@ -2256,11 +2261,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       setShellNotice({ text: notice.text, icon: notice.ok ? "check" : "alert" });
       if (notice.ok) refreshViewedTelemetry();
     },
-    onInvokeOutcome: (row, outcome) => {
-      const line = outcome.output.find(item => item.trim().length > 0);
-      setShellNotice({ text: line ?? (zhRef.current ? `已执行 /${row.name}` : `Executed /${row.name}`), icon: "check" });
-      return true;
-    },
+    onStatus: text => setShellNotice({ text, icon: "check" }),
     onInvokeError: (row, error) => setShellNotice({ text: hostErrorMessage(error, zhRef.current ? `/${row.name} 失败` : `/${row.name} failed`), icon: "alert" }),
     onBindError: message => setShellNotice({ text: message, icon: "alert" }),
   });
@@ -3074,9 +3075,13 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
 
   // Explorer 文件「更多」菜单：本机编辑器清单只在真实 workspace 且桌面 chrome 可用时拉取一次。
   const { fileOpeners, fileShellUnavailable, runFileShellAction } = useWorkspaceFileActions({ workspace: realActiveWorkspace, remote: executionTarget.kind === "local" ? false : executionTarget.kind, targetId: executionTarget.id, onNotice: setShellNotice, onOpenDisassembler: absolute => { setCapIntent("disassembler", absolute); setCapNonce(value => value + 1); go("capabilities"); } });
-  // File windows reuse the Explorer shell actions and the Composer capsule chain; a line range follows the capsule as plain text.
+  const contextOwner = JSON.stringify([executionTarget.id, realActiveWorkspace?.workspaceId, mdi?.document.id,
+    composerDraftOwner, activeComposerOwner, previewMode.preview]);
+  const contextRef = useRef(contextOwner);
+  useLayoutEffect(() => { contextRef.current = contextOwner; }, [contextOwner]);
   const fileViewerActions: FileViewerActions = {
-    contextWorkspaceId: realActiveWorkspace?.workspaceId,
+    destination: () => composerRef.current ? { owner: contextOwner, title: threadTitle,
+      targetId: executionTarget.id, workspaceId: realActiveWorkspace?.workspaceId } : undefined,
     openers: fileOpeners,
     runShell: runFileShellAction,
     openProjectPath: async (path, targetId) => {
@@ -3098,20 +3103,13 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       dock.store.dispatch({ type: "open", panel: "files" });
       revealWorkspaceFile(mdi?.document.id ?? "standalone", executionTarget.id, workspaceId, path);
     },
-    addContext: ({ path, label, lines }) => {
+    addContext: async (input, current = () => true) => {
       const composer = composerRef.current;
-      if (!composer) return;
-      const id = `file-context-${createDraftId()}`;
-      composer.insertChip({ id, kind: /\.(png|jpe?g|gif|webp)$/iu.test(path) ? "image" : "file", label, path });
-      if (lines) {
-        const snapshot = composer.getSnapshot(), nodes = [...snapshot.doc.nodes];
-        const index = nodes.findIndex((node) => node.type === "chip" && node.chip.id === id);
-        if (index >= 0) {
-          nodes.splice(index + 1, 0, { type: "text", value: ` L${lines[0]}${lines[1] === lines[0] ? "" : `-L${lines[1]}`} ` });
-          composer.setSnapshot({ ...snapshot, doc: { nodes } });
-        }
-      }
-      composer.focus();
+      if (!composer || !sessionCurrent() || !current()) return "cancelled";
+      if (input.targetId !== executionTarget.id) return "blocked";
+      const owns = () => contextRef.current === contextOwner && sessionCurrent() && current();
+      try { return await composer.insertFileContext(input, owns); }
+      catch { return "failed"; }
     },
   };
 
@@ -3678,10 +3676,11 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       || !globalThis.ompStudioChrome.openProjectDirectory ? t("sidebar.desktopOnly") : undefined,
     localFiles: (action, row) => {
       const desktop = globalThis.ompStudioChrome;
+      const targetId = row.targetId ?? undefined;
       if (action === "openEditor" && desktop?.openProjectInEditor) {
-        void runProjectShellAction("editor", () => desktop.openProjectInEditor!(row.workspaceId));
+        void runProjectShellAction("editor", () => desktop.openProjectInEditor!(row.workspaceId, targetId));
       } else if (action === "reveal" && desktop?.openProjectDirectory) {
-        void runProjectShellAction("directory", async () => { await desktop.openProjectDirectory!(row.workspaceId); return { status: "opened" }; });
+        void runProjectShellAction("directory", async () => { await desktop.openProjectDirectory!(row.workspaceId, targetId); return { status: "opened" }; });
       }
     },
     openBound: openBoundSession,
@@ -3812,6 +3811,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
           <DeferredPanel key={pageRoute}>
           {pageRoute === "home" ? (
             <HomePage
+              {...(wrappedAvailable ? { onOpenWrapped: () => setWrappedYear("") } : {})}
               {...(chatAvailable ? { onNewPureChat: newPureChat } : {})}
               {...(runtime ? { runtime } : {})}
               {...(snapshot ? { snapshot } : {})}
@@ -4035,7 +4035,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             bottomVisible={mdi ? bottomVisible : layout.bottomVisible}
             onBottomVisibleChange={changeBottomVisible}
             bottomHeight={bottomHeight}
-            onResizeBottom={(height) => setBottomHeight(clampBottomHeight(height))}
+            onResizeBottom={setBottomHeight}
             onRoute={go}
             onOpenChanges={() => { setSideTab("changes"); }}
             onOpenGit={() => { setSideTab("git"); }}
@@ -4165,6 +4165,11 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
           onConfirm={deleteManagedArtifacts => { void sessionAction(() => confirmSidebarDelete(deleteManagedArtifacts)); }}
           onCancel={() => { if (!sidebarDeleteBusy.current) setSidebarDelete(null); }}
         />
+      ) : null}
+      {wrappedYear !== null && (!mdi || mdi.active) ? (
+        <WrappedDialog key={`${previewMode.preview}:${snapshot?.sessionId}`} client={client}
+          sessionId={wrappedAvailable ? snapshot?.sessionId : undefined}
+          initialYear={wrappedYear} onClose={() => setWrappedYear(null)} />
       ) : null}
       {dialog ? (
         <div className="modal-backdrop" role="presentation" onMouseDown={() => setDialog(null)}>

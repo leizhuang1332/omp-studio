@@ -1,5 +1,5 @@
 import { lstat, opendir, readFile, realpath } from "node:fs/promises";
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import type {
   ClientError,

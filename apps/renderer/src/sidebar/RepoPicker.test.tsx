@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useState, type ComponentProps } from "react";
 import type { RepoPoolEntry } from "../../../desktop/src/repo-pool-shared";
 import { I18nProvider } from "../i18n";
-import { RepoPicker, type RepoPickerProps } from "./RepoPicker";
+import { RepoPicker } from "./RepoPicker";
 
 afterEach(cleanup);
 

@@ -9,7 +9,7 @@ import { getPreviewProjects } from "../preview/fixtures";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewMulticaProjects, previewMulticaStatus, previewMulticaWorkspaces } from "../preview/multicaPreview";
 import { SshSegmented } from "../workspaces/sshParts";
-import { detectLinkResource, findDuplicateProject, linkProject, MulticaLinkError, openIssueCount, type GitHubLinkResource, type LinkMode, type LinkStep } from "./multicaLink";
+import { detectLinkResource, findDuplicateProject, linkProject, MulticaLinkError, openIssueCount, type GitHubLinkResource, type LinkStep } from "./multicaLink";
 import { multicaLinks } from "./multicaLinksStore";
 import "./multicaLink.css";
 

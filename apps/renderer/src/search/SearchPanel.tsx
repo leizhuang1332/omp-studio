@@ -160,7 +160,7 @@ function groupTitle(group: SearchGroup, t: (key: string) => string): string {
 export function SearchPanel({ client, workspaceId, targetId, projects, onSelectProject, focusToken = 0 }: SearchPanelProps) {
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const { preview, marks } = usePreviewMode();
+  const { preview } = usePreviewMode();
   const openFile = useOpenFile();
   const view = useConversationView();
   const { store: dock } = useDockEngine();

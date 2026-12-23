@@ -1,6 +1,7 @@
 import type { JsonValue } from "@omp-studio/client-contract";
 
-import type { ChangesDiffHunk, ChangesDiffLine } from "./ChangesPanel";
+import type { ChangesDiffLine } from "../review/DiffLine";
+import type { ChangesDiffHunk } from "./ChangesPanel";
 import type { AssistantSegment } from "./conversationViewModel";
 import { jsonString } from "./conversationViewModel";
 import { astEditDisplayDiffs, normalizedPath } from "./tools/astDiff";
@@ -16,7 +17,8 @@ type DiffBlock = {
   readonly source?: "Bash" | "Eval";
   readonly toolCallId?: string;
   readonly parentToolCallId?: string;
-  readonly operation?: "create" | "update" | "delete";
+  readonly operation?: FileChange["file"]["op"];
+  readonly sourcePath?: string;
 };
 
 export type SessionFileDiff = {
@@ -78,10 +80,12 @@ export function sessionFileDiffs(segments: readonly AssistantSegment[]): Readonl
     addBlock(files, change.file.path, {
       kind: change.kind,
       lines: lines.slice(0, PATCH_LINE_CAP),
+      ...(change.file.op === "move" && { operation: change.file.op }),
+      ...(change.file.sourcePath && { sourcePath: change.file.sourcePath }),
       ...(change.source && {
         source: change.source, toolCallId: tool.toolCallId,
         ...(tool.parentToolCallId && { parentToolCallId: tool.parentToolCallId }),
-        operation: change.file.op === "move" ? "update" : change.file.op,
+        operation: change.file.op,
       }),
       ...(change.file.partial && { partial: true }),
       ...((change.summaryOnly || change.fields.diffOmitted || lines.length > PATCH_LINE_CAP ||
@@ -99,6 +103,7 @@ export function sessionFileDiffs(segments: readonly AssistantSegment[]): Readonl
         ...(block.toolCallId === undefined ? {} : { toolCallId: block.toolCallId }),
         ...(block.parentToolCallId === undefined ? {} : { parentToolCallId: block.parentToolCallId }),
         ...(block.operation === undefined ? {} : { operation: block.operation }),
+        ...(block.sourcePath && { sourcePath: block.sourcePath }),
       })),
       ...(blocks.some((block) => block.truncated === true) ? { truncated: true } : {}),
       ...(blocks.some((block) => block.partial === true) ? { partial: true } : {}),

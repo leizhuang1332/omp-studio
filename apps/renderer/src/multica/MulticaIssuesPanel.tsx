@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   MulticaAgent,
   MulticaComment,
@@ -145,7 +145,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   const [issue, setIssue] = useState<MulticaIssueSummary | undefined>(undefined);
   const [comments, setComments] = useState<MulticaCommentPage | undefined>(undefined);
   const [runs, setRuns] = useState<readonly MulticaRun[]>([]);
-  const [runsLoading, setRunsLoading] = useState(false);
+  const [, setRunsLoading] = useState(false);
   const [issueLabels, setIssueLabels] = useState<readonly MulticaLabel[] | undefined>(undefined);
   const [subscribers, setSubscribers] = useState<readonly MulticaSubscriber[] | undefined>(undefined);
   const [pullRequests, setPullRequests] = useState<readonly MulticaPullRequest[] | undefined>(undefined);

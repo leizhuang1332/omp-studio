@@ -138,7 +138,7 @@ test("cloneInto refuses escaping or linked destinations and option-like URLs bef
 });
 
 test("cloneInto checks out From and creates To from it after the clone", async () => {
-  const { root, project, registry, workspaceId, picker, pickDirectory } = await createFixture();
+  const { root, project, registry, workspaceId, pickDirectory } = await createFixture();
   const runner = new RecordingRunner();
   const service = createDesktopGitService({ registry, pickDirectory, preferencesPath: join(root, "git-preferences.json"), runner });
   const url = "https://github.com/acme/widgets.git";
@@ -181,7 +181,7 @@ test("cloneInto checks out From and creates To from it after the clone", async (
 });
 
 test("cloneInto refuses an invalid To branch name before running the clone", async () => {
-  const { root, registry, workspaceId, picker, pickDirectory } = await createFixture();
+  const { root, registry, workspaceId, pickDirectory } = await createFixture();
   const runner = new RecordingRunner();
   runner.invalidBranchName = "a b";
   const service = createDesktopGitService({ registry, pickDirectory, preferencesPath: join(root, "git-preferences.json"), runner });
@@ -198,7 +198,7 @@ test("cloneInto refuses an invalid To branch name before running the clone", asy
 });
 
 test("cloneInto probes SSH for a pool repository and falls back to HTTP", async () => {
-  const { root, project, registry, workspaceId, picker, pickDirectory } = await createFixture();
+  const { root, project, registry, workspaceId, pickDirectory } = await createFixture();
   const runner = new RecordingRunner();
   const service = createDesktopGitService({ registry, pickDirectory, preferencesPath: join(root, "git-preferences.json"), runner });
   const urlSsh = "ssh://git@example.invalid:2222/acme/tools.git";
@@ -253,7 +253,7 @@ test("cloneInto probes SSH for a pool repository and falls back to HTTP", async 
 });
 
 test("a cancel during the SSH probe never starts the clone", async () => {
-  const { root, registry, workspaceId, picker, pickDirectory } = await createFixture();
+  const { root, registry, workspaceId, pickDirectory } = await createFixture();
   const runner = new RecordingRunner();
   runner.cancelOnProbe = true;
   const service = createDesktopGitService({ registry, pickDirectory, preferencesPath: join(root, "git-preferences.json"), runner });
@@ -271,7 +271,7 @@ test("a cancel during the SSH probe never starts the clone", async () => {
 
 test("cloneInto falls back from an unreachable SSH probe, runs a real clone onto the To branch and leaves a taken destination to Git", async (context) => {
   if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
-  const { root, project, registry, workspaceId, picker, pickDirectory } = await createFixture();
+  const { root, project, registry, workspaceId, pickDirectory } = await createFixture();
   const source = join(root, "source-repo");
   await mkdir(source);
   const git = (...args: string[]) => execFileAsync("git", args, { cwd: source });

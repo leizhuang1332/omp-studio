@@ -7,6 +7,78 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Multica 工单详情的描述、评论与回复改为 Markdown 预览；长内容默认折叠并可在原处展开或收起。
+  Multica issue descriptions, comments and replies now render as Markdown previews. Long bodies start folded and can be expanded or collapsed in place.
+
+### Fixed
+
+- Multica 工单的「发送评论」按钮改为主按钮样式，可发送状态更明确。
+  The Multica issue “Send comment” button now uses the primary button style so its sendable state is clear.
+
+## [0.2.21] - 2026-12-22
+
+### Added
+
+- 文件窗口支持按项目关联语法、比较可编辑草稿和只读磁盘快照，以及将核对过的磁盘行号或未保存的选区加入对话草稿。
+  Set project-specific syntax associations, compare an editable draft with a read-only disk snapshot, and add verified line references or unsaved selections to chat drafts.
+- 超过八行的用户消息自动折叠。可用 Alt + 滚轮调整显示高度，按会话保留阅读位置。思考卡片的操作按钮和可用时长改为悬浮显示。
+  User messages longer than eight lines fold automatically. Use Alt + scroll to resize them and resume reading per chat. Thinking controls and elapsed time, when available, float over the text.
+
+### Changed
+
+- 同一文件的多个视图共享编辑内容，各自保留选区和撤销记录。Git 差异视图标明比较来源，分别着色旧版和新版，并提示未跟踪、二进制、超限或不完整的结果。
+  Views of the same file share edits and keep independent selections and undo histories. Git diffs identify the compared versions, highlight each side separately and flag untracked files, binary content, size limits and partial results.
+
+### Fixed
+
+- 修复首条消息前元数据过大时遗漏历史会话的问题（[#131](https://github.com/the-snowpear/omp-studio/issues/131)）。改善长对话回填时的内容显示、滚动与工具定位（[#132](https://github.com/the-snowpear/omp-studio/issues/132)）。
+  Restored session discovery when large metadata precedes the first message ([#131](https://github.com/the-snowpear/omp-studio/issues/131)). Improved visibility, scrolling and tool navigation while long conversations load ([#132](https://github.com/the-snowpear/omp-studio/issues/132)).
+- 远端重连时重新核对文件归属。保存回执丢失时读回文件内容和换行格式，避免重复写入。文件类型与错误提示随窗口语言更新。
+  Recheck file identity on reconnect. Recover lost save acknowledgements by reading back the content and line endings without resending the write. File type labels and errors follow the window language.
+
+## [0.2.20] - 2026-12-19
+
+### Added
+
+- 新增 Precise 模式、主任务运行时的 Aside 旁路提问、音频附件和回复用量明细。支持直接编辑折叠的粘贴文本，在对话里查看标签页、卡片、分栏、步骤、统计、树、提示与折叠块。
+  Added Precise mode, Aside questions during active runs, audio attachments and per-reply usage. Edit collapsed pastes in place and view tabs, cards, columns, steps, stats, trees, callouts and collapsible blocks in replies.
+- 首页或 `/wrapped [year]` 可查看年度回顾，支持播放、配乐、收藏并选择卡片导出 GIF（分享前按上游规则脱敏）。扩展的搜索选择器支持检索、分页与图标，回答、表单备注、编辑器和 BTW 可用 `@` 补全文件路径。Live 语音可选择自动、Codex 或 Stencil 服务及客户端麦克风和扬声器。
+  Open Wrapped from Home or `/wrapped [year]` with playback, soundtrack, favorites and redacted GIF export. Search extension choices across pages with icons, complete file paths with `@` in answers, form notes, editors and BTW, and choose a Live provider, microphone and speaker.
+- 会话托盘显示下次发送前的待压缩任务（支持跳过本次压缩并保留新模型）以及模型预设中未保存的角色与默认推理档位。可复制整段 BTW 问答，确认后转交主会话并去重。Live 转写和计费时长可在会话历史及归档中只读查看。
+  The session tray shows pending compaction (with a skip option that keeps the selected model) and unsaved model preset roles and default efforts. Copy a full BTW conversation or confirm its deduplicated transfer to the main chat. Live transcripts and billable duration are available read-only in session history and archives.
+- 在首个输出前按 Esc 可撤回问题并恢复附件，保留发送后新写的草稿。Ask 表单支持未选项的多行附注和图片。新增 `/live`、`/git`、`/hub`、`/skills`、`/copy`、`/open` 与 `/annotate code-review|last|session` 桌面快捷入口。
+  Press Esc before the first output to restore the question and attachments alongside your new draft. Ask forms support multiline notes and images on unselected options. Added desktop shortcuts for `/live`, `/git`, `/hub`, `/skills`, `/copy`, `/open` and `/annotate code-review|last|session`.
+- 为 WSL 项目启用本地文件管理器显示等本地文件操作，在桌面、远端（WSL 仅 `fileReveal`）与 Web 启动引导中显式对齐 `surfaceCapabilities`，并更新中英文提示文案。
+  Enabled local file manager actions for WSL projects, aligned explicit `surfaceCapabilities` across desktop, remote (WSL `fileReveal` only) and Web bootstraps, and updated bilingual SSH-only copy.
+
+### Changed
+
+- [上游 OMP 升级至 19.8.2](docs/migrations/omp-19.8.2.md)（`e3b95344b3f24c7bbe42c9e482b05419cd337a00`，内置 Runtime `19.8.2-studio.3`）。更新模型目录（6,639 条）和设置目录（580 项，移除 `out.enabled` 与 `provider.appendOnlyContext`），支持 `persistent` 思考档位、`compat.uncachedInstructions`、MiMo `xiaomi-tts` 语音合成、恢复默认角色，以及无提示文本的原生命令参数与 `/reload` / `/refresh` 的 `tree`、`keep`。
+  [Updated OMP to 19.8.2](docs/migrations/omp-19.8.2.md) (`e3b95344b3f24c7bbe42c9e482b05419cd337a00`, bundled Runtime `19.8.2-studio.3`). Refreshed the model catalog (6,639 entries) and settings registry (580 items, removing `out.enabled` and `provider.appendOnlyContext`), with support for `persistent` effort, `compat.uncachedInstructions`, MiMo `xiaomi-tts` speech synthesis, restoring default roles, native command arguments without inline hints, and `tree`/`keep` for `/reload` and `/refresh`.
+- 桌面壳升级至 **Electron 45.8.2**（[#125](https://github.com/the-snowpear/omp-studio/pull/125)），对齐 `node-abi`、`electron-builder`、`electron-updater`、`@electron/asar` 与原生构建工具；剪贴板图片写入和本地加密存储迁移至异步 API；明确 Node.js 要求为 `^22.22.2 || ^24.15.0 || >=26.0.0`。
+  Upgraded the desktop shell to **Electron 45.8.2** ([#125](https://github.com/the-snowpear/omp-studio/pull/125)), aligning `node-abi`, `electron-builder`, `electron-updater`, `@electron/asar` and native tooling; migrated clipboard image writes and encrypted local stores to asynchronous APIs; documented Node.js requirements (`^22.22.2 || ^24.15.0 || >=26.0.0`).
+- macOS Linux 交叉编译所用的 Apple Command Line Tools SDK 从已下架的 Xcode 27.2（`142-50405`）更新至 Xcode 27.3（`142-28105`，`MacOSX27.3.sdk`）。
+  Updated the Apple Command Line Tools SDK pin for Linux-hosted macOS cross-compilation from withdrawn Xcode 27.2 (`142-50405`) to Xcode 27.3 (`142-28105`, `MacOSX27.3.sdk`).
+
+### Fixed
+
+- 修复 `/prewalk` 和 `/fast` 的控制参数可能被当成提示词发送的问题。支持改写提示词的命令保留富文本和图片。文件移动显示来源和目标路径，相邻未结束的等待轮询合并计数，行内提交哈希附图标。
+  Fixed control arguments for `/prewalk` and `/fast` being sent as prompts. Prompt rewrites keep rich text and images. File moves retain source and target paths, adjacent active wait polls combine counts, and inline commit hashes show an icon.
+- 统一偏好与实际服务档位和套餐并发上限的显示，补齐 `stencil-systemone` 评判模型的用量明细。技能列表在旧 Host 缺少文件标识时兼容按名称与作用域唯一匹配。
+  Aligned effective service tiers and plan concurrency limits across views, and included `stencil-systemone` judges in usage breakdowns. Skills fall back to unique name/scope matching on older Hosts lacking file identities.
+- 修复大图导致分叉回执或 BTW 追问失败（新增双向分块协商与有界重组）、切换话题后错用附件，以及快速提交或跳过 Ask 时遗漏尚未读完的附图。
+  Fixed large images interrupting forks and BTW follow-ups via bidirectional chunking and bounded reassembly. Switching topics preserves each turn’s attachments, and Ask waits for pending pasted images before submitting or skipping.
+- `/goal set` 现在随首条任务创建或替换目标。修复定时取消指令忽略多余参数、采样指令截断尾部参数、预设保存后列表刷新失败重复确认和旧通话解除静音回执影响新通话的问题。
+  `/goal set` now creates or replaces the goal with its first prompt. Fixed unintended schedule cancellations, truncated sampling arguments, duplicate preset confirmations after refresh failures, and stale Live unmute acknowledgements.
+- 修复 Aside 自动注入失败时未等待送达即重排队的问题；如实报告 Live 可用性并本地化采集故障；限制回复与搜索内存；校验选择搜索、图标边界、Wrapped、媒体 Blob 读取与模型音频覆盖项；确保打包 Node 校验器可加载 Runtime 错误类型。
+  Awaited Aside auto-inject delivery before re-queuing failed turns, reported truthful Live availability with localized capture faults, bounded reply and search memory, validated search/icon bounds and hardened Wrapped, media blobs, model audio overrides and Node artifact error imports.
+- 修复 SSH 和 WSL 的本机模型网关把新上游的首个 Studio 修订误判为旧版的问题。更新远端环境后，授权检查会比较完整 Runtime 版本。
+  Fixed SSH and WSL model gateways rejecting the first Studio revision of a newer OMP release. Updated remote hosts compare the full Runtime version.
+- 修复多会话退出时工作树清理竞争与超时问题：按启动代次从新到旧停止驻留 Runtime；最终退出阶段取消无人值守的破坏性删除确认并保留未提交改动；共享 Host 退出阶段允许释放已有视图且不再误报停止警告。
+  Fixed multi-session shutdown races and timeouts during worktree cleanup by stopping resident Runtimes newest first, cancelling unattended destructive removals during final drain to preserve uncommitted changes, and allowing existing views to close cleanly while the shared Host drains.
+
 ## [0.2.19] - 2026-12-18
 
 ### Added
@@ -25,8 +97,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 内置 Runtime 更新至 `19.5.0-studio.39`。使用本机模型网关前请一并更新远端环境。
   Updated the bundled Runtime to `19.5.0-studio.39`. Update the remote environment as well before using the local model gateway.
-- Multica 工单详情的描述、评论与回复改为 Markdown 预览；长内容默认折叠并可在原处展开或收起。
-  Multica issue descriptions, comments and replies now render as Markdown previews. Long bodies start folded and can be expanded or collapsed in place.
 - 输入框不再标注模型选择来源。普通档位只显示模型名，其他档位在名称左侧显示图标，悬停可查看档位。
   The composer no longer labels how the model was selected. Normal speed shows just the model name. Other speeds show an icon to its left, with the speed available on hover.
 - 归档等操作提示改在工作区顶部居中显示，不再遮挡底部输入框。
@@ -36,8 +106,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Multica 工单的「发送评论」按钮改为主按钮样式，可发送状态更明确。
-  The Multica issue “Send comment” button now uses the primary button style so its sendable state is clear.
 - 登录 GitHub Copilot 等供应商时，模型设置会在倒计时旁显示设备码。点击「复制并打开登录页」即可继续，离开登录页会取消等待。
   Model Settings shows the device code beside the countdown for GitHub Copilot and other providers. Choose “Copy and open sign-in page” to continue. Leaving the sign-in panel cancels the request.
 - 修复 Windows 上将磁盘根目录作为项目后重启可能无法连接本地服务的问题。已禁用的内置模型供应商可重新启用。
@@ -1013,7 +1081,9 @@ Agent 改代码改嗨了、或者聊到第五轮发现方向歪了，以前想�
 
 - 初始正式版本发布，提供 OMP Studio 桌面工作台、Session 管理、审批模式与工具链集成。
 
-[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.19...HEAD
+[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.21...HEAD
+[0.2.21]: https://github.com/the-snowpear/omp-studio/compare/v0.2.20...v0.2.21
+[0.2.20]: https://github.com/the-snowpear/omp-studio/compare/v0.2.19...v0.2.20
 [0.2.19]: https://github.com/the-snowpear/omp-studio/compare/v0.2.18...v0.2.19
 [0.2.18]: https://github.com/the-snowpear/omp-studio/compare/v0.2.17...v0.2.18
 [0.2.17]: https://github.com/the-snowpear/omp-studio/compare/v0.2.16...v0.2.17

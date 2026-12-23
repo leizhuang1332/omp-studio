@@ -44,21 +44,17 @@ import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
  * context is just a transport plus a coarse availability status.
  */
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type NativeImage, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type NativeImage, type WebContents } from "electron";
 import { registerServiceDefinitionsIpc } from "./chrome-services.js";
-import { ServiceDefinitionStore } from "./service-definitions.js";
+import { ServiceDefinitionStore, type SecretCodec } from "./service-definitions.js";
 import { localMemoryCredentialProvider, MemoryCredentialStore } from "./memory-credentials.js";
 import { registerMemoryCredentialIpc } from "./memory-credentials-ipc.js";
 import { activeArtifactLibrary, activeMediaDirectory, activeProfileDirectory } from "./artifact-library.js";
-import { runtimeSocketDirectory } from "./runtime-session.js";
+import { runtimeSocketDirectory } from "./runtime-session-shared.js";
 import { artifactResponse, registerArtifactIpc } from "./chrome-artifacts.js";
 import { graphicAssetResponse } from "./graphic-protocol.js";
-import {
-  TITLEBAR_OVERLAY,
-  registerTitleBarOverlayIpc, applyTitleBarOverlay,
-  type TitlebarTheme,
-  type TitlebarThemePayload,
-} from "./titlebar-overlay.js";
+import { applyTitleBarOverlay, registerTitleBarOverlayIpc } from "./titlebar-overlay.js";
+import { TITLEBAR_OVERLAY, type TitlebarTheme, type TitlebarThemePayload } from "./titlebar-overlay-shared.js";
 import {
   getDesktopLanguage,
   initDesktopLanguage,
@@ -163,6 +159,7 @@ import { wslLinuxPath, wslUncPath } from "./remote/wsl-paths.js";
 import { registerWorkspaceShellIpc } from "./workspace-shell-ipc.js";
 import type {
   FileOpener,
+  FileOpenerChoice,
   WorkspaceFileActionResult,
   WorkspaceFileTargetInput,
   WorkspaceShellEditorResult,
@@ -310,10 +307,12 @@ export async function main(): Promise<void> {
   let updateCoordinator: UpdateCoordinator | undefined;
   let pushStartup: ((snapshot: StartupSnapshot) => void) | undefined;
   const startupProgress = createStartupProgress(snapshot => pushStartup?.(snapshot));
-  const memoryCredentials = new MemoryCredentialStore(join(app.getPath("userData"), "hindsight-credentials.enc"), {
-    available: () => safeStorage.isEncryptionAvailable(),
-    encrypt: value => safeStorage.encryptString(value), decrypt: value => safeStorage.decryptString(value),
-  });
+  const secretCodec: SecretCodec = {
+    available: () => safeStorage.isAsyncEncryptionAvailable(),
+    encrypt: value => safeStorage.encryptStringAsync(value),
+    decrypt: async value => (await safeStorage.decryptStringAsync(value)).result,
+  };
+  const memoryCredentials = new MemoryCredentialStore(join(app.getPath("userData"), "hindsight-credentials.enc"), secretCodec);
   const hostFactory = createSharedDesktopHostFactory({
     executable: process.execPath,
     entry: join(app.getAppPath(), "dist", "web-host", "host.mjs"),
@@ -640,7 +639,7 @@ export async function main(): Promise<void> {
   const openAbsoluteFileWith = async (
     absolute: string,
     kind: "file" | "dir",
-    openerId: string,
+    openerId: FileOpenerChoice,
     distro?: string,
   ): Promise<WorkspaceFileActionResult> => {
     if (openerId === "choose") {
@@ -694,7 +693,7 @@ export async function main(): Promise<void> {
   };
 
   const listFileOpeners = async (): Promise<ReadonlyArray<FileOpener>> =>
-    listExternalEditorCommands().map((command): FileOpener => ({ id: command.id ?? command.label, name: command.label }));
+    listExternalEditorCommands().flatMap(({ id, label }) => id ? [{ id, name: label }] : []);
 
   // Close-to-tray: closing the window only hides it once the tray exists;
   // without a tray the close keeps the legacy destroy-and-quit behavior.
@@ -1154,10 +1153,7 @@ export async function main(): Promise<void> {
       },
     });
     const disposeServiceDefinitions = registerServiceDefinitionsIpc({ ipcMain, isTrustedSender: isTrustedLocalSender,
-      store: new ServiceDefinitionStore(join(app.getPath("userData"), "service-definitions.enc"), {
-        available: () => safeStorage.isEncryptionAvailable(),
-        encrypt: value => safeStorage.encryptString(value), decrypt: value => safeStorage.decryptString(value),
-      }),
+      store: new ServiceDefinitionStore(join(app.getPath("userData"), "service-definitions.enc"), secretCodec),
     });
     const disposeProfile = registerChromeProfileIpc({ isTrustedSender });
     const disposeArtifacts = registerArtifactIpc({
@@ -1217,11 +1213,16 @@ export async function main(): Promise<void> {
       },
       isTrustedSender,
       actions: {
-        copyImageToClipboard(bytes) {
+        async copyImageToClipboard(bytes) {
           const image = nativeImage.createFromBuffer(Buffer.from(bytes));
           if (image.isEmpty()) return false;
-          clipboard.writeImage(image);
-          return true;
+          const png = new Blob([image.toPNG()], { type: "image/png" });
+          try {
+            await clipboard.write([new ClipboardItem({ "image/png": png })]);
+            return true;
+          } catch {
+            return false;
+          }
         },
         async showSaveDialog(sender, options) {
           const owner = BrowserWindow.fromWebContents(sender as WebContents);

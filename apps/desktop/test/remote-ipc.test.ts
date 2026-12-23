@@ -51,6 +51,35 @@ test("renderer navigation cancels a pending deployment confirmation and preserve
   f.ipc.dispose();
 });
 
+test("remote IPC distinguishes an oversized unsent write from a rejection and a lost response", async t => {
+  const toClient = new PassThrough(), toServer = new PassThrough();
+  const server = new RemotePeer(toServer, toClient);
+  const transport = new SshRemoteTransport(new RemotePeer(toClient, toServer));
+  const f = fixture({
+    get: () => ({ transport }), assertWritable: () => {},
+    onEvent: () => () => {}, onChanged: () => () => {},
+  } as unknown as RemoteConnectionManager);
+  t.after(async () => { f.ipc.dispose(); await transport.close(); server.close(); });
+
+  let writes = 0;
+  server.handle(async () => {
+    if (++writes === 1) throw new Error("rejected");
+    transport.peer.close(new Error("response lost"));
+  });
+  const save = async (requestId: string, text: string) => structuredClone(await f.invoke(REMOTE_CHANNELS.command, "target", {
+    commandName: "workspace.file.writeText", requestId, idempotencyKey: requestId,
+    input: { workspaceId: "project", path: "notes.txt", expectedVersion: "v1", text, encoding: "utf8", bom: false, lineEnding: "lf" },
+  }));
+
+  // Quotes double in the wire JSON. The payload fits the editor, but the full frame exceeds 16 MiB.
+  const oversized = await save("too-large", '"'.repeat(8 * 1024 * 1024));
+  assert.equal(writes, 0);
+  assert.partialDeepStrictEqual(oversized, { ok: false, error: { code: "INVALID_ARGUMENT", reason: "fileFrameTooLarge" } });
+  assert.partialDeepStrictEqual(await save("rejected", "one"), { ok: false, error: { code: "UNAVAILABLE" } });
+  assert.partialDeepStrictEqual(await save("lost", "two"), { ok: false, error: { code: "OUTCOME_UNKNOWN" } });
+  assert.equal(writes, 2);
+});
+
 test("remote IPC persists named projects and follows successful workspace receipts", { timeout: 10_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), "omp-remote-ipc-"));
   const toClient = new PassThrough(), toServer = new PassThrough();
@@ -189,4 +218,52 @@ test("renderer navigation aborts a running connect and a later request is indepe
   await f.invoke(REMOTE_CHANNELS.connect, "target");
   assert.equal(f.calls.connect, 2);
   f.ipc.dispose();
+});
+
+test("remote IPC bootstrap grants terminalAttach for SSH and adds fileReveal only for WSL", async () => {
+  const profiles: Record<string, { id: string; name: string; kind: "ssh" | "wsl" }> = {
+    ssh: { id: "ssh", name: "Build", kind: "ssh" },
+    wsl: { id: "wsl", name: "Ubuntu", kind: "wsl" },
+  };
+  const boots = {
+    ssh: {
+      selected: {},
+      surface: { terminalAttach: false, fileReveal: true, previewInput: false, openExternal: false },
+    },
+    wsl: {
+      selected: {},
+      surface: { terminalAttach: false, fileReveal: false, previewInput: false, openExternal: false },
+    },
+  };
+  const live = Object.fromEntries(Object.entries(boots).map(([id, boot]) => [id, {
+    generation: 1,
+    transport: { bootstrap: async () => boot },
+  }]));
+  const manager = {
+    list: async () => ({ profiles: Object.values(profiles), statuses: [] }),
+    profile: (id: string) => profiles[id]!,
+    get: (id: string) => live[id as keyof typeof live],
+    cancelPending: async () => {},
+    onEvent: () => () => {},
+    onChanged: () => () => {},
+  } as unknown as RemoteConnectionManager;
+  const f = fixture(manager);
+  try {
+    const ssh = await f.invoke(REMOTE_CHANNELS.bootstrap, "ssh") as { surface: Record<string, boolean> };
+    assert.deepEqual(ssh.surface, {
+      terminalAttach: true,
+      fileReveal: false,
+      previewInput: false,
+      openExternal: true,
+    });
+    const wsl = await f.invoke(REMOTE_CHANNELS.bootstrap, "wsl") as { surface: Record<string, boolean> };
+    assert.deepEqual(wsl.surface, {
+      terminalAttach: true,
+      fileReveal: true,
+      previewInput: false,
+      openExternal: true,
+    });
+  } finally {
+    f.ipc.dispose();
+  }
 });

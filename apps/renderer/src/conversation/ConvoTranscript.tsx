@@ -4,13 +4,15 @@ import { blockReaderKey } from "../content/blockReader";
 import { matchesPlanReview, planSteps, type PlanBody, type PlanSource } from "./planExtraction";
 import { useI18n } from "../i18n";
 import { AssistantRunView, ConversationItemView, type AssistantRunEntry, type RowPlanBind } from "./ConversationItemView";
-import { timelineRowKey, timelineShapeToken, timelineStructureToken, type AssistantSegment, type TimelineRow } from "./conversationViewModel";
+import { timelineRowKey, timelineShapeToken, timelineStructureToken, transcriptRenderItems, type AssistantSegment, type TimelineRow, type TranscriptRenderItem } from "./conversationViewModel";
 import { collectTurnFileChanges, sessionChangeTurnIdForRange, sessionChangeTurnRanges, type TurnFileChange } from "./turnChanges";
 import type { SubagentHubTarget } from "./subagentMeta";
 import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { CONVERSATION_REVEAL, revealMountedConversationItem, type ConversationRevealRequest } from "./conversationReveal";
-import { ConversationVirtualList } from "./ConversationVirtualList";
+import { CONVERSATION_REVEAL, type ConversationRevealRequest } from "./conversationReveal";
+import { ConversationVirtualList, type RevealVirtualRow } from "./ConversationVirtualList";
+import { BatchDisclosureContext, type BatchDisclosure } from "./BatchChain";
+import { UserBubbleMemory, type UserBubbleBook } from "./userBubbleMemory";
 import { MessageArrivalProvider, useMessageArrivals } from "./messageMotion";
 import type { ConversationTreeActionsProps } from "./BranchNavPill";
 import { usePreviewMode } from "../preview/PreviewContext";
@@ -42,34 +44,6 @@ type TurnChangeBind = {
   readonly defaultOpen: boolean;
   readonly turnId: string;
 };
-
-type TranscriptRenderItem =
-  | { readonly kind: "row"; readonly index: number; readonly key: string }
-  | { readonly kind: "assistantRun"; readonly start: number; readonly end: number; readonly key: string };
-
-function renderItems(rows: readonly TimelineRow[]): readonly TranscriptRenderItem[] {
-  const items: TranscriptRenderItem[] = [];
-  let index = 0;
-  while (index < rows.length) {
-    if (rows[index]?.type !== "assistant") {
-      items.push({ kind: "row", index, key: timelineRowKey(rows[index]!) });
-      index += 1;
-      continue;
-    }
-    const start = index;
-    while (index + 1 < rows.length && rows[index + 1]?.type === "assistant") index += 1;
-    const end = index;
-    // Key on the run's FIRST row only. Embedding the last row made the key change
-    // every time another assistant message completed inside the same turn, and
-    // React unmounted and remounted the whole run — every BatchChain, ToolBody and
-    // MarkdownBlock (with its rehypeHighlight output) plus all `useLazyExpand`
-    // state. `renderItem`'s dependency array already covers content changes, and
-    // `ConversationItemView` deliberately uses positional keys for the same reason.
-    items.push({ kind: "assistantRun", start, end, key: `assistant-run:${timelineRowKey(rows[start]!)}` });
-    index += 1;
-  }
-  return items;
-}
 
 function lastAssistantIndex(rows: readonly TimelineRow[]): number {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -249,6 +223,7 @@ export function ConvoTranscript({
   scrollerRef,
   rows,
   stateScopeKey = "",
+  bubbleBook,
   rowHeightPanelKey,
   sessionId,
   demo,
@@ -272,6 +247,7 @@ export function ConvoTranscript({
   rows: readonly TimelineRow[];
   /** UI disclosure state belongs to one conversation, independently of virtual row mounts. */
   stateScopeKey?: string;
+  bubbleBook?: UserBubbleBook;
   rowHeightPanelKey?: string;
   sessionId?: string;
   demo?: boolean;
@@ -291,12 +267,14 @@ export function ConvoTranscript({
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const { marks } = usePreviewMode();
   const structureToken = timelineStructureToken(rows);
-  // `renderItems` 只按行 type 把行分成 row / assistantRun，与工具集无关，所以挂在
-  // shape 令牌上：否则每次工具启停都要对全对话重算一遍分组。
+  // Recheck row budgets when messages arrive, never on a streaming delta.
   const shapeToken = timelineShapeToken(rows);
-  const advisorScope = `${demo === true ? "preview" : "real"}:${stateScopeKey}`;
-  const [advisorState, setAdvisorState] = useState(() => ({ scope: advisorScope, overrides: new Map<string, boolean>() }));
-  if (advisorState.scope !== advisorScope) setAdvisorState({ scope: advisorScope, overrides: new Map() });
+  const disclosureScope = `${demo === true ? "preview" : "real"}:${stateScopeKey}`;
+  const bubbleScope = demo ? stateScopeKey : sessionId;
+  const bubbleMemory = useMemo(() => bubbleBook && new UserBubbleMemory(bubbleBook, bubbleScope, demo === true),
+    [bubbleBook, bubbleScope, demo]);
+  const [advisorState, setAdvisorState] = useState(() => ({ scope: disclosureScope, overrides: new Map<string, boolean>() }));
+  if (advisorState.scope !== disclosureScope) setAdvisorState({ scope: disclosureScope, overrides: new Map() });
   const advisorOverrides = advisorState.overrides;
   const onToggleAdvisor = useCallback((itemId: string, defaultOpen: boolean) => {
     setAdvisorState(current => ({ ...current, overrides: new Map(current.overrides).set(itemId, !(current.overrides.get(itemId) ?? defaultOpen)) }));
@@ -307,7 +285,7 @@ export function ConvoTranscript({
       const overrides = new Map([...current.overrides].filter(([id]) => ids.has(id)));
       return overrides.size === current.overrides.size ? current : { ...current, overrides };
     });
-  }, [shapeToken, advisorScope]);
+  }, [shapeToken, disclosureScope]);
   const turnBindCacheRef = useRef<Map<string, TurnChangeCacheEntry>>(new Map());
   const binds = useMemo(() => turnChangeBinds(rows, turnBindCacheRef.current), [structureToken]);
   const planBindCacheRef = useRef<Map<string, PlanBindCacheEntry>>(new Map());
@@ -328,9 +306,15 @@ export function ConvoTranscript({
     }
     return result;
   }, [planLink, structureToken]);
-  const visualItems = useMemo(() => renderItems(rows), [shapeToken]);
+  const visualItems = useMemo(() => transcriptRenderItems(rows), [shapeToken]);
+  // Preserve only explicit disclosure choices across virtual unmounts.
+  const disclosures = useMemo(() => new Map<string, Map<string, BatchDisclosure>>(), [disclosureScope]);
+  useEffect(() => {
+    const keys = new Set(visualItems.map(item => item.key));
+    for (const key of disclosures.keys()) if (!keys.has(key)) disclosures.delete(key);
+  }, [disclosures, visualItems]);
   const arrivals = useMessageArrivals(rows, shapeToken, stateScopeKey);
-  const revealRef = useRef<((index: number, mounted: () => void) => void) | null>(null);
+  const revealRef = useRef<RevealVirtualRow | null>(null);
   const revealData = useRef({ rows, visualItems });
   revealData.current = { rows, visualItems };
   // The parent attaches its scroller ref after child layout effects. Register
@@ -360,7 +344,9 @@ export function ConvoTranscript({
       const row = current.rows[rowIndex];
       const index = current.visualItems.findIndex(item => item.kind === "row" ? item.index === rowIndex : item.start <= rowIndex && item.end >= rowIndex);
       if (row === undefined || index < 0 || revealRef.current === null) { request.finish(false); return; }
-      revealRef.current(index, () => revealMountedConversationItem(scroller, { ...request, itemId: timelineRowKey(row) }));
+      const item = current.visualItems[index]!;
+      const owner = item.kind === "assistantRun" && request.toolCallId === undefined ? current.rows[item.start]! : row;
+      revealRef.current(index, scroller, { ...request, itemId: timelineRowKey(owner) });
     };
     scroller.addEventListener(CONVERSATION_REVEAL, reveal);
     return () => scroller.removeEventListener(CONVERSATION_REVEAL, reveal);
@@ -413,18 +399,27 @@ export function ConvoTranscript({
                 onRetry: onRetryTurn,
               }
             : undefined;
+        let memory = disclosures.get(visualItem.key);
+        if (!memory) {
+          memory = new Map();
+          disclosures.set(visualItem.key, memory);
+        }
         return (
-          <AssistantRunView
-            onForkAssistant={onForkAssistant} assistantForkDisabledReason={assistantForkDisabledReason} onNavigateBranch={onNavigateBranch} branchNavigateDisabledReason={branchNavigateDisabledReason}
-            entries={entries}
-            {...(sessionId === undefined ? {} : { sessionId })}
-            {...(visualItem.end === latestAssistant ? {} : { tail: false })}
-            {...(demo === true ? { expandAll: true, demo: true } : {})}
-            {...(onReviewChanges === undefined ? {} : { onReviewChanges })}
-            {...(onInspectSubagent === undefined ? {} : { onInspectSubagent })}
-            {...(liveAgents === undefined ? {} : { liveAgents })}
-            {...(retryTurnHere === undefined ? {} : { retryTurn: retryTurnHere })}
-          />
+          <BatchDisclosureContext.Provider value={memory}>
+            <AssistantRunView
+              continued={visualItem.continued}
+              continues={visualItem.continues}
+              onForkAssistant={onForkAssistant} assistantForkDisabledReason={assistantForkDisabledReason} onNavigateBranch={onNavigateBranch} branchNavigateDisabledReason={branchNavigateDisabledReason}
+              entries={entries}
+              {...(sessionId === undefined ? {} : { sessionId })}
+              {...(visualItem.end === latestAssistant ? {} : { tail: false })}
+              {...(demo === true ? { expandAll: true, demo: true } : {})}
+              {...(onReviewChanges === undefined ? {} : { onReviewChanges })}
+              {...(onInspectSubagent === undefined ? {} : { onInspectSubagent })}
+              {...(liveAgents === undefined ? {} : { liveAgents })}
+              {...(retryTurnHere === undefined ? {} : { retryTurn: retryTurnHere })}
+            />
+          </BatchDisclosureContext.Provider>
         );
       }
       const row = rows[visualItem.index]!;
@@ -435,6 +430,7 @@ export function ConvoTranscript({
           onForkAssistant={onForkAssistant} assistantForkDisabledReason={assistantForkDisabledReason} onNavigateBranch={onNavigateBranch} branchNavigateDisabledReason={branchNavigateDisabledReason}
           row={row}
           {...(sessionId === undefined ? {} : { sessionId })}
+          {...(row.type === "user" && bubbleMemory ? { bubbleMemory } : {})}
           {...(row.type === "advisor" ? { advisorOpen: advisorOverrides.get(row.itemId) ?? row.notes.some(note => note.severity === "blocker"), onToggleAdvisor } : {})}
           {...(visualItem.index === latestAssistant ? {} : { tail: false })}
           {...(demo === true ? { expandAll: true, demo: true } : {})}
@@ -453,9 +449,11 @@ export function ConvoTranscript({
     },
     [
       advisorOverrides,
+      bubbleMemory,
       onToggleAdvisor,
       binds,
       createdBinds,
+      disclosures,
       demo,
       latestAssistant,
       liveAgents,
@@ -478,12 +476,13 @@ export function ConvoTranscript({
       const visualItem = visualItems[index]!;
       const deps: unknown[] = [demo, sessionId, onInspectSubagent, liveAgents, onReviewChanges, onForkAssistant, assistantForkDisabledReason, onNavigateBranch, branchNavigateDisabledReason];
       if (visualItem.kind === "assistantRun") {
-        deps.push(visualItem.end === latestAssistant, onRetryTurn, retryTurnDisabledReason);
+        deps.push(disclosures, visualItem.continued, visualItem.continues, visualItem.end === latestAssistant, onRetryTurn, retryTurnDisabledReason);
         for (let rowIndex = visualItem.start; rowIndex <= visualItem.end; rowIndex += 1) {
           deps.push(rows[rowIndex], binds[rowIndex], createdBinds[rowIndex]);
         }
       } else {
         const row = rows[visualItem.index]!;
+        if (row.type === "user") deps.push(bubbleMemory);
         if (row.type === "advisor") deps.push(advisorOverrides.get(row.itemId), onToggleAdvisor);
         deps.push(
           visualItem.index === latestAssistant,
@@ -505,10 +504,12 @@ export function ConvoTranscript({
     },
     [
       advisorOverrides,
+      bubbleMemory,
       onToggleAdvisor,
       binds,
       buildItem,
       createdBinds,
+      disclosures,
       demo,
       latestAssistant,
       liveAgents,

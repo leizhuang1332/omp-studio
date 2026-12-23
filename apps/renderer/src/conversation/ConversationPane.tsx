@@ -1,9 +1,11 @@
+import { ReplyUsageProvider } from "./ReplyUsage";
 import { RuntimeToolProvider, type RuntimeToolScope } from "./ShellView";
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode, type RefObject } from "react";
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { ActivityLine } from "./ActivityLine";
 import { LeavingSlot } from "./messageMotion";
+import type { UserBubbleBook } from "./userBubbleMemory";
 import { ConvoTranscript } from "./ConvoTranscript";
 import { ConversationSkeleton } from "./ConversationSkeleton";
 import { ConversationMinimap } from "./minimapSkin/ConversationMinimapSkin"; // [fork-seam] 小地图换皮：同名包一层上游小地图，见 doc/fork-seams.md
@@ -67,6 +69,7 @@ type PaintedBody = {
 
 export function ConversationPane({
   runtimeTools,
+  usageItems,
   snapshot,
   liveEngine,
   onLoadOlder,
@@ -95,6 +98,7 @@ export function ConversationPane({
   ...treeActions
 }: ConversationTreeActionsProps & {
   runtimeTools?: RuntimeToolScope | undefined;
+  usageItems?: readonly string[] | undefined;
   snapshot?: ConversationSnapshot;
   /** Hot token/tool stream. Kept here so animation-frame updates do not
    * re-render the surrounding workbench and composer. */
@@ -148,6 +152,13 @@ export function ConversationPane({
     let memory = execution.memory.get("conversation-reading") as ConversationReadingMemory | undefined;
     if (!memory) { memory = {}; execution.memory.set("conversation-reading", memory); }
     return memory;
+  }, [conversation?.document.id, execution.memory]);
+  const bubbleBook = useMemo<UserBubbleBook>(() => {
+    if (!conversation) return new Map();
+    const key = "user-bubbles";
+    let book = execution.memory.get(key) as UserBubbleBook | undefined;
+    if (!book) { book = new Map(); execution.memory.set(key, book); }
+    return book;
   }, [conversation?.document.id, execution.memory]);
   const beforeDetach = useMemo(() => conversation ? (save: () => void) =>
     conversation.store.hosts.onBeforeDetach(conversation.document.id, save) : undefined,
@@ -243,7 +254,7 @@ export function ConversationPane({
     } else dispatchSwitch({ type: "identity", key: switchKey, paintable, canFade });
   } else if (cached && (switchState.phase === "waiting" || switchState.phase === "leaving")) {
     dispatchSwitch({ type: "cached", key: switchKey, restoreAnchor });
-  } else if (pending && (switchState.phase === "idle" || switchState.phase === "revealing")) {
+  } else if (pending && switchState.phase !== "waiting" && switchState.phase !== "leaving") {
     dispatchSwitch({ type: "pending", canFade });
   } else if (switchState.phase === "waiting" && paintable) {
     dispatchSwitch({ type: "paintable" });
@@ -361,7 +372,7 @@ export function ConversationPane({
       {state.rootBranchNav ? <RootBranchBanner nav={state.rootBranchNav} {...treeActions} /> : null}
       {demo ? null : <StatusBanner state={state} zh={zh} />}
       {state.hasMoreBefore && (state.hydrateStatus === "ready" || state.hydrateStatus === "resyncing" && displayRows.length > 0) ? (
-        <div className="convo-load-earlier">
+        <div className="convo-load-earlier" aria-busy={loadingOlder}>
           <button
             type="button"
             className="btn small outline"
@@ -399,11 +410,14 @@ export function ConversationPane({
           )}
         </>
       ) : (
-        <RuntimeToolProvider {...runtimeTools} sourceSessionId={state.identity?.sessionId}><ConvoTranscript
+        <RuntimeToolProvider {...runtimeTools} sourceSessionId={state.identity?.sessionId}>
+          <ReplyUsageProvider rows={displayRows} items={usageItems}>
+          <ConvoTranscript
           scrollerRef={scrollerRef}
           {...treeActions}
           rows={displayRows}
           stateScopeKey={switchKey}
+          bubbleBook={bubbleBook}
           rowHeightPanelKey={JSON.stringify([execution.id, conversation?.document.ref.workspaceId, demo ? previewThreadId : identityKey,
             conversation?.view?.placement === "main" ? "main" : conversation?.view?.id ?? "standalone"])}
           {...(state.identity?.sessionId === undefined ? {} : { sessionId: state.identity.sessionId })}
@@ -419,7 +433,9 @@ export function ConversationPane({
           {...(planLink === undefined ? {} : { planLink })}
           {...(onRetryTurn === undefined ? {} : { onRetryTurn })}
           {...(retryTurnDisabledReason === undefined ? {} : { retryTurnDisabledReason })}
-        /></RuntimeToolProvider>
+        />
+          </ReplyUsageProvider>
+        </RuntimeToolProvider>
       )}
       {displayRows.length > 0 ? supplement : null}
       {state.hydrateStatus === "resyncing" ? (

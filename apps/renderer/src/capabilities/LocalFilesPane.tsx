@@ -1,8 +1,10 @@
+import { resolveLanguage } from "../languages/resolve";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { LocalResourceResultMap, LocalResourceRow } from "@omp-studio/studio-protocol";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { createPreviewLocalFiles, PREVIEW_LOCAL_ROOT } from "../preview/resourcesPreview";
+import { ensureSessionLocalRoot } from "./sessionLocalRoot";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
@@ -22,8 +24,8 @@ function fileSize(bytes: number): string {
 
 const localFileUri = (name: string) => name.startsWith("local://") ? name : `local://${name}`;
 
-export function resourceLanguage(uri: string): "python" | "markdown" | "cpp" | "text" {
-  return /\.md$/i.test(uri) ? "markdown" : /\.py$/i.test(uri) ? "python" : /\.(?:c|cpp|cc|h|hpp)$/i.test(uri) ? "cpp" : "text";
+export function resourceLanguage(uri: string): string {
+  return resolveLanguage(uri).language?.id ?? "text";
 }
 
 /** The capability workspace and the conversation's /local window share one editor. */
@@ -245,11 +247,7 @@ export function LocalFilesPane({ client, sessionId, available, initialName, requ
   async function directoryAction(action: "copy" | "open") {
     const generation = epoch.current;
     try {
-      let path = PREVIEW_LOCAL_ROOT;
-      if (!preview) {
-        const handle = await client.command("resource.local.ensureDir", { sessionId: sessionId! });
-        path = (await waitReceipt<{ result: { localRootPath: string } }>(client, handle.requestId)).result.localRootPath;
-      }
+      const path = await ensureSessionLocalRoot(client, sessionId!, preview);
       if (generation !== epoch.current) return;
       setLocalRoot(path);
       if (action === "copy") {

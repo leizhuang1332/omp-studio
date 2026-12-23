@@ -19,7 +19,7 @@
   <a href="https://github.com/the-snowpear/omp-studio/releases"><img src="https://img.shields.io/github/downloads/the-snowpear/omp-studio/total?style=flat-square&color=d946ef" alt="Downloads"></a>
   <a href="https://github.com/the-snowpear/omp-studio/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/the-snowpear/omp-studio/ci.yml?style=flat-square&label=CI" alt="CI"></a>
   <a href="#下载安装"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9?style=flat-square" alt="Windows | macOS | Linux"></a>
-  <a href="package.json"><img src="https://img.shields.io/badge/node-%E2%89%A522-339933?style=flat-square" alt="Node 22+"></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/node-24_LTS-339933?style=flat-square" alt="推荐 Node.js 24 LTS"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748b?style=flat-square" alt="MIT"></a>
   <a href="https://linux.do/"><img src="https://img.shields.io/badge/LINUX%20DO-社区-FFB003?style=flat-square" alt="LINUX DO"></a>
 </p>
@@ -50,7 +50,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.19** 可为每个 SSH 连接和 WSL 发行版单独授权使用本机模型。侧栏按项目显示会话与分支，长工具输出可原地展开，收起的计划评审可从卡片重开。内置 Runtime `19.5.0-studio.39`。[本版发布说明](docs/releases/v0.2.19.md)
+> **0.2.21** 在文件窗口选中代码，按 **Ctrl / Cmd + Shift + L** 就能把选区加入对话草稿。遇到磁盘改动时，可以对照两个版本再决定如何保存。长消息支持折叠，切回会话时能继续从上次的位置阅读。 [本版发布说明](docs/releases/v0.2.21.md)
 >
 > 截图使用本版本实际组件与隔离演示数据；账户、模型名和用量为示例。使用时配置自己的模型账户，应用不内置供应商密钥。
 
@@ -267,7 +267,7 @@ xattr -dr com.apple.quarantine "/Applications/OMP Studio.app"
   </picture>
 </p>
 
-需要 **Node.js 22+**、Git 和 [Bun](https://bun.sh)。
+源码构建推荐 **Node.js 24 LTS（24.15.0 及以上）**，另需 Git 和 [Bun](https://bun.sh)。也支持 22.22.2 及以上的 22.x 和 Node.js 26 及以上版本。
 
 ```bash
 git clone --recurse-submodules https://github.com/the-snowpear/omp-studio.git

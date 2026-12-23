@@ -229,6 +229,7 @@ class ProjectReader {
 }
 
 export interface TargetOptions {
+  readonly targetKind?: "local" | "ssh" | "wsl";
   readonly language: Locale;
   readonly now?: () => number;
   readonly batch?: (update: () => void) => void;
@@ -246,6 +247,7 @@ export class TargetDirectoryController {
   private readonly stores = new Map<WorkspaceId, ProjectDirectoryStore>();
   private readonly readers = new Map<WorkspaceId, ProjectReader>();
   private readonly now: () => number;
+  private targetKind: "local" | "ssh" | "wsl";
   private language: Locale;
   private target: DirectoryClient | undefined;
   private connection: Connection | undefined;
@@ -264,6 +266,7 @@ export class TargetDirectoryController {
 
   constructor(readonly targetId: TargetId, private readonly options: TargetOptions) {
     this.now = options.now ?? Date.now;
+    this.targetKind = targetId === null ? "local" : options.targetKind ?? "ssh";
     this.language = options.language;
     this.memory = options.memory ?? new ForkTreeMemory(false);
     this.identities = new RowIdentityRegistry(targetId, this.now, (ws, key) => this.stores.get(ws)?.isVisible(key) ?? false);
@@ -300,8 +303,15 @@ export class TargetDirectoryController {
       source: "real", generation: this.generation,
       connection: boot ? "connected" : cached ? "offline-cached" : "offline-empty",
       ...(boot && { surface: boot.surface, manifest: boot.capabilityManifest }),
-      localFiles: this.targetId === null && !!boot?.surface.fileReveal,
+      localFiles: this.targetKind !== "ssh" && !!boot?.surface.fileReveal,
     };
+  }
+
+  setTargetKind(kind: "local" | "ssh" | "wsl") {
+    const next = this.targetId === null ? "local" : kind;
+    if (this.targetKind === next) return;
+    this.targetKind = next;
+    for (const store of this.stores.values()) store.setCapabilities(this.capabilities(store.hasCatalog));
   }
 
   project(input: Omit<DirectoryProject, "targetId">) {
@@ -503,7 +513,7 @@ export class TargetDirectoryController {
           this.observeOutbox({
             id: copy.key, workspaceId: (copy.workspaceId as WorkspaceId | undefined) ?? workspaceId,
             ...(draftId && { draftId }), ...(bound && { sessionId: bound }), phase: hydrated ? "queued" : "unknown",
-          }, provisionalThreadTitle(sanitizeDraftSnapshot(copy.snapshot).text), copy.updatedAt);
+          }, provisionalThreadTitle(sanitizeDraftSnapshot(copy.snapshot)), copy.updatedAt);
         }
         for (const id of protectedIds) if (!current.has(id)) this.withdraw(id);
         protectedIds = current;
@@ -543,7 +553,7 @@ export class TargetDirectoryController {
       for (const [id, item] of current) {
         if (item === previous.get(id)) continue;
         if (item.returned && item.entry.phase === "failed") this.withdraw(id);
-        else this.observeOutbox(item.entry, item.snapshot && provisionalThreadTitle(sanitizeDraftSnapshot(item.snapshot).text));
+        else this.observeOutbox(item.entry, item.snapshot && provisionalThreadTitle(sanitizeDraftSnapshot(item.snapshot)));
       }
       for (const id of previous.keys()) if (!current.has(id)) {
         queueMicrotask(() => { if (!this.disposed && !previous.has(id)) this.withdraw(id); });

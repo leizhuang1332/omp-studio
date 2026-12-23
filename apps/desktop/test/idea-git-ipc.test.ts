@@ -144,7 +144,6 @@ test("IdeaGit forwards unit changes on their own channel, only to the windows th
   const watching: [string, unknown][] = [];
   const bystanderLog: [string, unknown][] = [];
   const watcher: IdeaGitSender = { isDestroyed: () => false, send: (channel, payload) => { watching.push([channel, payload]); } };
-  const bystander: IdeaGitSender = { isDestroyed: () => false, send: (channel, payload) => { bystanderLog.push([channel, payload]); } };
   const call = (sender: IdeaGitSender, request: unknown) => handleIdeaGitMessage(sender, { type: "call", request });
   const changes = (): [string, unknown][] => watching.filter(([channel]) => channel === IDEA_GIT_CHANNELS.changed);
   try {
