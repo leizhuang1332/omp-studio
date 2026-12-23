@@ -45,9 +45,10 @@ it("preview keeps write surfaces disabled with an honest reason", async () => {
   const deletes = screen.getAllByRole("button", { name: "删除" });
   expect(deletes.length).toBeGreaterThan(0);
   expect(deletes.every(button => (button as HTMLButtonElement).disabled)).toBe(true);
-  const replies = screen.getAllByRole("button", { name: "回复" });
+  const replies = screen.getAllByRole("textbox", { name: "回复…" });
   expect(replies.length).toBeGreaterThan(0);
-  expect(replies.every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+  expect(replies.every(editor => editor.getAttribute("aria-disabled") === "true")).toBe(true);
+  expect(screen.queryByRole("button", { name: "回复" })).toBeNull();
 });
 
 it("renders issue prose as Markdown, folds long comment bodies, and keeps fold state across a language switch", async () => {
@@ -76,8 +77,10 @@ it("renders issue prose as Markdown, folds long comment bodies, and keeps fold s
   const comment = document.getElementById("mi-comment-preview-comment-1")!;
   expect(comment.querySelector(".mi-markdown strong")?.textContent).toBe("empty");
   expect(within(comment).getByRole("link", { name: "import log" }).getAttribute("href")).toBe("https://multica.example/logs/BATCH-2026-1216-04");
-  expect(within(comment).queryByRole("button", { name: "展开全文" })).toBeNull();
-  fireEvent.click(within(comment).getByRole("button", { name: "展开 1 条回复" }));
+  // Threads start expanded like native Multica: the reply and the single reply box render immediately.
+  expect(within(comment).getByRole("button", { name: "收起讨论" }).getAttribute("aria-expanded")).toBe("true");
+  expect(within(comment).getByRole("textbox", { name: "回复…" }).getAttribute("aria-disabled")).toBe("true");
+  expect(comment.querySelector(".mi-comment-reply")).toBeTruthy();
   // A structured reply folds into a document card with a plain summary; opening it renders Markdown.
   const fold = await within(comment).findByRole("button", { name: "展开全文" });
   const preview = comment.querySelector<HTMLElement>(".mi-doc-preview")!;
@@ -177,7 +180,8 @@ const DEFAULT_RUNS: Array<Record<string, unknown>> = [
   { ...RUN_FIELDS, id: "r2", status: "completed", createdAt: "2026-12-17T00:01:00+08:00", output: "Bootstrap run", kind: "direct", triggerCommentId: null, triggerSummary: null },
 ];
 
-function realClient(options: { commentsGate?: () => Promise<void>; suppressAgentRun?: boolean; extraComments?: Array<Record<string, unknown>>; runs?: Array<Record<string, unknown>>; refreshedRuns?: Array<Record<string, unknown>>; messages?: Array<Record<string, unknown>> } = {}) {
+function realClient(options: { commentsGate?: () => Promise<void>; suppressAgentRun?: boolean; extraComments?: Array<Record<string, unknown>>; runs?: Array<Record<string, unknown>>; refreshedRuns?: Array<Record<string, unknown>>; messages?: Array<Record<string, unknown>>; failCommentOnce?: boolean } = {}) {
+  let commentFailed = false;
   const counts: Record<string, number> = {};
   const inputs: Array<{ name: string; input: Record<string, unknown> }> = [];
   const listeners = new Set<(event: unknown) => void>();
@@ -256,9 +260,15 @@ function realClient(options: { commentsGate?: () => Promise<void>; suppressAgent
     const requestId = `req-${++sequence}`;
     let result: unknown;
     if (name === "multica.execute" && input.kind === "issue.comment.add") {
-      comments.push({ id: `c${nextComment++}`, parentId: input.parentId ?? null, authorId: "user-1", authorType: "member", body: input.body ?? "", createdAt: "2026-12-17T01:00:00+08:00", updatedAt: "2026-12-17T01:00:00+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] });
-      issue = { ...issue, updatedAt: "2026-12-17T01:00:00+08:00" };
-      result = { operation: "issue.comment.add", message: "Comment sent", issue };
+      const created = { id: `c${nextComment++}`, parentId: input.parentId ?? null, authorId: "user-1", authorType: "member", body: input.body ?? "", createdAt: "2026-12-17T01:00:00+08:00", updatedAt: "2026-12-17T01:00:00+08:00", replyCount: 0, type: "comment", resolved: false, resolvedAt: null, resolvedById: null, resolvedByType: null, reactions: [] };
+      if (options.failCommentOnce === true && !commentFailed) {
+        commentFailed = true;
+        result = { operation: "issue.comment.add", message: "failed", issue, failed: true };
+      } else {
+        comments.push(created);
+        issue = { ...issue, updatedAt: "2026-12-17T01:00:00+08:00" };
+        result = { operation: "issue.comment.add", message: "Comment sent", issue, commentId: created.id };
+      }
     } else if (name === "multica.execute" && input.kind === "issue.update") {
       issue = { ...issue, ...(input.priority === undefined ? {} : { priority: input.priority }) };
       result = { operation: "issue.update", message: "Updated", issue };
@@ -273,9 +283,15 @@ function realClient(options: { commentsGate?: () => Promise<void>; suppressAgent
       result = settings;
     }
     if (result !== undefined) {
+      const failed = input.kind === "issue.comment.add" && result !== null && typeof result === "object" && "failed" in result;
       setTimeout(() => {
         for (const listener of [...listeners]) {
-          listener({ kind: "command.receipt", receipt: { requestId, commandName: name, status: "completed", result, observedAt: "2026-12-17T01:00:00+08:00" } });
+          listener({
+            kind: "command.receipt",
+            receipt: failed
+              ? { requestId, commandName: name, status: "failed", error: { code: "INTERNAL_ERROR", message: "The Multica write failed" }, observedAt: "2026-12-17T01:00:00+08:00" }
+              : { requestId, commandName: name, status: "completed", result, observedAt: "2026-12-17T01:00:00+08:00" },
+          });
         }
       }, 0);
     }
@@ -377,7 +393,6 @@ it("moves a run onto the agent reply it produced, above the reply content", asyn
   expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
   expect(await screen.findByText("First comment")).toBeTruthy();
   const rootCard = document.getElementById("mi-comment-c1")!;
-  fireEvent.click(within(rootCard).getByRole("button", { name: "展开 1 条回复" }));
   const reply = await waitFor(() => {
     const node = document.getElementById("mi-comment-c3");
     expect(node).toBeTruthy();
@@ -390,7 +405,7 @@ it("moves a run onto the agent reply it produced, above the reply content", asyn
   expect(within(rootCard).getAllByRole("button", { name: /完成了运行/ })).toHaveLength(1);
 });
 
-it("refreshes a root comment without reopening its collapsed thread", async () => {
+it("refreshes a root comment while keeping its collapsed thread folded", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   const extraReply = {
     id: "c3", parentId: "c1", authorId: "user-2", authorType: "member", body: "Reply body",
@@ -413,6 +428,10 @@ it("refreshes a root comment without reopening its collapsed thread", async () =
   expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
   expect(await screen.findByText("First comment")).toBeTruthy();
   const rootCard = document.getElementById("mi-comment-c1")!;
+  fireEvent.click(within(rootCard).getByRole("button", { name: "收起讨论" }));
+  expect(within(rootCard).getByRole("button", { name: "展开讨论" }).getAttribute("aria-expanded")).toBe("false");
+  expect(within(rootCard).queryByText("Reply body")).toBeNull();
+  expect(within(rootCard).queryByRole("textbox", { name: "回复…" })).toBeNull();
   fireEvent.click(within(rootCard).getByRole("button", { name: "刷新此评论" }));
   await waitFor(() => expect(fake.query).toHaveBeenCalledWith("multica.issues.comments.list", {
     issueId: "issue-1", refresh: true, limit: 30,
@@ -420,9 +439,13 @@ it("refreshes a root comment without reopening its collapsed thread", async () =
   expect(fake.query).toHaveBeenCalledWith("multica.issues.comments.list", {
     issueId: "issue-1", threadId: "c1", limit: 30, refresh: true,
   });
+  expect(within(rootCard).getByRole("button", { name: "展开讨论" }).getAttribute("aria-expanded")).toBe("false");
+  expect(within(rootCard).getByText("1 条回复")).toBeTruthy();
+  expect(within(rootCard).queryByRole("button", { name: /完成了运行/ })).toBeNull();
+  expect(within(rootCard).queryByText("Reply body")).toBeNull();
+  fireEvent.click(within(rootCard).getByRole("button", { name: "展开讨论" }));
   expect(await within(rootCard).findByRole("button", { name: /完成了运行/ })).toBeTruthy();
-  expect(within(rootCard).getByRole("button", { name: "展开 1 条回复" }).getAttribute("aria-expanded")).toBe("false");
-  expect(screen.queryByText("Reply body")).toBeNull();
+  expect(await within(rootCard).findByText("Reply body")).toBeTruthy();
 });
 
 it("refreshes a single reply in place without collapsing the thread, run details, or draft", async () => {
@@ -448,15 +471,13 @@ it("refreshes a single reply in place without collapsing the thread, run details
   expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
   expect(await screen.findByText("First comment")).toBeTruthy();
   const rootCard = document.getElementById("mi-comment-c1")!;
-  fireEvent.click(within(rootCard).getByRole("button", { name: "展开 1 条回复" }));
   const reply = await waitFor(() => {
     const node = document.getElementById("mi-comment-c3");
     expect(node).toBeTruthy();
     return node!;
   });
   fireEvent.click(within(reply).getByRole("button", { name: /正在运行/ }));
-  fireEvent.click(within(reply).getByRole("button", { name: "回复" }));
-  const editor = await screen.findByRole("textbox", { name: "回复…" });
+  const editor = within(rootCard).getByRole("textbox", { name: "回复…" });
   typeComment(editor, "Draft reply");
   fireEvent.click(within(reply).getByRole("button", { name: "刷新此回复" }));
   await waitFor(() => expect(fake.query).toHaveBeenCalledWith("multica.issues.comments.list", {
@@ -467,7 +488,7 @@ it("refreshes a single reply in place without collapsing the thread, run details
   expect(within(reply).queryByRole("button", { name: /正在运行/ })).toBeNull();
   expect(within(reply).getByText("发起人")).toBeTruthy();
   expect(document.getElementById("mi-comment-c3")).toBe(reply);
-  expect(screen.getByRole("textbox", { name: "回复…" }).textContent).toBe("Draft reply");
+  expect(within(rootCard).getByRole("textbox", { name: "回复…" }).textContent).toBe("Draft reply");
   expect(fake.counts["multica.issues.get"]).toBe(1);
 });
 
@@ -768,7 +789,7 @@ it("folds a run's field grid while keeping its messages reachable", async () => 
   expect(await screen.findByText("发起人")).toBeTruthy();
 });
 
-it("a comment write reuses the returned issue instead of re-fetching detail", async () => {
+it("a comment write shows optimistically and does not re-fetch comments or detail", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   const fake = realClient();
   renderReal(fake.client);
@@ -778,10 +799,29 @@ it("a comment write reuses the returned issue instead of re-fetching detail", as
   expect(fake.counts["multica.issues.get"]).toBe(1);
   typeComment(commentEditor(), "New comment");
   fireEvent.click(screen.getByRole("button", { name: "发送评论" }));
+  expect(commentEditor().textContent).toBe("");
+  expect(await screen.findByText("New comment")).toBeTruthy();
   expect(await screen.findByText("Comment sent")).toBeTruthy();
   expect(fake.command).toHaveBeenCalledWith("multica.execute", { kind: "issue.comment.add", issueId: "issue-1", body: "New comment" });
   expect(fake.counts["multica.issues.get"]).toBe(1);
-  await waitFor(() => expect(fake.counts["multica.issues.comments.list"]).toBe(2));
+  expect(fake.counts["multica.issues.comments.list"]).toBe(1);
+  expect(document.getElementById("mi-comment-c3")?.textContent).toContain("New comment");
+});
+
+it("a failed comment write removes the optimistic comment and restores the draft", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient({ failCommentOnce: true });
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  expect(await screen.findByText("First comment")).toBeTruthy();
+  typeComment(commentEditor(), "Will fail");
+  fireEvent.click(screen.getByRole("button", { name: "发送评论" }));
+  expect(commentEditor().textContent).toBe("");
+  expect(await screen.findByText("Will fail")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText("Will fail")).toBeNull());
+  expect(screen.getByText("The Multica write failed")).toBeTruthy();
+  expect(commentEditor().textContent).toBe("Will fail");
 });
 
 it("switching workspace persists the setting and reloads the scoped list", async () => {
@@ -896,7 +936,7 @@ it("opens the @ picker mid-line, renders chips in the editor, and renders sent m
   await waitFor(() => expect(editor.textContent).toBe(""));
 });
 
-it("replies to a root comment and to another reply, expanding the thread", async () => {
+it("replies from the single bottom box and always targets the thread root", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   const fake = realClient();
   renderReal(fake.client);
@@ -905,32 +945,70 @@ it("replies to a root comment and to another reply, expanding the thread", async
   expect(await screen.findByText("First comment")).toBeTruthy();
 
   const rootCard = document.getElementById("mi-comment-c1")!;
-  fireEvent.click(within(rootCard).getByRole("button", { name: "回复" }));
-  const replyEditor = await screen.findByRole("textbox", { name: "回复…" });
+  expect(screen.queryByRole("button", { name: "回复" })).toBeNull();
+  const replyEditor = within(rootCard).getByRole("textbox", { name: "回复…" });
   typeComment(replyEditor, "Root reply");
-  fireEvent.click(screen.getByRole("button", { name: "发送回复" }));
+  fireEvent.click(within(rootCard).getByRole("button", { name: "发送回复" }));
   await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", {
     kind: "issue.comment.add", issueId: "issue-1", body: "Root reply", parentId: "c1",
   }));
   expect(await screen.findByText("Root reply")).toBeTruthy();
-  expect(screen.queryByRole("textbox", { name: "回复…" })).toBeNull();
+  expect(within(rootCard).getByRole("textbox", { name: "回复…" }).textContent).toBe("");
 
-  const rootReply = document.getElementById("mi-comment-c3")!;
-  fireEvent.click(within(rootReply).getByRole("button", { name: "回复" }));
-  const nestedEditor = await screen.findByRole("textbox", { name: "回复…" });
-  typeComment(nestedEditor, "Nested reply");
-  fireEvent.click(screen.getByRole("button", { name: "发送回复" }));
+  typeComment(within(rootCard).getByRole("textbox", { name: "回复…" }), "Second reply");
+  fireEvent.click(within(rootCard).getByRole("button", { name: "发送回复" }));
   await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", {
-    kind: "issue.comment.add", issueId: "issue-1", body: "Nested reply", parentId: "c3",
+    kind: "issue.comment.add", issueId: "issue-1", body: "Second reply", parentId: "c1",
   }));
-  const nested = await screen.findByText("Nested reply");
-  const nestedReply = nested.closest(".mi-comment-reply")!;
-  expect(nestedReply.className).toBe("mi-comment-reply");
-  expect(nestedReply.querySelector(".mi-reply-target")?.textContent).toContain("回复 Fixture user");
+  await screen.findByText("Second reply");
   const replies = Array.from(rootCard.querySelectorAll(".mi-comment-reply"));
   expect(replies.map(reply => reply.id)).toEqual(["mi-comment-c3", "mi-comment-c4"]);
-  expect(replies.every(reply => !reply.className.includes("depth"))).toBe(true);
+  expect(replies.every(reply => reply.className === "mi-comment-reply")).toBe(true);
+  expect(replies.every(reply => reply.querySelector(".mi-comment-reply-box") === null)).toBe(true);
+  const boxes = rootCard.querySelectorAll(".mi-comment-reply-box");
+  expect(boxes).toHaveLength(1);
+  expect(rootCard.querySelector(".mi-comment-replies")?.lastElementChild?.className).toBe("mi-comment-reply-box");
   expect(fake.inputs.filter(entry => entry.name === "multica.issues.comments.list" && entry.input.threadId === "c1").length).toBeGreaterThan(0);
+});
+
+it("sends on Enter and inserts a newline on Shift+Enter", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  expect(await screen.findByText("First comment")).toBeTruthy();
+
+  const rootCard = document.getElementById("mi-comment-c1")!;
+  const editor = within(rootCard).getByRole("textbox", { name: "回复…" });
+  typeComment(editor, "Line one");
+  fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
+  expect(editor.textContent).toBe("Line one\n");
+  expect(fake.command).not.toHaveBeenCalled();
+
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", {
+    kind: "issue.comment.add", issueId: "issue-1", body: "Line one\n", parentId: "c1",
+  }));
+});
+
+it("restores the placeholder after deleting the editor content", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const fake = realClient();
+  renderReal(fake.client);
+  fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
+  expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
+  expect(await screen.findByText("First comment")).toBeTruthy();
+  const editor = within(document.getElementById("mi-comment-c1")!).getByRole("textbox", { name: "回复…" });
+  typeComment(editor, "draft");
+  expect(editor.dataset.empty).toBe("false");
+  typeComment(editor, "");
+  expect(editor.dataset.empty).toBe("true");
+  // A contenteditable can keep a lingering <br> after deleting; it is still empty.
+  editor.replaceChildren(document.createElement("br"));
+  placeCaret(editor, 0);
+  fireEvent.input(editor);
+  expect(editor.dataset.empty).toBe("true");
 });
 
 it("supports mentions and the no-start choice inside a reply", async () => {
@@ -941,8 +1019,8 @@ it("supports mentions and the no-start choice inside a reply", async () => {
   expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
   await waitFor(() => expect(fake.counts["multica.agents.list"] ?? 0).toBe(1), { timeout: 2000 });
 
-  fireEvent.click(within(document.getElementById("mi-comment-c1")!).getByRole("button", { name: "回复" }));
-  const editor = await screen.findByRole("textbox", { name: "回复…" });
+  fireEvent.click(within(document.getElementById("mi-comment-c1")!).getByRole("textbox", { name: "回复…" }));
+  const editor = within(document.getElementById("mi-comment-c1")!).getByRole("textbox", { name: "回复…" });
   typeComment(editor, "@");
   expect(within(await screen.findByRole("listbox")).getByText("Agent One")).toBeTruthy();
   fireEvent.keyDown(editor, { key: "Enter" });
@@ -950,7 +1028,7 @@ it("supports mentions and the no-start choice inside a reply", async () => {
 
   fireEvent.click(screen.getByRole("button", { name: /Agent One.*发送后开始工作/ }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /本次不会开始/ }));
-  fireEvent.click(screen.getByRole("button", { name: "发送回复" }));
+  fireEvent.click(within(document.getElementById("mi-comment-c1")!).getByRole("button", { name: "发送回复" }));
   await waitFor(() => expect(fake.command).toHaveBeenCalledWith("multica.execute", {
     kind: "issue.comment.add",
     issueId: "issue-1",
@@ -967,16 +1045,17 @@ it("keeps an open reply draft across a language switch", async () => {
   fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
   expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
   expect(await screen.findByText("First comment")).toBeTruthy();
-  fireEvent.click(within(document.getElementById("mi-comment-c1")!).getByRole("button", { name: "回复" }));
-  const editor = await screen.findByRole("textbox", { name: "回复…" });
+  fireEvent.click(within(document.getElementById("mi-comment-c1")!).getByRole("textbox", { name: "回复…" }));
+  const editor = within(document.getElementById("mi-comment-c1")!).getByRole("textbox", { name: "回复…" });
   typeComment(editor, "Draft reply");
 
   view.rerender(<I18nProvider forcedLanguage="en"><PreviewModeProvider switchEnabled>
     <MulticaIssuesPanel client={fake.client} visible />
   </PreviewModeProvider></I18nProvider>);
-  const english = await screen.findByRole("textbox", { name: "Reply…" });
+  const rootCard = document.getElementById("mi-comment-c1")!;
+  const english = await within(rootCard).findByRole("textbox", { name: "Reply…" });
   expect(english.textContent).toBe("Draft reply");
-  expect(screen.getByRole("button", { name: "Send reply" })).toBeTruthy();
+  expect(within(rootCard).getByRole("button", { name: "Send reply" })).toBeTruthy();
 });
 
 it("closes the picker on Escape and disables the no-start option when the CLI cannot suppress runs", async () => {
@@ -1050,7 +1129,6 @@ it("puts a reply's quote into its document card header", async () => {
   renderReal(fake.client);
   fireEvent.click(await screen.findByRole("button", { name: /DEMO-1/ }));
   expect(await screen.findByRole("heading", { name: "Real issue" })).toBeTruthy();
-  fireEvent.click(within(document.getElementById("mi-comment-c1")!).getByRole("button", { name: "展开 2 条回复" }));
   const nestedEl = await waitFor(() => {
     const node = document.getElementById("mi-comment-c4");
     expect(node).toBeTruthy();

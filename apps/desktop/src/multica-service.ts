@@ -491,10 +491,10 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
   const read = async <T>(args: ReadonlyArray<string>, workspaceId?: string): Promise<T> =>
     cli.json<T>(args, workspaceId === undefined ? {} : { workspaceId });
 
-  const write = async (args: ReadonlyArray<string>, workspaceId: string | undefined, requestId: CommandRequestId, phase: string): Promise<void> => {
+  const write = async (args: ReadonlyArray<string>, workspaceId: string | undefined, requestId: CommandRequestId, phase: string): Promise<string> => {
     active.add(requestId);
     try {
-      await cli.run(args, { ...(workspaceId === undefined ? {} : { workspaceId }), write: true, requestId, phase });
+      return await cli.run(args, { ...(workspaceId === undefined ? {} : { workspaceId }), write: true, requestId, phase });
     } finally {
       active.delete(requestId);
     }
@@ -898,7 +898,7 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
     execute: async (operation: MulticaOperation, requestId: CommandRequestId): Promise<MulticaOperationResult> => {
       const ctx = await context();
       const workspaceId = ctx.workspaceId;
-      const writable = async (args: ReadonlyArray<string>, phase: string): Promise<void> => write(args, workspaceId, requestId, phase);
+      const writable = (args: ReadonlyArray<string>, phase: string): Promise<string> => write(args, workspaceId, requestId, phase);
       switch (operation.kind) {
         case "issue.create": {
           const create = async (name?: string): Promise<RawIssue> => {
@@ -975,16 +975,31 @@ export function createDesktopMulticaService(options: DesktopMulticaServiceOption
           };
         }
         case "issue.comment.add": {
-          const add = async (name: string): Promise<void> => {
+          const add = async (name: string): Promise<string | undefined> => {
             const args = ["issue", "comment", "add", operation.issueId, "--content-file", name];
             if (operation.parentId !== undefined) args.push("--parent", operation.parentId);
             for (const agentId of operation.suppressAgentIds ?? []) args.push("--suppress-agent", agentId);
-            await writable(args, "adding-comment");
+            const stdout = await writable(args, "adding-comment");
+            try {
+              const raw: unknown = JSON.parse(stdout);
+              const record = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : undefined;
+              const nested = record?.comment;
+              const id = optionalString(record?.id)
+                ?? (nested !== null && typeof nested === "object" && !Array.isArray(nested)
+                  ? optionalString((nested as Record<string, unknown>).id)
+                  : undefined);
+              return id;
+            } catch {
+              return undefined;
+            }
           };
-          await cli.withContentFile(operation.body, add);
+          const commentId = await cli.withContentFile(operation.body, add);
           invalidateIssue(operation.issueId);
-          const issue = await refreshIssue(operation.issueId, workspaceId);
-          return { operation: operation.kind, message: desktopText("评论已发送", "Comment sent"), issue };
+          return {
+            operation: operation.kind,
+            message: desktopText("评论已发送", "Comment sent"),
+            ...(commentId === undefined ? {} : { commentId }),
+          };
         }
         case "issue.metadata.set": {
           await writable(["issue", "metadata", "set", operation.issueId, "--key", operation.key, "--value", operation.value, "--type", operation.valueType ?? "string"], "setting-metadata");

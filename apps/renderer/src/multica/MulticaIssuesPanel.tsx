@@ -86,6 +86,27 @@ type ActivityItem =
   | { readonly kind: "created"; readonly id: string; readonly at: string }
   | { readonly kind: "comment"; readonly id: string; readonly at: string; readonly comment: MulticaComment };
 
+/** Group a flat preview comment list into root → replies, preserving reply order. */
+function groupThreadReplies(items: readonly MulticaComment[]): Record<string, readonly MulticaComment[]> {
+  const byId = new Map(items.map(comment => [comment.id, comment] as const));
+  const roots = new Map<string, MulticaComment[]>();
+  for (const comment of items) {
+    if (comment.parentId === null) continue;
+    let rootId = comment.parentId;
+    const seen = new Set<string>();
+    while (!seen.has(rootId)) {
+      seen.add(rootId);
+      const parent = byId.get(rootId);
+      if (parent === undefined || parent.parentId === null) break;
+      rootId = parent.parentId;
+    }
+    const list = roots.get(rootId);
+    if (list === undefined) roots.set(rootId, [comment]);
+    else list.push(comment);
+  }
+  return Object.fromEntries(roots);
+}
+
 /**
  * Host-owned issue workbench: reads through client.query, writes through multica.execute.
  * Given the workbench's current `project`, the list follows that project's Multica link.
@@ -150,9 +171,8 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   const [subscribers, setSubscribers] = useState<readonly MulticaSubscriber[] | undefined>(undefined);
   const [pullRequests, setPullRequests] = useState<readonly MulticaPullRequest[] | undefined>(undefined);
   const [parentIssue, setParentIssue] = useState<MulticaIssueSummary | undefined>(undefined);
-  const [expandedThreads, setExpandedThreads] = useState<Readonly<Record<string, readonly MulticaComment[]>>>({});
-  const [replyTarget, setReplyTarget] = useState<{ readonly commentId: string; readonly rootId: string } | undefined>(undefined);
-  const [threadLoading, setThreadLoading] = useState<string | undefined>(undefined);
+  const [threadReplies, setThreadReplies] = useState<Readonly<Record<string, readonly MulticaComment[]>>>({});
+  const [collapsedThreads, setCollapsedThreads] = useState<ReadonlySet<string>>(() => new Set());
   const [runMessages, setRunMessages] = useState<Readonly<Record<string, readonly MulticaRunMessage[]>>>({});
   const [runMessagesLoading, setRunMessagesLoading] = useState<string | undefined>(undefined);
   const [expandedRunId, setExpandedRunId] = useState<string | undefined>(undefined);
@@ -172,6 +192,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   const [railCollapsed, setRailCollapsed] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [commentToast, setCommentToast] = useState<{ readonly targetId: string | null; readonly message: string; readonly seq: number } | undefined>(undefined);
   const [actionError, setActionError] = useState("");
   const [metadataKey, setMetadataKey] = useState("");
   const [metadataValue, setMetadataValue] = useState("");
@@ -185,6 +206,9 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   });
   const generation = useRef(0);
   const detailGeneration = useRef(0);
+  const optimisticCommentSeq = useRef(0);
+  const commentToastSeq = useRef(0);
+  const pendingOptimisticComments = useRef(new Map<string, { readonly rootId: string | null; readonly comment: MulticaComment }>());
   const commentRefreshTokens = useRef(new Map<string, number>());
   const nextCommentRefresh = useRef(0);
   const refreshRunSeq = useRef(0);
@@ -213,12 +237,13 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     detailGeneration.current += 1;
     setSelectedId(undefined);
     setIssue(undefined);
+    setCommentToast(undefined);
     setComments(undefined);
     setCommentsLoading(false);
     setDetailLoading(false);
-    setExpandedThreads({});
-    setReplyTarget(undefined);
-    setThreadLoading(undefined);
+    setThreadReplies({});
+    pendingOptimisticComments.current.clear();
+    setCollapsedThreads(new Set());
     setRuns([]);
     setRunsStale(false);
     setRunsLoading(false);
@@ -367,17 +392,37 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     }
   }, [client, copy, projectId, search, statusFilter]);
 
-  const loadComments = useCallback(async (issueId: string, threadId?: string, refresh = false) => {
+  const loadComments = useCallback(async (issueId: string, _threadId?: string, refresh = false) => {
     const ticket = detailGeneration.current;
     setCommentsLoading(true);
     try {
       const list = await client.query("multica.issues.comments.list", {
         issueId,
-        ...(threadId === undefined ? {} : { threadId }),
         limit: 30,
         ...(refresh ? { refresh: true } : {}),
       });
-      if (detailGeneration.current === ticket) setComments(list);
+      const roots = list.items.filter(comment => comment.parentId === null);
+      const loaded = await Promise.allSettled(roots
+        .filter(root => root.replyCount > 0)
+        .map(async root => {
+          const thread = await client.query("multica.issues.comments.list", {
+            issueId,
+            threadId: root.id,
+            limit: 30,
+            ...(refresh ? { refresh: true } : {}),
+          });
+          return [root.id, thread.items.filter(comment => comment.id !== root.id)] as const;
+        }));
+      if (detailGeneration.current !== ticket) return;
+      let threadError: unknown;
+      const replies: Record<string, readonly MulticaComment[]> = {};
+      for (const result of loaded) {
+        if (result.status === "fulfilled") replies[result.value[0]] = result.value[1];
+        else if (threadError === undefined) threadError = result.reason;
+      }
+      setComments(list);
+      setThreadReplies(replies);
+      if (threadError !== undefined) setActionError(hostErrorMessage(threadError, copy("评论线程读取失败", "Could not read the thread")));
     } catch (cause) {
       if (detailGeneration.current === ticket) {
         setActionError(hostErrorMessage(cause, copy("评论读取失败", "Could not read comments")));
@@ -386,6 +431,76 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
       if (detailGeneration.current === ticket) setCommentsLoading(false);
     }
   }, [client, copy]);
+
+  const addOptimisticComment = useCallback((operation: Extract<MulticaOperation, { kind: "issue.comment.add" }>): string => {
+    const id = `optimistic-${++optimisticCommentSeq.current}`;
+    const now = new Date().toISOString();
+    const comment: MulticaComment = {
+      id,
+      parentId: operation.parentId ?? null,
+      authorId: statusModel?.user?.id ?? "",
+      authorType: "member",
+      body: operation.body,
+      sourceTaskId: null,
+      createdAt: now,
+      updatedAt: now,
+      replyCount: 0,
+      type: "comment",
+      resolved: false,
+      resolvedAt: null,
+      resolvedById: null,
+      resolvedByType: null,
+      reactions: [],
+    };
+    const rootId = operation.parentId ?? null;
+    pendingOptimisticComments.current.set(id, { rootId, comment });
+    if (rootId === null) {
+      setComments(previous => previous === undefined ? previous : { ...previous, items: [...previous.items, comment] });
+    } else {
+      setThreadReplies(previous => ({ ...previous, [rootId]: [...(previous[rootId] ?? []), comment] }));
+      setComments(previous => previous === undefined ? previous : {
+        ...previous,
+        items: previous.items.map(item => item.id === rootId ? { ...item, replyCount: item.replyCount + 1 } : item),
+      });
+    }
+    return id;
+  }, [statusModel]);
+
+  const removeOptimisticComment = useCallback((id: string, parentId: string | undefined) => {
+    pendingOptimisticComments.current.delete(id);
+    if (parentId === undefined) {
+      setComments(previous => previous === undefined ? previous : { ...previous, items: previous.items.filter(item => item.id !== id) });
+      return;
+    }
+    setThreadReplies(previous => {
+      const replies = previous[parentId];
+      if (replies === undefined) return previous;
+      return { ...previous, [parentId]: replies.filter(item => item.id !== id) };
+    });
+    setComments(previous => previous === undefined ? previous : {
+      ...previous,
+      items: previous.items.map(item => item.id === parentId ? { ...item, replyCount: Math.max(0, item.replyCount - 1) } : item),
+    });
+  }, []);
+
+  /** Swap an optimistic comment's temp id for the id Multica returned; no reread needed. */
+  const adoptOptimisticComment = useCallback((optimisticId: string, commentId: string) => {
+    const entry = pendingOptimisticComments.current.get(optimisticId);
+    pendingOptimisticComments.current.delete(optimisticId);
+    if (entry === undefined || optimisticId === commentId) return;
+    const swap = (item: MulticaComment) => item.id === optimisticId ? { ...item, id: commentId } : item;
+    if (entry.rootId === null) {
+      setComments(previous => previous === undefined ? previous : {
+        ...previous,
+        items: previous.items.map(swap),
+      });
+    } else {
+      setThreadReplies(previous => {
+        const replies = previous[entry.rootId!];
+        return replies === undefined ? previous : { ...previous, [entry.rootId!]: replies.map(swap) };
+      });
+    }
+  }, []);
 
   useEffect(() => {
     if (!visible) return;
@@ -480,6 +595,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     const ticket = ++detailGeneration.current;
     setSelectedId(issueId);
     setNotice("");
+    setCommentToast(undefined);
     setActionError("");
     setRuns([]);
     setRunsStale(false);
@@ -488,9 +604,9 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     setSubscribers(undefined);
     setPullRequests(undefined);
     setParentIssue(undefined);
-    setExpandedThreads({});
-    setReplyTarget(undefined);
-    setThreadLoading(undefined);
+    setThreadReplies({});
+    pendingOptimisticComments.current.clear();
+    setCollapsedThreads(new Set());
     setRunMessages({});
     setRunMessagesLoading(undefined);
     setExpandedRunId(undefined);
@@ -509,6 +625,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
       const found = previewMulticaIssuePage(undefined, "").items.find(candidate => candidate.id === issueId);
       setIssue(found);
       setComments(previewMulticaComments);
+      setThreadReplies(groupThreadReplies(previewMulticaComments.items));
       setRuns(previewMulticaRuns.filter(run => run.issueId === issueId || found === undefined));
       setRunsLoading(false);
       setIssueLabels(previewMulticaIssueLabels);
@@ -552,37 +669,14 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
     await loadComments(issueId, undefined, refresh);
   }, [client, copy, preview, loadComments, loadExtras]);
 
-  const toggleThread = useCallback(async (root: MulticaComment) => {
-    if (issue === undefined) return;
-    if (expandedThreads[root.id] !== undefined) {
-      setExpandedThreads(previous => {
-        const next = { ...previous };
-        delete next[root.id];
-        return next;
-      });
-      setReplyTarget(current => current?.rootId === root.id ? undefined : current);
-      return;
-    }
-    if (preview) {
-      setExpandedThreads(previous => ({
-        ...previous,
-        [root.id]: previewMulticaComments.items.filter(comment => comment.parentId !== null),
-      }));
-      return;
-    }
-    const ticket = detailGeneration.current;
-    const issueId = issue.id;
-    setThreadLoading(root.id);
-    try {
-      const list = await client.query("multica.issues.comments.list", { issueId, threadId: root.id, limit: 30 });
-      if (detailGeneration.current !== ticket) return;
-      setExpandedThreads(previous => ({ ...previous, [root.id]: list.items.filter(comment => comment.id !== root.id) }));
-    } catch (cause) {
-      if (detailGeneration.current === ticket) setActionError(hostErrorMessage(cause, copy("评论线程读取失败", "Could not read the thread")));
-    } finally {
-      if (detailGeneration.current === ticket) setThreadLoading(undefined);
-    }
-  }, [client, copy, expandedThreads, issue, preview]);
+  const toggleThread = useCallback((rootId: string) => {
+    setCollapsedThreads(previous => {
+      const next = new Set(previous);
+      if (next.has(rootId)) next.delete(rootId);
+      else next.add(rootId);
+      return next;
+    });
+  }, []);
 
   const toggleRun = useCallback((run: MulticaRun) => {
     setExpandedRunId(current => current === run.id ? undefined : run.id);
@@ -654,8 +748,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
       const threadRoot = threadPage.items.find(item => item.id === rootId) ?? threadPage.items.find(item => item.parentId === null);
       const replies = threadPage.items.filter(item => item.id !== (threadRoot?.id ?? rootId));
       const root = rootPage?.items.find(item => item.id === rootId) ?? threadRoot;
-      // Refresh the thread cache without reopening a thread the user has collapsed.
-      setExpandedThreads(previous => previous[rootId] === undefined ? previous : { ...previous, [rootId]: replies });
+      setThreadReplies(previous => ({ ...previous, [rootId]: replies }));
       if (isRoot && root !== undefined) {
         setComments(previous => {
           if (previous === undefined) return previous;
@@ -707,18 +800,6 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
       }
     }
   }, [busy, client, copy, issue, messagesOpenId, preview]);
-
-  const loadThread = useCallback(async (issueId: string, threadId: string): Promise<{ readonly rootId: string; readonly replies: readonly MulticaComment[] } | undefined> => {
-    try {
-      const list = await client.query("multica.issues.comments.list", { issueId, threadId, limit: 30, refresh: true });
-      const root = list.items.find(comment => comment.parentId === null);
-      const rootId = root?.id ?? threadId;
-      return { rootId, replies: list.items.filter(comment => comment.id !== rootId) };
-    } catch (cause) {
-      setActionError(hostErrorMessage(cause, copy("评论线程读取失败", "Could not read the thread")));
-      return undefined;
-    }
-  }, [client, copy]);
 
   const ensureMentionCatalogs = useCallback((): Promise<void> | undefined => {
     if (preview || assigneesRequested.current) return undefined;
@@ -826,18 +907,38 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   // Whatever this panel started stops writing state once the panel is gone.
   useEffect(() => () => { detailGeneration.current += 1; pickupToken.current += 1; }, []);
 
+  useEffect(() => {
+    if (commentToast === undefined) return;
+    const timer = window.setTimeout(() => {
+      setCommentToast(current => current?.seq === commentToast.seq ? undefined : current);
+    }, 2800);
+    return () => window.clearTimeout(timer);
+  }, [commentToast]);
+
   const execute = useCallback(async (operation: MulticaOperation): Promise<MulticaOperationResult | undefined> => {
     if (preview) {
       setActionError(copy("演示数据不能写入；关闭预览后可用", "Demo data is read-only; turn preview off to write"));
       return undefined;
     }
-    setBusy(true);
+    const locksPanel = operation.kind !== "issue.comment.add";
+    if (locksPanel) setBusy(true);
     setActionError("");
     setNotice("");
+    const optimistic = operation.kind === "issue.comment.add"
+      ? { id: addOptimisticComment(operation), parentId: operation.parentId }
+      : undefined;
     try {
       const handle = await client.command("multica.execute", operation);
       const result = await waitReceipt<MulticaOperationResult>(client, handle.requestId, 90_000);
-      setNotice(result.message);
+      if (operation.kind === "issue.comment.add") {
+        if (optimistic !== undefined) {
+          if (result.commentId !== undefined) adoptOptimisticComment(optimistic.id, result.commentId);
+          else pendingOptimisticComments.current.delete(optimistic.id);
+        }
+        setCommentToast({ targetId: operation.parentId ?? null, message: result.message, seq: ++commentToastSeq.current });
+      } else {
+        setNotice(result.message);
+      }
       if (result.issue !== undefined) setIssue(result.issue);
       if (operation.kind === "issue.create") {
         if (result.issue !== undefined) {
@@ -853,8 +954,9 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
           setSubscribers(undefined);
           setPullRequests(undefined);
           setParentIssue(undefined);
-          setExpandedThreads({});
-          setReplyTarget(undefined);
+          setThreadReplies({});
+          pendingOptimisticComments.current.clear();
+          setCollapsedThreads(new Set());
           setRunMessages({});
           setExpandedRunId(undefined);
           setCollapsedRunDetails(new Set());
@@ -878,18 +980,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
           : operation.kind === "issue.comment.add" && mentionsStartRun(operation.body, operation.suppressAgentIds ?? [])) {
           void awaitRunPickup(operation.issueId);
         }
-        if (operation.kind === "issue.comment.add") {
-          await loadComments(operation.issueId, undefined, true);
-          if (operation.parentId === undefined) {
-            setExpandedThreads({});
-          } else {
-            const ticket = detailGeneration.current;
-            const thread = await loadThread(operation.issueId, operation.parentId);
-            if (thread !== undefined && detailGeneration.current === ticket) {
-              setExpandedThreads(previous => ({ ...previous, [thread.rootId]: thread.replies }));
-            }
-          }
-        }
+        // A new comment stands in optimistically until the next read; no CLI reread here.
         if (operation.kind === "issue.label.add" || operation.kind === "issue.label.remove") {
           const labels = await client.query("multica.issues.labels.list", { issueId: operation.issueId });
           setIssueLabels(labels.labels);
@@ -898,16 +989,18 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
           const list = await client.query("multica.issues.subscribers.list", { issueId: operation.issueId });
           setSubscribers(list.subscribers);
         }
-        void loadIssues(workspaceId);
+        // A comment does not change any list field; refreshing the list here only adds latency and flashes "updating".
+        if (operation.kind !== "issue.comment.add") void loadIssues(workspaceId);
       }
       return result;
     } catch (cause) {
+      if (optimistic !== undefined) removeOptimisticComment(optimistic.id, optimistic.parentId);
       setActionError(hostErrorMessage(cause, copy("Multica 写入失败", "The Multica write failed")));
       return undefined;
     } finally {
-      setBusy(false);
+      if (locksPanel) setBusy(false);
     }
-  }, [client, copy, preview, workspaceId, loadIssues, loadComments, loadThread, awaitRunPickup]);
+  }, [client, copy, preview, workspaceId, loadIssues, addOptimisticComment, adoptOptimisticComment, removeOptimisticComment, awaitRunPickup]);
 
   const switchWorkspace = useCallback(async (next: string | undefined) => {
     if (preview || next === workspaceId) return;
@@ -1011,7 +1104,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
   const visibleRoots = selectedComments.filter(comment => comment.parentId === null && (showResolved || !comment.resolved));
   const visibleCommentsById = new Map<string, MulticaComment>();
   for (const comment of visibleRoots) visibleCommentsById.set(comment.id, comment);
-  for (const replies of Object.values(expandedThreads)) {
+  for (const replies of Object.values(threadReplies)) {
     for (const reply of replies) visibleCommentsById.set(reply.id, reply);
   }
   const sourceTaskCommentByTask = new Map<string, MulticaComment>();
@@ -1415,12 +1508,13 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                         </div>;
                       }
                       const comment = item.comment;
-                      const replies = expandedThreads[comment.id];
-                      const threadOpen = replies !== undefined;
+                      const replies = threadReplies[comment.id] ?? [];
+                      const threadOpen = !collapsedThreads.has(comment.id);
                       const author = resolveName(comment.authorId, comment.authorType);
                       const resolver = comment.resolvedById === null ? "" : resolveName(comment.resolvedById, comment.resolvedByType);
                       const commentIsRefreshing = commentRefreshing.has(comment.id);
                       const commentRefreshError = commentRefreshErrors[comment.id];
+                      const previewText = markdownPlainText(comment.body).replace(/\s+/g, " ").trim();
                       let replyTree: ReactNode = null;
                       if (threadOpen) {
                         const chronological = [...replies].sort((left, right) =>
@@ -1430,7 +1524,6 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                           ...replies.map(reply => [reply.id, reply] as const),
                         ]);
                         replyTree = <>
-                          {threadLoading === comment.id && chronological.length === 0 ? <p className="mi-empty">{copy("正在读取回复…", "Reading replies…")}</p> : null}
                           {chronological.map(reply => {
                             const replyAuthor = resolveName(reply.authorId, reply.authorType);
                             const parent = reply.parentId === null ? undefined : commentsById.get(reply.parentId);
@@ -1474,45 +1567,40 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                                   ? <MulticaDocCard text={reply.body} lead={replyAuthor || reply.authorId} quote={replyQuote}
                                     foldedTime={relativeTime(reply.createdAt, zh)} />
                                   : <CollapsibleMarkdown text={reply.body} />}
-                                <div className="mi-comment-foot">
-                                  <button type="button" className="mi-link" disabled={preview || busy}
-                                    data-tip={preview ? copy("演示数据只读；关闭预览后可用", "Demo data is read-only; turn preview off to write") : undefined}
-                                    onClick={() => setReplyTarget(current => current?.commentId === reply.id ? undefined : { commentId: reply.id, rootId: comment.id })}>
-                                    {copy("回复", "Reply")}
-                                  </button>
-                                </div>
                               </div>
                               {(runsByTrigger.get(reply.id) ?? []).map(run => renderRun(run))}
-                              {replyTarget?.commentId === reply.id ? <MulticaCommentComposer
-                                key={`reply-${reply.id}`}
-                                zh={zh}
-                                disabled={preview || busy}
-                                placeholder={copy("回复…", "Reply…")}
-                                submitLabel={copy("发送回复", "Send reply")}
-                                cancelLabel={copy("取消", "Cancel")}
-                                mentionHint={copy("提及智能体或小队后，发送回复会启动对应运行", "Mentioning an agent or squad starts a run when the reply is sent")}
-                                mentionListId={`mi-mention-list-${reply.id}`}
-                                agents={agents}
-                                squads={squads}
-                                members={members}
-                                suppressSupported={suppressSupported}
-                                agentRunning={activeRun !== undefined}
-                                onEnsureMentions={ensureMentionCatalogs}
-                                onSubmit={(body, suppressAgentIds) => submitReply(reply.id, body, suppressAgentIds)}
-                                onCancel={() => setReplyTarget(undefined)} /> : null}
                             </div>;
                           })}
-                          {chronological.length > 0 ? <div className="mi-thread-trail">
-                            {copy(`共 ${chronological.length} 条回复`, `${chronological.length} ${chronological.length === 1 ? "reply" : "replies"}`)}
-                          </div> : null}
+                          <div className="mi-comment-reply-box">
+                            <MulticaCommentComposer
+                              key={`reply-${comment.id}`}
+                              zh={zh}
+                              disabled={preview || busy}
+                              placeholder={copy("回复…", "Reply…")}
+                              submitLabel={copy("发送回复", "Send reply")}
+                              toast={commentToast?.targetId === comment.id ? commentToast.message : undefined}
+                              mentionHint={copy("提及智能体或小队后，发送回复会启动对应运行", "Mentioning an agent or squad starts a run when the reply is sent")}
+                              mentionListId={`mi-mention-list-${comment.id}`}
+                              agents={agents}
+                              squads={squads}
+                              members={members}
+                              suppressSupported={suppressSupported}
+                              agentRunning={activeRun !== undefined}
+                              onEnsureMentions={ensureMentionCatalogs}
+                              onSubmit={(body, suppressAgentIds) => submitReply(comment.id, body, suppressAgentIds)} />
+                          </div>
                         </>;
                       }
-                      return <div key={`comment-${comment.id}`} id={`mi-comment-${comment.id}`} className="mi-comment-card">
+                      return <div key={`comment-${comment.id}`} id={`mi-comment-${comment.id}`} className={`mi-comment-card${threadOpen ? "" : " is-collapsed"}`}>
                         <div className="mi-comment-head">
                           <span className={`mi-avatar${comment.authorType === "agent" ? " agent" : ""}`}>{initials(author || comment.authorId)}</span>
                           <strong className="mi-comment-author">{author || comment.authorId}</strong>
                           {comment.authorType !== "" ? <span className="mi-comment-role">{comment.authorType}</span> : null}
                           <span className="mi-comment-time" title={formatDateTime(comment.createdAt)}>{relativeTime(comment.createdAt, zh)}</span>
+                          {!threadOpen && previewText !== "" ? <span className="mi-comment-preview" title={previewText}>{previewText}</span> : null}
+                          {!threadOpen && comment.replyCount > 0 ? <span className="mi-comment-reply-count">
+                            {copy(`${comment.replyCount} 条回复`, `${comment.replyCount} ${comment.replyCount === 1 ? "reply" : "replies"}`)}
+                          </span> : null}
                           <button type="button"
                             className={`mi-icon mi-comment-refresh${commentIsRefreshing ? " is-loading" : ""}`}
                             aria-label={copy("刷新此评论", "Refresh this comment")}
@@ -1523,51 +1611,35 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                             <Icon name="refresh" extra="sm" />
                           </button>
                           {commentRefreshError === undefined ? null : <span className="mi-comment-refresh-error" role="alert" data-tip={commentRefreshError}>{copy("刷新失败", "Refresh failed")}</span>}
+                          <button type="button"
+                            className="mi-icon mi-comment-thread-toggle"
+                            aria-expanded={threadOpen}
+                            aria-label={threadOpen ? copy("收起讨论", "Collapse thread") : copy("展开讨论", "Expand thread")}
+                            data-tip={threadOpen ? copy("收起讨论", "Collapse thread") : copy("展开讨论", "Expand thread")}
+                            onClick={() => toggleThread(comment.id)}>
+                            <Icon name={threadOpen ? "chevron-d" : "chevron-r"} extra="sm" />
+                          </button>
                         </div>
-                        {(runsByOutput.get(comment.id) ?? []).length > 0 ? <div className="mi-output-runs">
-                          {(runsByOutput.get(comment.id) ?? []).map(run => renderRun(run))}
-                        </div> : null}
-                        <div className="mi-comment-inset">
-                          {isDocWorthy(comment.body, comment.authorType)
-                            ? <MulticaDocCard key={issue.id} text={comment.body} lead={author || comment.authorId}
-                              foldedTime={relativeTime(comment.createdAt, zh)} />
-                            : <CollapsibleMarkdown key={issue.id} text={comment.body} />}
-                          <div className="mi-comment-foot">
-                            {(comment.reactions ?? []).map((reaction, index) => <span key={`${reaction.emoji}-${index}`} className="mi-reaction">{reaction.emoji} {reaction.count}</span>)}
-                            {comment.resolved ? <span className="mi-resolved-flag"><Icon name="check" extra="sm" />{copy("已解决", "Resolved")}{resolver === "" ? "" : ` · ${resolver}`}</span> : null}
-                            <button type="button" className="mi-link" disabled={preview || busy}
-                              data-tip={preview ? copy("演示数据只读；关闭预览后可用", "Demo data is read-only; turn preview off to write") : undefined}
-                              onClick={() => setReplyTarget(current => current?.commentId === comment.id ? undefined : { commentId: comment.id, rootId: comment.id })}>
-                              {copy("回复", "Reply")}
-                            </button>
-                            {comment.replyCount > 0 ? <button type="button" className="mi-link mi-comment-thread-toggle" aria-expanded={threadOpen}
-                              onClick={() => void toggleThread(comment)}>
-                              {threadOpen ? copy("收起回复", "Hide replies") : copy(`展开 ${comment.replyCount} 条回复`, `Open ${comment.replyCount} ${comment.replyCount === 1 ? "reply" : "replies"}`)}
-                            </button> : null}
+                        {threadOpen ? <>
+                          {(runsByOutput.get(comment.id) ?? []).length > 0 ? <div className="mi-output-runs">
+                            {(runsByOutput.get(comment.id) ?? []).map(run => renderRun(run))}
+                          </div> : null}
+                          <div className="mi-comment-inset">
+                            {isDocWorthy(comment.body, comment.authorType)
+                              ? <MulticaDocCard key={issue.id} text={comment.body} lead={author || comment.authorId}
+                                foldedTime={relativeTime(comment.createdAt, zh)} />
+                              : <CollapsibleMarkdown key={issue.id} text={comment.body} />}
+                            <div className="mi-comment-foot">
+                              {(comment.reactions ?? []).map((reaction, index) => <span key={`${reaction.emoji}-${index}`} className="mi-reaction">{reaction.emoji} {reaction.count}</span>)}
+                              {comment.resolved ? <span className="mi-resolved-flag"><Icon name="check" extra="sm" />{copy("已解决", "Resolved")}{resolver === "" ? "" : ` · ${resolver}`}</span> : null}
+                            </div>
                           </div>
-                        </div>
-                        {(runsByTrigger.get(comment.id) ?? []).map(run => renderRun(run))}
-                        {replyTarget?.commentId === comment.id ? <MulticaCommentComposer
-                          key={`reply-${comment.id}`}
-                          zh={zh}
-                          disabled={preview || busy}
-                          placeholder={copy("回复…", "Reply…")}
-                          submitLabel={copy("发送回复", "Send reply")}
-                          cancelLabel={copy("取消", "Cancel")}
-                          mentionHint={copy("提及智能体或小队后，发送回复会启动对应运行", "Mentioning an agent or squad starts a run when the reply is sent")}
-                          mentionListId={`mi-mention-list-${comment.id}`}
-                          agents={agents}
-                          squads={squads}
-                          members={members}
-                          suppressSupported={suppressSupported}
-                          agentRunning={activeRun !== undefined}
-                          onEnsureMentions={ensureMentionCatalogs}
-                          onSubmit={(body, suppressAgentIds) => submitReply(comment.id, body, suppressAgentIds)}
-                          onCancel={() => setReplyTarget(undefined)} /> : null}
-                        {threadOpen ? <div className="mi-comment-replies">{replyTree}</div> : null}
+                          {(runsByTrigger.get(comment.id) ?? []).map(run => renderRun(run))}
+                          <div className="mi-comment-replies">{replyTree}</div>
+                        </> : null}
                       </div>;
                     })}
-                    {commentsLoading ? <p className="mi-empty">{copy("正在读取评论…", "Reading comments…")}</p> : null}
+                    {commentsLoading && comments === undefined ? <p className="mi-empty">{copy("正在读取评论…", "Reading comments…")}</p> : null}
                   </div> : null}
                 </div>
 
@@ -1576,6 +1648,7 @@ export function MulticaIssuesPanel({ client, visible = true, project: namedProje
                   disabled={preview || busy}
                   placeholder={copy("写评论…", "Write a comment…")}
                   submitLabel={copy("发送评论", "Send comment")}
+                  toast={commentToast?.targetId === null ? commentToast.message : undefined}
                   mentionListId="mi-mention-list"
                   agents={agents}
                   squads={squads}

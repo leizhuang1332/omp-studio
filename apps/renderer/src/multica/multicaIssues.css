@@ -1031,6 +1031,7 @@
 }
 
 .mi-comment-card:hover { border-color: var(--border-strong); }
+.mi-comment-card.is-collapsed .mi-comment-head { margin-bottom: 0; }
 
 .mi-comment-head {
   display: flex;
@@ -1063,6 +1064,23 @@
 .mi-comment-author { color: var(--text); font-weight: var(--fw-semibold); font-size: var(--fs-12); white-space: nowrap; }
 .mi-comment-role { color: var(--text-3); font-size: var(--fs-11); white-space: nowrap; }
 .mi-comment-time { color: var(--text-faint, var(--text-3)); font-size: var(--fs-11); white-space: nowrap; }
+
+.mi-comment-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mi-comment-reply-count {
+  flex: 0 0 auto;
+  color: var(--text-faint, var(--text-3));
+  font-size: var(--fs-11);
+  white-space: nowrap;
+}
 
 .mi-comment-refresh {
   width: 20px;
@@ -1168,6 +1186,30 @@
   font-size: var(--fs-11);
 }
 
+.mi-comment-reply-box {
+  padding: var(--sp-4) var(--sp-10);
+  border-top: 1px solid var(--border-subtle, var(--border));
+  border-radius: 0 0 var(--r-8) var(--r-8);
+  background: var(--surface);
+}
+.mi-comment-reply-box .mi-editor {
+  min-height: 26px;
+  padding: 4px var(--sp-10) 2px;
+  font-size: var(--fs-12);
+  line-height: 18px;
+}
+.mi-comment-reply-box .mi-editor[data-empty="true"]::before {
+  top: 4px;
+  left: var(--sp-10);
+  right: var(--sp-10);
+  font-size: var(--fs-12);
+}
+.mi-comment-reply-box .mi-composer-bar { padding: var(--sp-2) var(--sp-6) var(--sp-4); }
+.mi-comment-reply-box .send-btn { width: 24px; height: 24px; border-radius: var(--r-6, 6px); }
+.mi-comment-reply-box .send-btn .icon { width: 13px; height: 13px; }
+
+.mi-comment-reply-box .mi-comment-form { margin-top: 0; }
+
 .mi-comment-reply-form {
   margin-top: var(--sp-8);
   padding-top: var(--sp-8);
@@ -1179,14 +1221,50 @@
 .mi-comment-actions {
   display: flex;
   align-items: center;
+  flex: none;
   gap: var(--sp-6);
+  margin-left: auto;
 }
 
 .mi-comment-form {
+  position: relative;
   display: grid;
-  gap: var(--sp-6);
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 0;
   margin-top: var(--sp-10);
-  justify-items: start;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--r-10, 10px);
+  background: var(--surface);
+  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+
+.mi-comment-form:focus-within {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-softer),
+              0 0 18px 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.mi-composer-toast {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--sp-8));
+  z-index: var(--z-toast);
+  pointer-events: none;
+}
+
+.mi-composer-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  min-width: 0;
+  padding: var(--sp-4) var(--sp-8) var(--sp-8);
+}
+
+.mi-comment-form > .mi-mention-warn,
+.mi-comment-form > .mi-confirm {
+  margin: 0 var(--sp-10) var(--sp-6);
 }
 
 .mi-comment-form textarea.input {
@@ -1197,38 +1275,50 @@
   line-height: 1.5;
 }
 
-.mi-comment-input { position: relative; width: 100%; }
-.mi-editor {
+.mi-comment-input {
   position: relative;
   width: 100%;
-  min-height: 68px;
-  max-height: 240px;
+  min-width: 0;
+}
+.mi-editor {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  max-height: 200px;
+  overflow-x: hidden;
   overflow-y: auto;
-  padding: 5px var(--sp-14) var(--sp-8);
-  border: 1px solid var(--border-strong, var(--border));
-  border-radius: var(--r-10, 10px);
-  background: var(--surface);
+  padding: 5px var(--sp-14) var(--sp-4);
+  border: 0;
+  border-radius: var(--r-10, 10px) var(--r-10, 10px) 0 0;
+  background: transparent;
   font-family: var(--font-ui);
   font-size: var(--fs-14);
   line-height: 20px;
   color: var(--text);
+  caret-color: var(--text);
   outline: none;
   white-space: pre-wrap;
-  word-break: break-word;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
   box-sizing: border-box;
   cursor: text;
-  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
-.mi-editor:focus {
-  box-shadow: 0 0 0 3px var(--accent-softer), 0 0 18px 2px color-mix(in srgb, var(--accent) 25%, transparent);
-}
-.mi-editor:empty::before {
+.mi-editor:focus { outline: none; box-shadow: none; }
+.mi-editor[data-empty="true"]::before {
   content: attr(data-placeholder);
   position: absolute;
   left: var(--sp-14);
-  top: 5px;
+  right: var(--sp-14);
+  top: 6px;
   color: color-mix(in srgb, var(--text-3) 56%, transparent);
+  font-size: calc(13.5px * var(--ui-font-scale));
+  font-weight: var(--fw-regular);
+  letter-spacing: 0.01em;
   pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .mi-editor[contenteditable="false"] { opacity: .6; cursor: default; }
 .mi-editor-chip {
@@ -1313,17 +1403,18 @@
 }
 .mi-mention-empty { padding: 8px 10px; font-size: var(--fs-12); color: var(--text-3); }
 .mi-mention-hint { margin: 4px 0 0; padding: 6px 8px 2px; border-top: 1px solid var(--border-subtle, var(--border)); font-size: var(--fs-11); color: var(--text-3); }
-.mi-mention-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); width: 100%; }
+.mi-mention-bar { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: var(--sp-6); min-width: 0; }
 .mi-mention-summary { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-11); color: var(--text-3); }
 /* Sending this comment starts another run while one is already going. */
 .mi-mention-warn { display: flex; align-items: center; gap: 4px; margin: 0; font-size: var(--fs-11); color: var(--amber); }
-.mi-mention-chips { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
+.mi-mention-chips { display: flex; flex-wrap: wrap; gap: var(--sp-6); min-width: 0; }
 .mi-mention-chip-wrap { position: relative; }
 .mi-mention-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
+  min-height: 24px;
+  padding: 0 var(--sp-8);
   border: 1px solid var(--border);
   border-radius: var(--r-full);
   background: var(--surface);

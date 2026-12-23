@@ -5,6 +5,8 @@ import { activeMentionQuery, serializeMention, type MentionKind } from "./mentio
 export interface MulticaCommentEditorHandle {
   focus(): void;
   clear(): void;
+  snapshot(): readonly Node[];
+  restore(nodes: readonly Node[]): void;
   insertMention(option: { kind: MentionKind; id: string; name: string }): void;
 }
 
@@ -100,6 +102,34 @@ function pointAtOffset(editor: HTMLElement, offset: number): { node: Node; offse
   return last === undefined ? { node: editor, offset: editor.childNodes.length } : { node: last, offset: last.data.length };
 }
 
+function scrollCaretIntoView(editor: HTMLElement) {
+  const selection = window.getSelection();
+  if (selection === null || selection.rangeCount === 0) return;
+  const range = selection.getRangeAt(0);
+  if (!editor.contains(range.startContainer)) return;
+  // A collapsed range at the end of a trailing newline can report an
+  // empty/stale box in Chromium; measure an inline marker and put the caret back.
+  const marker = document.createElement("span");
+  marker.style.cssText = "display:inline-block;width:1px;height:20px;pointer-events:none";
+  const markerRange = range.cloneRange();
+  markerRange.insertNode(marker);
+  const rect = marker.getBoundingClientRect();
+  const parent = marker.parentNode;
+  const index = parent === null ? 0 : Array.prototype.indexOf.call(parent.childNodes, marker);
+  marker.remove();
+  if (parent !== null) {
+    const restored = document.createRange();
+    restored.setStart(parent, index);
+    restored.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(restored);
+  }
+  const box = editor.getBoundingClientRect();
+  const margin = 8;
+  if (rect.bottom > box.bottom - margin) editor.scrollTop += rect.bottom - box.bottom + margin;
+  else if (rect.top < box.top + margin) editor.scrollTop -= box.top - rect.top + margin;
+}
+
 export const MulticaCommentEditor = forwardRef<MulticaCommentEditorHandle, MulticaCommentEditorProps>(function MulticaCommentEditor({
   disabled, placeholder, menuOpen = false, activeOptionId, onChange, onQuery, onKeyDown, onBlur,
 }, ref) {
@@ -108,7 +138,10 @@ export const MulticaCommentEditor = forwardRef<MulticaCommentEditorHandle, Multi
 
   const emit = useCallback(() => {
     const editor = editorRef.current;
-    if (editor !== null) onChange(serializeEditor(editor));
+    if (editor === null) return;
+    const markdown = serializeEditor(editor);
+    editor.dataset.empty = markdown.trim() === "" ? "true" : "false";
+    onChange(markdown);
   }, [onChange]);
 
   const updateQuery = useCallback(() => {
@@ -138,6 +171,7 @@ export const MulticaCommentEditor = forwardRef<MulticaCommentEditorHandle, Multi
     selection.removeAllRanges();
     selection.addRange(caret);
     emit();
+    scrollCaretIntoView(editor);
     updateQuery();
   }, [emit, updateQuery]);
 
@@ -147,6 +181,19 @@ export const MulticaCommentEditor = forwardRef<MulticaCommentEditorHandle, Multi
       const editor = editorRef.current;
       if (editor === null) return;
       editor.replaceChildren();
+      pending.current = null;
+      emit();
+      onQuery(undefined);
+    },
+    snapshot() {
+      const editor = editorRef.current;
+      if (editor === null) return [];
+      return Array.from(editor.childNodes, node => node.cloneNode(true));
+    },
+    restore(nodes) {
+      const editor = editorRef.current;
+      if (editor === null) return;
+      editor.replaceChildren(...nodes.map(node => node.cloneNode(true)));
       pending.current = null;
       emit();
       onQuery(undefined);
@@ -183,6 +230,7 @@ export const MulticaCommentEditor = forwardRef<MulticaCommentEditorHandle, Multi
       const selection = window.getSelection();
       selection?.removeAllRanges();
       selection?.addRange(caret);
+      scrollCaretIntoView(editor);
       pending.current = null;
       emit();
       onQuery(undefined);
@@ -203,7 +251,7 @@ export const MulticaCommentEditor = forwardRef<MulticaCommentEditorHandle, Multi
   };
 
   return <div ref={editorRef} className="mi-editor" role="textbox" aria-multiline="true"
-    aria-label={placeholder} aria-disabled={disabled} data-placeholder={placeholder}
+    aria-label={placeholder} aria-disabled={disabled} data-placeholder={placeholder} data-empty="true"
     aria-expanded={menuOpen} aria-controls={menuOpen ? "mi-mention-list" : undefined}
     aria-activedescendant={activeOptionId}
     contentEditable={!disabled} suppressContentEditableWarning spellCheck={false}
@@ -211,7 +259,7 @@ export const MulticaCommentEditor = forwardRef<MulticaCommentEditorHandle, Multi
     onKeyDown={event => {
       onKeyDown(event);
       if (event.defaultPrevented || disabled) return;
-      if (event.key === "Enter") {
+      if (event.key === "Enter" && !event.nativeEvent.isComposing) {
         event.preventDefault();
         insertPlain("\n");
       }

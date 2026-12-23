@@ -62,11 +62,13 @@ test("comment bodies travel through a private file, never argv", async () => {
       if (index >= 0) body = await readFile(join(options.cwd!, options.args[index + 1]!), "utf8");
       return await original(options);
     };
-    await service.execute({ kind: "issue.comment.add", issueId: "issue-1", body: "hello **world**" }, "req-2" as never);
+    const result = await service.execute({ kind: "issue.comment.add", issueId: "issue-1", body: "hello **world**" }, "req-2" as never);
     const write = runner.calls[0]!;
     assert.equal(write.args.includes("hello **world**"), false);
     assert.ok(write.args.includes("--content-file"));
     assert.equal(body, "hello **world**");
+    assert.equal(result.commentId, "comment-1");
+    assert.equal(runner.calls.length, 1);
   } finally {
     service.dispose();
     await rm(root, { recursive: true, force: true });

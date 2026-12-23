@@ -332,6 +332,8 @@ export interface MulticaOperationResult {
   readonly operation: MulticaOperation["kind"];
   readonly message: string;
   readonly issue?: MulticaIssueSummary;
+  /** The created comment's id, when the CLI reports it for `issue.comment.add`. */
+  readonly commentId?: string;
   /** The created project, for `project.create`. */
   readonly project?: MulticaProject;
   readonly url?: string;
