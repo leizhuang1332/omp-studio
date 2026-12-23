@@ -82,7 +82,8 @@ Artifact provenance covers both layers — `patchHashes` for the seam, `overlayH
 1. Move the submodule to the new upstream commit and update `upstream.json` plus `series.json`'s `upstreamCommit`.
 2. `npm run omp:overlay:apply`. The overlay always lands cleanly; only the four seam patches can reject.
 3. Fix rejects in the vendor tree, then `npm run omp:patches:regen`.
-4. `npm run omp:verify:patches`.
+4. If the upstream bump changed native sources, run `npm run omp:build:natives` (set `BUN_EXE` when Bun is not on PATH). `packages/natives/native/*.node` is gitignored and stays at the previous build otherwise; stale addons crash Runtime tests such as `studio-18180-workers` with missing methods. The build uses the toolchain pinned in `rust-toolchain.toml`.
+5. `npm run omp:verify:patches`.
 
 Overlay breakage from an upstream bump shows up as type errors, not merge conflicts — `bun check:ts` inside the vendor tree is the fast signal.
 

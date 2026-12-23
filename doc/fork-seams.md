@@ -72,7 +72,7 @@
 - 上游 `tsconfig.base.json` 开启 `noUnusedLocals`；清理 fork 文件里 30 处未使用导入/变量/私有字段（其中 IdeaGit 图测试的空窗口循环补上 `graph.window(offset, count)`）。
 - 自动合并把 fork 原先在 `[Unreleased]` 的 CHANGELOG 条目并进了 `[0.2.19]`，已移回顶部 `[Unreleased]`。
 
-验证：`node scripts/check.mjs --fast`、`node scripts/check.mjs --production`（`test:runtime-installer` 一次临时文件锁抖动，重跑 `--only runtime-installer` 通过）、fork desktop 139 项、fork renderer 326 项、`protocol:sync:check`、`test:tooling`（179 pass / 1 skip，需设 `BUN_EXE`）通过。`omp:verify:patches` 在本机停在 `studio-18180-workers.test.ts` 的 `worker pause mirror` 超时；把 5 个 fork overlay 差异换回上游原文件后同样复现，判定为上游 19.8.2 在本机 Windows / Bun 1.4.4/1.4.5 的 worker 暂停镜像时序问题。
+验证：`node scripts/check.mjs --fast`、`node scripts/check.mjs --production`（`test:runtime-installer` 一次临时文件锁抖动，重跑 `--only runtime-installer` 通过）、fork desktop 139 项、fork renderer 326 项、`protocol:sync:check`、`test:tooling`（179 pass / 1 skip，需设 `BUN_EXE`）通过。`omp:verify:patches` 初次停在 `studio-18180-workers.test.ts` 的 `worker pause mirror` 超时；原因是 `packages/natives/native/pi_natives.win32-x64.node` 仍为上一 pin 的 gitignored 构建产物，缺少新 vendor `crates/natives/src/shell.rs` 加入的 `RunTrace::snapshot_since`，worker 的 `bash-executor.ts:262` 抛 `TypeError: trace.snapshotSince is not a function` 后退出。升级 pin 后先运行 `npm run omp:build:natives`（设 `BUN_EXE`；会按 `rust-toolchain.toml` 安装/使用 `nightly-2026-12-14`）重建原生扩展，再运行 `npm run omp:verify:patches` 即可通过。
 
 ## Explorer「克隆到此处」
 
